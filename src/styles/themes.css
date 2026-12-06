@@ -1,0 +1,184 @@
+/* 闪念 Shimmer 主题变量
+ * 5 套主题（暖杏色 / 薄荷晨露 / 青芽 / 珊瑚 / 丁香雾）照抄旧仓库 QingJian
+ * src/style.css 的变量值；星暮紫蓝是默认主题。
+ * 星暮紫蓝：底 #FBF9FF、卡片 #FDFCFF、品牌 #6237BE 来自 Figma 实测记录，
+ * 选中导航与主按钮用蓝紫渐变（--accent-bg），其余色板按其余五套的明度关系类推，
+ * 正式版以她在 Figma 里确认的色板为准。
+ * 3 档字号同样照抄 QingJian style.css。
+ */
+
+:root,
+:root[data-theme="starlit_purple_blue"] {
+  --seed: #d9ccff;
+  --canvas: #fbf9ff;
+  --surface: #fdfcff;
+  --panel: #f6f1ff;
+  --panel-soft: #efe7ff;
+  --tint: #e6dcff;
+  --accent: #6237be;
+  --accent-hover: #4f2aa3;
+  --accent-bg: linear-gradient(135deg, #7b61ff, #6237be);
+  --text: #2e2a3d;
+  --muted: #6f6884;
+  --faint: #a29ab5;
+  --border: #e2d9f2;
+  --line: #ece6f7;
+}
+:root[data-theme="warm_apricot"] {
+  --seed: #ffdd94;
+  --canvas: #f9f5ed;
+  --surface: #fffdf9;
+  --panel: #fff9ef;
+  --panel-soft: #fbf1df;
+  --tint: #ffebc2;
+  --accent: #966032;
+  --accent-hover: #7e4d27;
+  --text: #302a24;
+  --muted: #776f65;
+  --faint: #a29688;
+  --border: #e8dccb;
+  --line: #eee5d9;
+}
+:root[data-theme="mint_morning"] {
+  --seed: #86e3ce;
+  --canvas: #f1f8f5;
+  --surface: #fcfffd;
+  --panel: #f4fbf7;
+  --panel-soft: #e8f6ef;
+  --tint: #d1f3e9;
+  --accent: #24796a;
+  --accent-hover: #17675b;
+  --text: #24342f;
+  --muted: #647b72;
+  --faint: #8da79a;
+  --border: #d5e8df;
+  --line: #e4f0e9;
+}
+:root[data-theme="new_leaf"] {
+  --seed: #d0e6a5;
+  --canvas: #f6f9ef;
+  --surface: #fffffb;
+  --panel: #f9fbed;
+  --panel-soft: #edf3dd;
+  --tint: #e5f1c9;
+  --accent: #5d7332;
+  --accent-hover: #4d6229;
+  --text: #303526;
+  --muted: #717b61;
+  --faint: #9aa787;
+  --border: #e0e8cf;
+  --line: #ebf0df;
+}
+:root[data-theme="coral"] {
+  --seed: #fa897b;
+  --canvas: #fcf4f1;
+  --surface: #fffcfb;
+  --panel: #fff5f1;
+  --panel-soft: #fae8e2;
+  --tint: #ffded8;
+  --accent: #ac5149;
+  --accent-hover: #914039;
+  --text: #392a29;
+  --muted: #836b67;
+  --faint: #af8f89;
+  --border: #ecd9d4;
+  --line: #f2e4e0;
+}
+:root[data-theme="lilac_mist"] {
+  --seed: #ccabd8;
+  --canvas: #f8f4fa;
+  --surface: #fefcff;
+  --panel: #fbf6fd;
+  --panel-soft: #f0e9f5;
+  --tint: #eadbf0;
+  --accent: #79548b;
+  --accent-hover: #674478;
+  --text: #322b36;
+  --muted: #786b7f;
+  --faint: #a392aa;
+  --border: #e7dceb;
+  --line: #efe7f2;
+}
+
+:root[data-font-size="small"] { --font-xs: 10px; --font-sm: 11px; --font-base: 12px; --font-nav: 14px; --font-title: 18px; --control-height: 30px; }
+:root, :root[data-font-size="standard"] { --font-xs: 11px; --font-sm: 12px; --font-base: 13px; --font-nav: 15px; --font-title: 20px; --control-height: 32px; }
+:root[data-font-size="large"] { --font-xs: 12px; --font-sm: 13px; --font-base: 15px; --font-nav: 17px; --font-title: 22px; --control-height: 36px; }
+
+/* 基础样式：骨架阶段只保留应用壳用到的部分，其余组件样式随各功能包落地时
+ * 从 QingJian style.css 对齐搬运。 */
+* { box-sizing: border-box; }
+html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
+body { color: var(--text); background: var(--canvas); font-family: "Segoe UI Variable", "Microsoft YaHei UI", "Segoe UI", sans-serif; }
+button, input, textarea { font: inherit; }
+button { cursor: pointer; }
+button:disabled, input:disabled, textarea:disabled { cursor: not-allowed; }
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.app-shell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--canvas);
+}
+.titlebar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: none;
+  height: 45px;
+  padding: 6px 9px 2px 14px;
+}
+.brand-drag { display: flex; align-items: center; flex: 1; min-width: 0; height: 100%; gap: 8px; cursor: grab; user-select: none; }
+.brand-drag:active { cursor: grabbing; }
+.brand-name { font-size: var(--font-nav); font-weight: 700; letter-spacing: .09em; white-space: nowrap; color: var(--accent); }
+.title-actions { display: flex; align-items: center; flex: none; gap: 1px; }
+.icon-button { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 7px; background: transparent; color: var(--text); line-height: 1; }
+.icon-button svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.icon-button:hover { background: var(--panel-soft); }
+.icon-button[aria-pressed="true"] { background: var(--tint); color: var(--accent); }
+
+.primary-nav { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: center; flex: none; width: 100%; min-width: 0; min-height: 46px; gap: 4px; margin: 0; padding: 0 10px; }
+.primary-nav button { display: grid; place-items: center; min-height: var(--control-height); border: 0; border-radius: 9px; background: transparent; color: var(--muted); }
+.primary-nav button svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.primary-nav button.active { background: var(--accent-bg, var(--accent)); color: #fff; box-shadow: 0 3px 7px rgb(37 23 11 / 9%); }
+.primary-nav button:not(.active):hover { background: var(--panel-soft); color: var(--text); }
+
+.content-stage { flex: 1; min-width: 0; min-height: 0; overflow: auto; padding: 10px 10px 12px; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
+
+.empty-state { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; max-width: 230px; min-height: 280px; margin: auto; padding: 18px; }
+.empty-icon { display: grid; place-items: center; width: 42px; height: 42px; margin-bottom: 13px; border-radius: 13px; background: var(--panel-soft); color: var(--accent); font-size: 21px; line-height: 1; }
+.empty-icon svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.empty-state strong { font-size: var(--font-nav); font-weight: 700; }
+.empty-state p { margin: 7px 0 0; color: var(--muted); font-size: var(--font-sm); line-height: 1.6; }
+
+.settings-stage { display: flex; flex-direction: column; gap: 11px; min-height: 100%; padding-bottom: 4px; }
+.settings-heading { padding: 6px 3px 0; }
+.settings-heading h1 { margin: 5px 0 4px; font-size: var(--font-title); letter-spacing: -.03em; }
+.settings-heading p { margin: 0; color: var(--muted); font-size: var(--font-sm); line-height: 1.55; }
+.theme-list { display: grid; gap: 6px; }
+.theme-option { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 44px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); color: var(--text); text-align: left; }
+.theme-option.selected { border-color: var(--accent); background: var(--panel); }
+.theme-option:hover { border-color: var(--accent); }
+.theme-swatch { flex: none; width: 23px; height: 23px; border-radius: 7px; box-shadow: inset 0 0 0 1px rgb(0 0 0 / 6%); background: var(--accent); }
+.theme-swatch[data-theme-swatch="starlit_purple_blue"] { background: linear-gradient(135deg, #7b61ff, #6237be); }
+.theme-swatch[data-theme-swatch="warm_apricot"] { background: #966032; }
+.theme-swatch[data-theme-swatch="mint_morning"] { background: #24796a; }
+.theme-swatch[data-theme-swatch="new_leaf"] { background: #5d7332; }
+.theme-swatch[data-theme-swatch="coral"] { background: #ac5149; }
+.theme-swatch[data-theme-swatch="lilac_mist"] { background: #79548b; }
+.theme-label { flex: 1; font-size: var(--font-base); font-weight: 600; }
+.theme-check { width: 15px; color: var(--accent); font-size: 14px; font-weight: 700; text-align: center; }
+.font-setting { padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+.setting-label { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 3px 8px; margin-bottom: 10px; font-size: var(--font-sm); }
+.setting-label strong { font-size: var(--font-base); }
+.setting-label span { color: var(--muted); }
+.font-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.font-options button { min-width: 0; min-height: var(--control-height); border: 1px solid var(--border); border-radius: 8px; background: var(--panel); color: var(--text); font-size: var(--font-base); font-weight: 600; }
+.font-options button.active { border-color: var(--accent); background: var(--tint); color: var(--accent); }

@@ -1928,6 +1928,7 @@ export default function App() {
 
   return (
     <div className="app-shell" data-theme={theme} data-font-size={fontSize}>
+      {boot === null && (
       <header
         className="titlebar"
         onMouseDown={(e) => {
@@ -2010,6 +2011,7 @@ export default function App() {
           </button>
         </div>
       </header>
+      )}
 
       {boot === null && searchOpen && (
         <SearchBar
@@ -2024,7 +2026,13 @@ export default function App() {
       )}
 
       {boot !== null ? (
-        <main className="content-stage boot-stage">
+        <main
+          className="content-stage boot-stage"
+          onMouseDown={(e) => {
+            if ((e.target as HTMLElement).closest("button, input, select, textarea, a")) return;
+            getCurrentWindow().startDragging().catch(() => {});
+          }}
+        >
           <BootFlow
             boot={boot}
             accountName={accountName}

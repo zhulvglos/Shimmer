@@ -13,6 +13,8 @@
   --surface: #fdfcff;
   --panel: #f3eaff;
   --panel-soft: #f4edff;
+  --tile: #f4e8ff;
+  --note: #f3eaff;
   --tint: #f2e4ff;
   --accent: #6237be;
   --accent-hover: #542da9;
@@ -32,6 +34,8 @@
   --surface: #fffdf9;
   --panel: #fff9ef;
   --panel-soft: #fbf1df;
+  --tile: #f7e9d7;
+  --note: #f6ede1;
   --tint: #ffebc2;
   --accent: #966032;
   --accent-hover: #7e4d27;
@@ -47,6 +51,8 @@
   --surface: #fcfffd;
   --panel: #f4fbf7;
   --panel-soft: #e8f6ef;
+  --tile: #e8f6ef;
+  --note: #f4fbf7;
   --tint: #d1f3e9;
   --accent: #24796a;
   --accent-hover: #17675b;
@@ -62,6 +68,8 @@
   --surface: #fffffb;
   --panel: #f9fbed;
   --panel-soft: #edf3dd;
+  --tile: #edf3dd;
+  --note: #f9fbed;
   --tint: #e5f1c9;
   --accent: #5d7332;
   --accent-hover: #4d6229;
@@ -77,6 +85,8 @@
   --surface: #fffcfb;
   --panel: #fff5f1;
   --panel-soft: #fae8e2;
+  --tile: #fae8e2;
+  --note: #fff5f1;
   --tint: #ffded8;
   --accent: #ac5149;
   --accent-hover: #914039;
@@ -92,6 +102,8 @@
   --surface: #fefcff;
   --panel: #fbf6fd;
   --panel-soft: #f0e9f5;
+  --tile: #f0e9f5;
+  --note: #fbf6fd;
   --tint: #eadbf0;
   --accent: #79548b;
   --accent-hover: #674478;
@@ -201,6 +213,8 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .window-sys-icon { width: 15px; height: 15px; }
 .window-btn:hover { background: var(--panel-soft); }
 .window-btn[aria-pressed="true"] { background: var(--tint); color: var(--accent); }
+/* 置顶选中态（Demo .iconbtn.pin-on）：底色 + 强调色，点没点一眼能分清 */
+.window-btn.pin-on { background: var(--tint); color: var(--accent); }
 .window-pin-icon { display: grid; place-items: center; }
 .window-pin-icon.is-pinned svg path { fill: var(--accent); stroke: none; }
 
@@ -218,9 +232,9 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* 二级导航（纯图标胶囊）与内容区 */
 .tab-content { display: flex; flex-direction: column; min-height: 100%; gap: 8px; }
-.subnav { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: center; gap: 3px; flex: none; min-height: 40px; border-bottom: 1px solid var(--border); }
-.subnav--flex { display: flex; }
-.sub-capsule { display: grid; place-items: center; min-width: 32px; min-height: 32px; padding: 0 6px; border: 0; border-radius: 9px; background: transparent; color: var(--accent); }
+.subnav { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: center; gap: 3px; flex: none; min-height: 40px; border-bottom: 1px solid var(--border); padding-bottom: 4px; margin-bottom: 6px; }
+.subnav--3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.sub-capsule { display: grid; place-items: center; min-width: 32px; min-height: 32px; width: calc(100% - 4px); justify-self: center; padding: 0 6px; border: 0; border-radius: 9px; background: transparent; color: var(--accent); }
 .sub-capsule svg { width: 18px; height: 18px; }
 .sub-capsule.muted { color: var(--muted); }
 .sub-capsule:hover { background: var(--panel-soft); }
@@ -297,9 +311,14 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .bb-bell { display: grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: 7px; background: transparent; color: var(--faint); }
 .bb-bell svg { width: 18px; height: 18px; }
 .bb-bell:hover { background: var(--panel-soft); color: var(--muted); }
-.avatar-menu { position: absolute; left: 10px; bottom: 56px; z-index: 50; width: 208px; padding: 4px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); box-shadow: 0 8px 24px rgb(0 0 0 / 12%); }
-.avatar-menu button { display: block; width: 100%; padding: 8px 10px; border: 0; border-radius: 7px; background: transparent; color: var(--text); font-size: var(--font-base); text-align: left; }
-.avatar-menu button:hover { background: var(--panel-soft); }
+.avatar-menu { position: absolute; left: 10px; bottom: 56px; z-index: 50; width: 208px; padding: 5px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); box-shadow: 0 10px 26px rgb(0 0 0 / 20%); }
+/* 头像菜单项（Demo .am-item）：左图标 + 加粗文字 */
+.am-item { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 36px; padding: 8px 9px; border: 0; border-radius: 6px; background: transparent; color: var(--text); font-size: var(--font-sm); font-weight: 600; line-height: 1.4; text-align: left; }
+.am-item:hover { background: var(--panel); }
+.am-item svg { width: 16px; height: 16px; flex: none; color: var(--accent); }
+.am-item span { flex: 1; min-width: 0; }
+/* 点菜单外空白处关闭：透明遮罩盖住整窗，菜单在它上面 */
+.avatar-menu-backdrop { position: fixed; inset: 0; z-index: 40; background: transparent; }
 
 /* Toast（纯文字胶囊，默认 2.2 秒，不可点击） */
 .toast { position: fixed; left: 50%; bottom: 22px; z-index: 100; transform: translateX(-50%); max-width: 92vw; padding: 9px 20px; border-radius: 999px; background: var(--text); color: var(--canvas); font-size: var(--font-sm); text-align: center; pointer-events: none; animation: toast-in .3s ease; }
@@ -320,6 +339,15 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* 启动页 */
 .boot-stage { padding: 0; }
 .boot-page { flex: 1; min-height: 0; overflow: auto; padding: 8px 18px 20px; }
+/* 欢迎页顶部品牌行（Demo .fp-logo + .fp-brand）：32px LOGO +“闪念”，不是居中标题 */
+.boot-brand { display: flex; align-items: center; gap: 8px; }
+.boot-brand-text { font-size: 16px; font-weight: 700; letter-spacing: 2px; line-height: 22px; color: var(--accent); }
+.boot-welcome .boot-brand { margin-top: 6px; }
+.boot-welcome .boot-hero--welcome { margin-top: 17px; }
+.boot-welcome .boot-group-title { margin: 23px 0 10px; font-size: 13px; font-weight: 700; color: var(--text); }
+.boot-welcome .boot-option { margin-bottom: 0; }
+.boot-welcome .boot-option + .boot-option { margin-top: 11px; }
+.boot-welcome .boot-info { margin-top: 43px; }
 .boot-topbar { position: relative; display: flex; align-items: center; justify-content: center; flex: none; height: 44px; margin: 0 -18px; }
 .boot-back { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); display: grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: 7px; background: transparent; color: var(--text); }
 .boot-back svg { width: 18px; height: 18px; }
@@ -332,7 +360,12 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 :root[data-theme="starlit_purple_blue"] .boot-hero--welcome { background: linear-gradient(126.14deg, #fbf4ff, #e8c5ff, #dcbafa, #bcd0ff, #d4f3ff); }
 .boot-hero.center { align-items: center; text-align: center; }
 .boot-hero.left { align-items: flex-start; text-align: left; }
-.boot-hero-wm svg { width: 72px !important; height: 72px !important; opacity: .21; }
+/* 欢迎 hero 按 Demo .fp-hero：卡片内相对定位，水印右上大图、标题左偏下 */
+.boot-hero--welcome { position: relative; display: block; height: 234px; min-height: 234px; padding: 0; overflow: hidden; }
+.boot-hero-wm { position: absolute; left: 109px; top: -63px; width: 242px; height: 242px; opacity: .21; pointer-events: none; }
+.boot-hero-wm svg { width: 242px; height: 242px; }
+.boot-hero--welcome .boot-hero-title--welcome { position: absolute; left: 19px; top: 124px; width: 251px; text-align: left; }
+.boot-hero--welcome .boot-hero-sub { position: absolute; left: 20px; top: 171px; width: 251px; margin-top: 0; text-align: left; }
 .boot-hero-tile { display: grid; place-items: center; flex: none; width: 49px; height: 49px; margin-bottom: 10px; border-radius: 12px; background: var(--panel-soft); color: var(--accent); }
 .boot-hero-tile svg { width: 24px; height: 24px; }
 .nutstore-logo { flex: none; margin: 9px 0 10px 9px; }
@@ -342,14 +375,20 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .boot-hero-title--new { font-size: 25px; line-height: 34px; }
 .boot-hero-sub { margin-top: 6px; color: var(--muted); font-size: var(--font-sm); line-height: 1.6; }
 .boot-group-title { margin: 14px 0 8px; color: var(--muted); font-size: var(--font-sm); font-weight: 600; }
-.boot-option { display: block; width: 100%; padding: 10px 12px; margin-bottom: 8px; border: 1px solid var(--border); border-radius: 15px; background: var(--panel); text-align: left; }
+/* 启动页选项卡（Demo .fp-card）：左图标方块 + 文字 + 右箭头，横向 flex */
+.boot-option { display: flex; align-items: center; width: 100%; height: 73px; padding: 0; margin-bottom: 8px; border: 1px solid var(--border); border-radius: 15px; background: var(--surface); text-align: left; }
 .boot-option:last-child { margin-bottom: 0; }
 .boot-option:hover { border-color: var(--accent); }
-.boot-option-title { display: block; color: var(--text); font-size: var(--font-base); font-weight: 600; }
-.boot-option-sub { display: block; margin-top: 3px; color: var(--muted); font-size: var(--font-sm); }
-.boot-info { margin-top: 12px; padding: 12px; border-radius: 16px; background: var(--panel-soft); }
-.boot-info-title { font-size: var(--font-sm); font-weight: 600; color: var(--text); }
-.boot-info-text { margin-top: 4px; color: var(--muted); font-size: var(--font-sm); line-height: 1.6; }
+.boot-option-tile { flex: none; display: flex; align-items: center; justify-content: center; width: 41px; height: 41px; margin-left: 11px; border-radius: 11px; background: var(--tile); color: var(--accent); }
+.boot-option-tile svg { width: 24px; height: 24px; }
+.boot-option-text { flex: 1; min-width: 0; margin-left: 11px; }
+.boot-option-title { display: block; color: var(--text); font-size: 14px; font-weight: 700; line-height: 20px; }
+.boot-option-sub { display: block; margin-top: 5px; color: var(--muted); font-size: 11px; line-height: 16px; }
+.boot-option-arrow { flex: none; display: flex; margin-right: 16px; color: var(--faint); }
+/* 文件夹与账号说明框（Demo .fp-note）：浅紫底 + 细边框 + 圆角，标题用 accent-hover */
+.boot-info { margin-top: 12px; padding: 15px 14px; border: 1px solid var(--border); border-radius: 16px; background: var(--note); }
+.boot-info-title { font-size: 12px; font-weight: 700; line-height: 17px; color: var(--accent-hover); }
+.boot-info-text { margin-top: 7px; color: var(--muted); font-size: 11px; line-height: 18px; }
 .boot-field-title { display: block; margin: 14px 0 6px; color: var(--text); font-size: var(--font-sm); font-weight: 600; }
 .boot-input { width: 100%; min-height: var(--control-height); padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--canvas); color: var(--text); font-size: var(--font-base); outline: none; }
 .boot-input:focus { border-color: var(--accent); }

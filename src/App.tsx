@@ -805,11 +805,7 @@ function BootFlow({
 
 /* ---------- 设置 ---------- */
 function CloseIcon() {
-  return (
-    <svg viewBox="0 0 19 19" aria-hidden="true">
-      <path d="M4.70833 4.70833L14.2917 14.2917M14.2917 4.70833L4.70833 14.2917" />
-    </svg>
-  );
+  return <FigIcon name="window-close" />;
 }
 
 function SetRow({
@@ -1653,7 +1649,7 @@ function TabContent({
         <div className="rec-panel">
           <div className="rec-timer">00:00</div>
           <svg className="rec-wave" viewBox="0 0 280 48" aria-hidden="true">
-            <path d="M0 24 C15 24 20 14 30 24 S50 34 60 24 80 14 90 24 110 34 120 24 140 14 150 24 170 34 180 24 200 14 210 24 230 34 240 24 260 14 270 24 L280 24" />
+            <path d="M0 24 C15 24 20 14 30 24 S50 34 60 24 80 14 90 24 110 34 120 24 140 14 150 24 170 34 180 24 200 14 210 24 230 34 240 24 260 14 270 24 L280 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
           </svg>
           <select
             className="device-select rec-mic"
@@ -1932,8 +1928,14 @@ export default function App() {
 
   return (
     <div className="app-shell" data-theme={theme} data-font-size={fontSize}>
-      <header className="titlebar" data-tauri-drag-region>
-        <div className="brand" data-tauri-drag-region>
+      <header
+        className="titlebar"
+        onMouseDown={(e) => {
+          if ((e.target as HTMLElement).closest("button, input, select, textarea, a")) return;
+          getCurrentWindow().startDragging().catch(() => {});
+        }}
+      >
+        <div className="brand">
           <BrandLogo />
           <span className="brand-text">闪念</span>
         </div>
@@ -1980,9 +1982,7 @@ export default function App() {
             title="最小化"
             aria-label="最小化"
           >
-            <svg viewBox="0 0 19 19" style={{ width: 16, height: 16 }} aria-hidden="true">
-              <path d="M3.16667 9.5H15.8333" />
-            </svg>
+            <FigIcon name="window-minimize" />
           </button>
           <button
             type="button"
@@ -1997,9 +1997,7 @@ export default function App() {
             title={maximized ? "还原" : "最大化"}
             aria-label={maximized ? "还原" : "最大化"}
           >
-            <svg viewBox="0 0 19 19" style={{ width: 16, height: 16 }} aria-hidden="true">
-              <path d="M4.75 4.75H14.25V14.25H4.75V4.75Z" />
-            </svg>
+            <FigIcon name="window-maximize" />
           </button>
           <button
             type="button"
@@ -2008,9 +2006,7 @@ export default function App() {
             title="关闭"
             aria-label="关闭"
           >
-            <svg viewBox="0 0 19 19" style={{ width: 16, height: 16 }} aria-hidden="true">
-              <path d="M4.70833 4.70833L14.2917 14.2917M14.2917 4.70833L4.70833 14.2917" />
-            </svg>
+            <FigIcon name="window-close" />
           </button>
         </div>
       </header>

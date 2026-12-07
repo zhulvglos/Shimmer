@@ -29,6 +29,32 @@ function useStored<T>(key: string, initial: T): [T, (v: T) => void] {
   return [value, set];
 }
 
+/* ---------- P1：数据目录（localStorage 模拟；真实文件系统待接，见 stage1-breakdown.md P1 记录） ---------- */
+type FolderKind = "shimmer" | "empty" | "foreign";
+interface FolderRecord {
+  path: string;
+  kind: FolderKind;
+  accountName: string;
+  avatar: string | null;
+  nutstoreAccount: string | null;
+}
+/* 同步读 localStorage（供启动时决定进主界面 / 欢迎页 / 恢复页） */
+function readStored<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw === null ? fallback : (JSON.parse(raw) as T);
+  } catch {
+    return fallback;
+  }
+}
+function normalizePath(p: string): string {
+  return p.trim().replace(/[\\/]+$/, "");
+}
+function folderNameOf(path: string): string {
+  const parts = normalizePath(path).split(/[\\/]/).filter(Boolean);
+  return parts.length ? parts[parts.length - 1] : normalizePath(path);
+}
+
 /* ---------- Figma 图标（描边用 currentColor，filled 路径用 currentColor 填充） ---------- */
 function FigIcon({ name, className }: { name: string; className?: string }) {
   const icon = FIG_ICONS[name];
@@ -108,9 +134,9 @@ const FONT_SIZES: { id: string; label: string }[] = [
 
 // 左上角品牌：Figma「闪念-logo」的渐变 logo（莫比乌斯 N + 圆点，透明底）
 // + “闪念”文字；效果同欢迎页左上角。
-function BrandLogo() {
+function BrandLogo({ size = 20 }: { size?: number }) {
   return (
-    <svg viewBox="0 0 272 272" fill="none" aria-hidden="true" style={{ width: 20, height: 20, flex: "none" }}>
+    <svg viewBox="0 0 272 272" fill="none" aria-hidden="true" style={{ width: size, height: size, flex: "none" }}>
 
 <g id="&#230;&#152;&#159;&#230;&#154;&#174;&#231;&#180;&#171;&#232;&#147;&#157; &#194;&#183; &#231;&#159;&#162;&#233;&#135;&#143; Logo">
 <g id="logo-body">
@@ -461,16 +487,19 @@ function SearchBar({
 type BootState =
   | { page: "welcome" }
   | { page: "local" }
-  | { page: "newFolder"; from: "local" | "switch" }
-  | { page: "openExisting" }
-  | { page: "login"; from: "welcome" | "menu" };
+  | { page: "newFolder"; from: "local" | "switch" | "recovery" }
+  | { page: "openExisting"; from: "local" | "recovery" }
+  | { page: "login"; from: "welcome" | "menu" }
+  | { page: "recovery"; reason: "missing" | "corrupt" };
 
-function BootTopBar({ title, onBack }: { title: string; onBack: () => void }) {
+function BootTopBar({ title, onBack }: { title: string; onBack?: () => void }) {
   return (
     <div className="boot-topbar">
-      <button type="button" className="boot-back" aria-label="返回" onClick={onBack}>
-        <Chevron dir="left" />
-      </button>
+      {onBack ? (
+        <button type="button" className="boot-back" aria-label="返回" onClick={onBack}>
+          <Chevron dir="left" />
+        </button>
+      ) : null}
       <span className="boot-title">{title}</span>
     </div>
   );
@@ -480,17 +509,19 @@ function BootHero({
   title,
   sub,
   align = "center",
+  variant,
   children,
 }: {
   title: string;
   sub: string;
   align?: "center" | "left";
+  variant?: "welcome" | "login" | "new";
   children?: React.ReactNode;
 }) {
   return (
-    <div className={`boot-hero ${align}`}>
+    <div className={`boot-hero${variant ? ` boot-hero--${variant}` : ""} ${align}`}>
       {children}
-      <div className="boot-hero-title">{title}</div>
+      <div className={`boot-hero-title${variant ? ` boot-hero-title--${variant}` : ""}`}>{title}</div>
       <div className="boot-hero-sub">{sub}</div>
     </div>
   );
@@ -574,19 +605,27 @@ function NutstoreLogo() {
 function BootFlow({
   boot,
   accountName,
+  activeFolder,
   onNavigate,
   onEnterMain,
   onBackToMain,
+  onBackToRecovery,
   onReopenSwitch,
+  onFolderReady,
+  onRegisterFolder,
   onLoginAttempt,
   showToast,
 }: {
   boot: BootState;
   accountName: string;
+  activeFolder: string | null;
   onNavigate: (b: BootState) => void;
   onEnterMain: () => void;
   onBackToMain: () => void;
+  onBackToRecovery: () => void;
   onReopenSwitch: () => void;
+  onFolderReady: (rec: FolderRecord) => void;
+  onRegisterFolder: (rec: FolderRecord) => void;
   onLoginAttempt: (account: string, password: string) => void;
   showToast: (text: string, ms?: number) => void;
 }) {
@@ -594,14 +633,41 @@ function BootFlow({
   const [openPath, setOpenPath] = useState("");
   const [loginAccount, setLoginAccount] = useState("");
   const [loginPassword, setLoginPassword] = useState("");
+  /* P1-3 模拟：没有真实文件系统时，用这里指定待打开文件夹里的内容，走 D41 三条分支 */
+  const [simKind, setSimKind] = useState<FolderKind>("shimmer");
+  const [openConfirm, setOpenConfirm] = useState<null | "empty" | "foreign">(null);
 
   const cleanPath = folderPath.replace(/[\\/]+$/, "");
   const actualFolder = cleanPath ? `${cleanPath}\\${accountName}` : "";
+  const openTarget = normalizePath(openPath);
+
+  /* P1-3：打开已有文件夹的三条分支（D41） */
+  const handleOpenExisting = () => {
+    if (!openTarget) {
+      showToast("先选一个存放位置（已经填了默认路径）");
+      return;
+    }
+    if (simKind === "shimmer") {
+      onFolderReady({
+        path: openTarget,
+        kind: "shimmer",
+        accountName: folderNameOf(openTarget) || accountName,
+        avatar: null,
+        nutstoreAccount: null,
+      });
+      showToast("已打开所选文件夹里的数据");
+    } else if (simKind === "empty") {
+      setOpenConfirm("empty");
+    } else {
+      setOpenConfirm("foreign");
+    }
+  };
 
   if (boot.page === "welcome") {
     return (
       <div className="boot-page">
-        <BootHero title="欢迎使用闪念" sub="选择数据存放方式，开始使用。">
+        <BootTopBar title="欢迎使用闪念" />
+        <BootHero title="欢迎使用闪念" sub="选择数据存放方式，开始使用。" variant="welcome">
           <div className="boot-hero-wm">
             <BrandLogo />
           </div>
@@ -636,7 +702,7 @@ function BootFlow({
         <BootOption
           title="打开已有的数据文件夹"
           sub="选中存有闪念数据的文件夹"
-          onClick={() => onNavigate({ page: "openExisting" })}
+          onClick={() => onNavigate({ page: "openExisting", from: "local" })}
         />
         <BootInfo title="文件夹与账号" text="打开哪个文件夹，就使用它绑定的头像、用户名和坚果云账号。" />
       </div>
@@ -650,10 +716,11 @@ function BootFlow({
           title="新建数据文件夹"
           onBack={() => {
             if (boot.from === "switch") onReopenSwitch();
+            else if (boot.from === "recovery") onBackToRecovery();
             else onNavigate({ page: "local" });
           }}
         />
-        <BootHero title="新建数据文件夹" sub="便签、笔记和录音保存在本机，离线也能用。" align="left">
+        <BootHero title="新建数据文件夹" sub="便签、笔记和录音保存在本机，离线也能用。" align="left" variant="new">
           <div className="boot-hero-tile">
             <FigIcon name="settings-recording-folder" />
           </div>
@@ -689,8 +756,15 @@ function BootFlow({
               showToast("先选一个存放位置（已经填了默认路径）");
               return;
             }
+            /* P1-2/P1-5：新建文件夹即绑定一套新身份（当前用户名作文件夹名，头像与坚果云账号从空开始） */
+            onFolderReady({
+              path: actualFolder,
+              kind: "shimmer",
+              accountName,
+              avatar: null,
+              nutstoreAccount: null,
+            });
             showToast(`开始使用：数据存在 ${actualFolder}，登录坚果云在底部头像菜单里`);
-            onEnterMain();
           }}
         >
           开始使用
@@ -705,7 +779,13 @@ function BootFlow({
   if (boot.page === "openExisting") {
     return (
       <div className="boot-page">
-        <BootTopBar title="打开已有的数据文件夹" onBack={() => onNavigate({ page: "local" })} />
+        <BootTopBar
+          title="打开已有的数据文件夹"
+          onBack={() => {
+            if (boot.from === "recovery") onBackToRecovery();
+            else onNavigate({ page: "local" });
+          }}
+        />
         <BootHero title="打开已有的数据文件夹" sub="选中存有闪念数据的文件夹" align="left" />
         <label className="boot-field-title" htmlFor="open-folder-path">
           选择文件夹
@@ -722,20 +802,141 @@ function BootFlow({
           <div className="boot-preview-title">实际文件夹</div>
           <div className="boot-preview-value">{openPath || "—"}</div>
         </div>
-        <button
-          type="button"
-          className="btn-primary boot-primary"
-          onClick={() => {
-            if (!openPath.trim()) {
-              showToast("先选一个存放位置（已经填了默认路径）");
-              return;
-            }
-            showToast("已打开所选文件夹里的数据");
-            onEnterMain();
-          }}
-        >
+        <div className="sim-box">
+          <div className="sim-title">模拟：这个文件夹里有什么（开发调试）</div>
+          <div className="sim-options">
+            {(
+              [
+                ["shimmer", "含闪念数据"],
+                ["empty", "空文件夹"],
+                ["foreign", "有其他内容"],
+              ] as [FolderKind, string][]
+            ).map(([k, label]) => (
+              <button
+                key={k}
+                type="button"
+                className={`sim-option${simKind === k ? " selected" : ""}`}
+                onClick={() => setSimKind(k)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <div className="sim-note">
+            没有真实文件系统时，用这里指定文件夹内容来走 D41 的三条分支；正式版改为真实读取文件夹（见 stage1-breakdown.md P1
+            记录）。
+          </div>
+        </div>
+        <button type="button" className="btn-primary boot-primary" onClick={handleOpenExisting}>
           打开
         </button>
+        {openConfirm === "empty" ? (
+          <Modal onClose={() => setOpenConfirm(null)}>
+            <div className="confirm-title">这个文件夹是空的</div>
+            <p className="confirm-text">里面还没有闪念数据，要在这里新建吗？</p>
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="btn-ghost"
+                onClick={() => {
+                  onRegisterFolder({
+                    path: openTarget,
+                    kind: "empty",
+                    accountName: folderNameOf(openTarget) || accountName,
+                    avatar: null,
+                    nutstoreAccount: null,
+                  });
+                  setOpenConfirm(null);
+                }}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => {
+                  setOpenConfirm(null);
+                  onFolderReady({
+                    path: openTarget,
+                    kind: "shimmer",
+                    accountName: folderNameOf(openTarget) || accountName,
+                    avatar: null,
+                    nutstoreAccount: null,
+                  });
+                  showToast("已在这里新建闪念数据");
+                }}
+              >
+                在这里新建
+              </button>
+            </div>
+          </Modal>
+        ) : null}
+        {openConfirm === "foreign" ? (
+          <Modal onClose={() => setOpenConfirm(null)}>
+            <div className="confirm-title">很可能选错了文件夹</div>
+            <p className="confirm-text">这个文件夹里有别的内容，没有闪念数据。请重新选择。</p>
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => {
+                  onRegisterFolder({
+                    path: openTarget,
+                    kind: "foreign",
+                    accountName: folderNameOf(openTarget) || accountName,
+                    avatar: null,
+                    nutstoreAccount: null,
+                  });
+                  setOpenConfirm(null);
+                }}
+              >
+                重新选择
+              </button>
+            </div>
+          </Modal>
+        ) : null}
+      </div>
+    );
+  }
+
+  /* P1-4：目录恢复页（D41）——绑定的数据文件夹找不到了，或数据文件损坏了，都进这一页 */
+  if (boot.page === "recovery") {
+    const lost = activeFolder ?? "—";
+    const isCorrupt = boot.reason === "corrupt";
+    return (
+      <div className="boot-page">
+        <BootTopBar title={isCorrupt ? "数据文件损坏" : "找不到数据文件夹"} />
+        <BootHero
+          title={isCorrupt ? "数据文件损坏" : "找不到数据文件夹"}
+          sub={
+            isCorrupt
+              ? "这个文件夹里的数据文件损坏了，无法读取。先不要新建，试试重新定位到原来的文件夹。"
+              : "闪念找不到绑定的数据文件夹了，可能是被删除、改名、移走，或者所在的盘被拔掉了。"
+          }
+          align="left"
+          variant="new"
+        />
+        <div className="boot-preview">
+          <div className="boot-preview-title">{isCorrupt ? "损坏的数据所在文件夹" : "找不到的文件夹"}</div>
+          <div className="boot-preview-value">{lost}</div>
+        </div>
+        <div className="boot-group-title">选择一种方式恢复</div>
+        <BootOption
+          title="重新定位"
+          sub="找到改名或移走后的文件夹，恢复使用"
+          onClick={() => onNavigate({ page: "openExisting", from: "recovery" })}
+        />
+        <BootOption
+          title="新建数据文件夹"
+          sub="原来的找不回来了，在新位置重新开始"
+          onClick={() => onNavigate({ page: "newFolder", from: "recovery" })}
+        />
+        <BootOption
+          title="打开已有的数据文件夹"
+          sub="选中存有闪念数据的文件夹"
+          onClick={() => onNavigate({ page: "openExisting", from: "recovery" })}
+        />
+        <BootInfo title="不会悄悄新建" text="闪念不会在你没确认的情况下新建空文件夹，原来的数据还在原来的位置。" />
       </div>
     );
   }
@@ -750,7 +951,7 @@ function BootFlow({
           else onNavigate({ page: "welcome" });
         }}
       />
-      <BootHero title="登录坚果云" sub="登录后同步已有数据，也可以跳过。" align="left">
+      <BootHero title="登录坚果云" sub="登录后同步已有数据，也可以跳过。" align="left" variant="login">
         <NutstoreLogo />
       </BootHero>
       <div className="login-field">
@@ -969,7 +1170,7 @@ function SettingsPage({
   return (
     <div className="settings-page">
       <div className="settings-header">
-        <h1>设置</h1>
+        <h1 style={{ margin: "0 auto" }}>设置</h1>
         <button type="button" className="settings-close" aria-label="关闭设置" onClick={onClose}>
           <CloseIcon />
         </button>
@@ -1541,7 +1742,7 @@ function TabContent({
 
   return (
     <div className="tab-content">
-      <div className="subnav">
+      <div className={tab === "news" ? "subnav subnav--flex" : "subnav"}>
         {subnav.map((s) => (
           <button
             key={s.id}
@@ -1713,10 +1914,26 @@ function TabContent({
 export default function App() {
   const [theme, setTheme] = useStored("shimmer.theme", "starlit_purple_blue");
   const [fontSize, setFontSize] = useStored("shimmer.fontSize", "standard");
-  const [booted, setBooted] = useStored("shimmer.booted", false);
-  const [boot, setBoot] = useState<BootState | null>(() =>
-    booted ? null : { page: "welcome" },
-  );
+  const [, setBooted] = useStored("shimmer.booted", false);
+  /* P1-6 / P1-4：启动时决定去向——没完成过启动进欢迎页；绑定的文件夹丢了或数据坏了进恢复页；否则回主界面（读 shimmer.lastTab） */
+  const [boot, setBoot] = useState<BootState | null>(() => {
+    if (!readStored("shimmer.booted", false)) return { page: "welcome" };
+    const active = readStored<string | null>("shimmer.activeFolder", null);
+    if (active && readStored("shimmer.folderMissing", false)) return { page: "recovery", reason: "missing" };
+    if (active && readStored("shimmer.dataCorrupt", false)) return { page: "recovery", reason: "corrupt" };
+    return null;
+  });
+  const [recoveryReason, setRecoveryReason] = useState<"missing" | "corrupt">(() => {
+    if (readStored("shimmer.folderMissing", false)) return "missing";
+    if (readStored("shimmer.dataCorrupt", false)) return "corrupt";
+    return "missing";
+  });
+  /* P1：数据目录与三者绑定（localStorage 模拟；真实文件系统待接，见 stage1-breakdown.md P1 记录） */
+  const [folders, setFolders] = useStored<Record<string, FolderRecord>>("shimmer.folders", {});
+  const [activeFolder, setActiveFolder] = useStored<string | null>("shimmer.activeFolder", null);
+  const [, setFolderMissing] = useStored("shimmer.folderMissing", false);
+  const [, setDataCorrupt] = useStored("shimmer.dataCorrupt", false);
+  const [nutstoreAccount, setNutstoreAccount] = useStored<string | null>("shimmer.nutstoreAccount", null);
   const [tab, setTab] = useStored<TabId>("shimmer.lastTab", "memos");
   const [subByTab, setSubByTab] = useStored<Record<TabId, string>>("shimmer.lastSub", {
     memos: "",
@@ -1768,8 +1985,10 @@ export default function App() {
   const [recFolder, setRecFolder] = useStored("shimmer.recFolder", "数据文件夹 / recordings");
 
   const [dialog, setDialog] = useState<
-    null | "rename" | "avatar" | "switch" | "logout" | "logoutAccount"
+    null | "rename" | "avatar" | "switch" | "switchConfirm" | "logout" | "logoutAccount"
   >(null);
+  const [switchPending, setSwitchPending] = useState<string | null>(null);
+  const [pendingNutstore, setPendingNutstore] = useState("");
   const [renameName, setRenameName] = useState("");
   const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
   const avatarFileRef = useRef<HTMLInputElement>(null);
@@ -1794,6 +2013,85 @@ export default function App() {
     setBoot(null);
     setSettingsOpen(false);
   }, [setBooted]);
+
+  /* P1-5 三者绑定：绑定一个文件夹 = 登记它 + 设为当前 + 应用它绑定的头像/用户名/坚果云账号 + 清掉丢失/损坏标记。
+   * 已登记过的闪念文件夹以登记的身份为准（新建时传进来的空身份不覆盖已有身份）。 */
+  const bindFolder = useCallback(
+    (rec: FolderRecord) => {
+      const stored = folders[rec.path];
+      const finalRec = stored && stored.kind === "shimmer" ? stored : rec;
+      setFolders({ ...folders, [finalRec.path]: finalRec });
+      setActiveFolder(finalRec.path);
+      setAccountName(finalRec.accountName);
+      setAvatarDataUrl(finalRec.avatar);
+      setNutstoreAccount(finalRec.nutstoreAccount);
+      setLoggedIn(!!finalRec.nutstoreAccount);
+      setFolderMissing(false);
+      setDataCorrupt(false);
+    },
+    [
+      folders,
+      setFolders,
+      setActiveFolder,
+      setAccountName,
+      setAvatarDataUrl,
+      setNutstoreAccount,
+      setLoggedIn,
+      setFolderMissing,
+      setDataCorrupt,
+    ],
+  );
+
+  /* 只登记文件夹内容判定结果（P1-3 空/有别的内容分支），不绑定、不进主界面 */
+  const registerFolder = useCallback(
+    (rec: FolderRecord) => {
+      setFolders({ ...folders, [rec.path]: rec });
+    },
+    [folders, setFolders],
+  );
+
+  /* 文件夹就绪（新建 / 打开已有 / 恢复定位成功）：绑定后进主界面；P1-6 由 shimmer.lastTab 恢复上次 tab */
+  const handleFolderReady = useCallback(
+    (rec: FolderRecord) => {
+      bindFolder(rec);
+      enterMain();
+    },
+    [bindFolder, enterMain],
+  );
+
+  const goRecovery = useCallback((reason: "missing" | "corrupt") => {
+    setRecoveryReason(reason);
+    setBoot({ page: "recovery", reason });
+  }, []);
+
+  /* 打开切换本地账号弹窗：本机已有账号按登记的文件夹列出；旧状态下当前文件夹未登记时先补登记 */
+  const openSwitch = useCallback(() => {
+    if (activeFolder && !folders[activeFolder]) {
+      setFolders({
+        ...folders,
+        [activeFolder]: {
+          path: activeFolder,
+          kind: "shimmer",
+          accountName,
+          avatar: avatarDataUrl,
+          nutstoreAccount,
+        },
+      });
+    }
+    setSwitchPending(activeFolder);
+    setDialog("switch");
+  }, [activeFolder, folders, setFolders, accountName, avatarDataUrl, nutstoreAccount]);
+
+  /* P1-5：确认切换后才一起换三者 */
+  const applySwitch = () => {
+    const target = switchPending;
+    setDialog(null);
+    if (!target || target === activeFolder) return;
+    const rec = folders[target];
+    if (!rec) return;
+    bindFolder(rec);
+    showToast(`已切换到「${rec.accountName}」：头像、用户名和坚果云账号一起换过来了`);
+  };
 
   const switchTab = useCallback(
     (id: TabId) => {
@@ -1884,6 +2182,7 @@ export default function App() {
       showToast("先填坚果云账号和应用密码（演示可随便填）");
       return;
     }
+    setPendingNutstore(account);
     setSyncing(true);
     window.setTimeout(() => {
       setSyncing(false);
@@ -1891,8 +2190,25 @@ export default function App() {
     }, 1200);
   };
 
-  const exitToWelcome = () => {
+  /* P1-5：退出登录只解绑坚果云账号（数据还在本地），回到欢迎页；P0 导航行为不变 */
+  const exitNutstoreLogin = () => {
     setLoggedIn(false);
+    setNutstoreAccount(null);
+    if (activeFolder && folders[activeFolder]) {
+      setFolders({ ...folders, [activeFolder]: { ...folders[activeFolder], nutstoreAccount: null } });
+    }
+    setBooted(false);
+    setBoot({ page: "welcome" });
+    setDialog(null);
+  };
+
+  /* P1-5：退出账号 = 本地与坚果云一起退出，解绑当前文件夹，回到欢迎页；登记的文件夹记录保留，下次可再选 */
+  const exitAccount = () => {
+    setLoggedIn(false);
+    setNutstoreAccount(null);
+    setActiveFolder(null);
+    setFolderMissing(false);
+    setDataCorrupt(false);
     setBooted(false);
     setBoot({ page: "welcome" });
     setDialog(null);
@@ -1937,7 +2253,7 @@ export default function App() {
         }}
       >
         <div className="brand">
-          <BrandLogo />
+          <BrandLogo size={30} />
           <span className="brand-text">闪念</span>
         </div>
         <div className="title-actions">
@@ -1983,7 +2299,7 @@ export default function App() {
             title="最小化"
             aria-label="最小化"
           >
-            <FigIcon name="window-minimize" />
+            <FigIcon name="window-minimize" className="window-sys-icon" />
           </button>
           <button
             type="button"
@@ -1998,7 +2314,7 @@ export default function App() {
             title={maximized ? "还原" : "最大化"}
             aria-label={maximized ? "还原" : "最大化"}
           >
-            <FigIcon name="window-maximize" />
+            <FigIcon name="window-maximize" className="window-sys-icon" />
           </button>
           <button
             type="button"
@@ -2007,7 +2323,7 @@ export default function App() {
             title="关闭"
             aria-label="关闭"
           >
-            <FigIcon name="window-close" />
+            <FigIcon name="window-close" className="window-sys-icon" />
           </button>
         </div>
       </header>
@@ -2036,13 +2352,17 @@ export default function App() {
           <BootFlow
             boot={boot}
             accountName={accountName}
+            activeFolder={activeFolder}
             onNavigate={setBoot}
             onEnterMain={enterMain}
             onBackToMain={() => setBoot(null)}
+            onBackToRecovery={() => goRecovery(recoveryReason)}
             onReopenSwitch={() => {
               setBoot(null);
-              setDialog("switch");
+              openSwitch();
             }}
+            onFolderReady={handleFolderReady}
+            onRegisterFolder={registerFolder}
             onLoginAttempt={handleLoginAttempt}
             showToast={showToast}
           />
@@ -2090,7 +2410,7 @@ export default function App() {
                 recFolder={recFolder}
                 onRecFolder={setRecFolder}
                 accountName={accountName}
-                onOpenSwitch={() => setDialog("switch")}
+                onOpenSwitch={openSwitch}
                 onClose={() => setSettingsOpen(false)}
                 showToast={showToast}
               />
@@ -2122,7 +2442,7 @@ export default function App() {
               setAvatarPreview(avatarDataUrl);
               setDialog("avatar");
             }}
-            onOpenSwitch={() => setDialog("switch")}
+            onOpenSwitch={openSwitch}
             onLogout={() => setDialog("logout")}
             onLogoutAccount={() => setDialog("logoutAccount")}
           />
@@ -2154,7 +2474,12 @@ export default function App() {
               className="btn-primary"
               onClick={() => {
                 const v = renameName.trim();
-                if (v) setAccountName(v);
+                if (v) {
+                  setAccountName(v);
+                  if (activeFolder && folders[activeFolder]) {
+                    setFolders({ ...folders, [activeFolder]: { ...folders[activeFolder], accountName: v } });
+                  }
+                }
                 setDialog(null);
               }}
             >
@@ -2195,7 +2520,15 @@ export default function App() {
               className="btn-primary"
               disabled={!avatarPreview}
               onClick={() => {
-                if (avatarPreview) setAvatarDataUrl(avatarPreview);
+                if (avatarPreview) {
+                  setAvatarDataUrl(avatarPreview);
+                  if (activeFolder && folders[activeFolder]) {
+                    setFolders({
+                      ...folders,
+                      [activeFolder]: { ...folders[activeFolder], avatar: avatarPreview },
+                    });
+                  }
+                }
                 setDialog(null);
               }}
             >
@@ -2218,10 +2551,29 @@ export default function App() {
             <select
               id="switch-account"
               className="device-select"
-              value={accountName}
-              onChange={() => undefined}
+              value={switchPending ?? ""}
+              onChange={(e) => setSwitchPending(e.target.value || null)}
             >
-              <option value={accountName}>{accountName}</option>
+              {(() => {
+                const list = Object.values(folders).filter((f) => f.kind === "shimmer");
+                if (activeFolder && !folders[activeFolder]) {
+                  list.unshift({
+                    path: activeFolder,
+                    kind: "shimmer",
+                    accountName,
+                    avatar: avatarDataUrl,
+                    nutstoreAccount,
+                  });
+                }
+                if (list.length === 0) {
+                  return <option value="">还没有本机账号，先新建一个</option>;
+                }
+                return list.map((f) => (
+                  <option key={f.path} value={f.path}>
+                    {f.accountName}（{f.path}）
+                  </option>
+                ));
+              })()}
             </select>
             <div className="switch-new">
               <span>本机没有记录，或想换个新位置？</span>
@@ -2236,24 +2588,74 @@ export default function App() {
                 新建
               </button>
             </div>
+            <div className="sim-box">
+              <div className="sim-title">模拟：数据目录异常（开发调试）</div>
+              <div className="sim-note">
+                没有真实文件系统时，用这里模拟启动时绑定的文件夹找不到了 / 数据文件损坏了，走恢复页。
+              </div>
+              <div className="sim-options">
+                <button
+                  type="button"
+                  className="sim-option"
+                  onClick={() => {
+                    setFolderMissing(true);
+                    setDialog(null);
+                    goRecovery("missing");
+                  }}
+                >
+                  模拟：文件夹丢失
+                </button>
+                <button
+                  type="button"
+                  className="sim-option"
+                  onClick={() => {
+                    setDataCorrupt(true);
+                    setDialog(null);
+                    goRecovery("corrupt");
+                  }}
+                >
+                  模拟：数据文件损坏
+                </button>
+              </div>
+            </div>
           </div>
           <div className="modal-actions">
             <button type="button" className="btn-ghost" onClick={() => setDialog(null)}>
               取消
             </button>
-            <button type="button" className="btn-primary" onClick={() => setDialog(null)}>
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={() => {
+                if (!switchPending || switchPending === activeFolder) {
+                  setDialog(null);
+                  return;
+                }
+                setDialog("switchConfirm");
+              }}
+            >
               确认切换
             </button>
           </div>
         </Modal>
       )}
 
+      {dialog === "switchConfirm" && switchPending && folders[switchPending] ? (
+        <ConfirmDialog
+          title="切换本地账号？"
+          text={`换到「${folders[switchPending].accountName}」后，头像、用户名和坚果云账号会一起切换为该文件夹绑定的那一套。`}
+          confirmLabel="确认切换"
+          onConfirm={applySwitch}
+          onCancel={() => setDialog("switch")}
+        />
+      ) : null}
+
       {dialog === "logout" && (
         <ConfirmDialog
           title="退出登录？"
           text="退出后同步会停，数据还在本地"
           confirmLabel="退出登录"
-          onConfirm={exitToWelcome}
+          onConfirm={exitNutstoreLogin}
           onCancel={() => setDialog(null)}
         />
       )}
@@ -2262,7 +2664,7 @@ export default function App() {
         <ConfirmDialog
           title="退出账号？"
           confirmLabel="退出账号"
-          onConfirm={exitToWelcome}
+          onConfirm={exitAccount}
           onCancel={() => setDialog(null)}
         />
       )}
@@ -2288,6 +2690,13 @@ export default function App() {
               onClick={() => {
                 setNoCloud(false);
                 setLoggedIn(true);
+                setNutstoreAccount(pendingNutstore || null);
+                if (activeFolder && folders[activeFolder]) {
+                  setFolders({
+                    ...folders,
+                    [activeFolder]: { ...folders[activeFolder], nutstoreAccount: pendingNutstore || null },
+                  });
+                }
                 enterMain();
               }}
             >

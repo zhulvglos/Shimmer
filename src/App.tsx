@@ -97,6 +97,95 @@ function Chevron({ dir }: { dir: "left" | "right" | "up" | "down" }) {
   );
 }
 
+/* Demo 原型里的羽毛风线条图标（24×24，描边 1.8）：头像菜单与启动页选项卡用。
+ * Figma 41 图标里没有登录/登出/铅笔/图片/云上传这几种，这里按 Demo 原样内联路径数据。 */
+function FeatherIcon({
+  kind,
+  className,
+}: {
+  kind: "login" | "edit" | "image" | "folder" | "logout" | "cloudUp" | "folderPlus" | "folderOpen";
+  className?: string;
+}) {
+  const paths: Record<string, React.ReactNode> = {
+    login: (
+      <>
+        <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+        <path d="m16 17 5-5-5-5" />
+        <path d="M21 12H9" />
+      </>
+    ),
+    edit: <path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />,
+    image: (
+      <>
+        <rect x="3" y="3" width="18" height="18" rx="2.5" />
+        <circle cx="9" cy="9" r="1.8" />
+        <path d="m21 15-4.3-4.3a1.5 1.5 0 0 0-2.1 0L6 19.3" />
+      </>
+    ),
+    folder: (
+      <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />
+    ),
+    logout: (
+      <>
+        <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" />
+        <path d="m10 17-5-5 5-5" />
+        <path d="M15 12H5" />
+      </>
+    ),
+    cloudUp: (
+      <>
+        <path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" />
+        <path d="M12 16.6v-4.8M9.8 13.9l2.2-2.2 2.2 2.2" />
+      </>
+    ),
+    folderPlus: (
+      <>
+        <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />
+        <path d="M12 10.5v6M9 13.5h6" />
+      </>
+    ),
+    folderOpen: (
+      <>
+        <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+        <path d="M2 13h20l-2.2 6.2a2 2 0 0 1-1.9 1.3H6.1a2 2 0 0 1-1.9-1.3L2 13Z" />
+      </>
+    ),
+  };
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.8}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+    >
+      {paths[kind]}
+    </svg>
+  );
+}
+
+/* Demo 启动页选项卡右侧的小箭头（6×11，细线 chevron） */
+function ChevronSm() {
+  return (
+    <svg
+      width="6"
+      height="11"
+      viewBox="0 0 6 11"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.4}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M1 1l4 4.5L1 10" />
+    </svg>
+  );
+}
+
 /* ---------- 一级导航：便签 / 笔记 / 录音 / 新闻，纯图标，无文字 ---------- */
 /* 图标路径取自 Figma 导出的 41 个图标（nav-memo / nav-notes / nav-recording / nav-news） */
 const TABS: { id: TabId; label: string; paths: string[] }[] = [
@@ -415,23 +504,45 @@ function BottomBar({
         )}
       </div>
       {menuOpen ? (
-        <div className="avatar-menu" role="menu">
-          <button type="button" role="menuitem" onClick={pick(loggedIn ? onLogout : onOpenLogin)}>
-            {loggedIn ? "退出登录" : "登录坚果云"}
-          </button>
-          <button type="button" role="menuitem" onClick={pick(onOpenRename)}>
-            修改用户名
-          </button>
-          <button type="button" role="menuitem" onClick={pick(onOpenAvatar)}>
-            修改头像
-          </button>
-          <button type="button" role="menuitem" onClick={pick(onOpenSwitch)}>
-            切换本地账号
-          </button>
-          <button type="button" role="menuitem" onClick={pick(onLogoutAccount)}>
-            退出账号
-          </button>
-        </div>
+        <>
+          <div
+            className="avatar-menu-backdrop"
+            aria-hidden="true"
+            onMouseDown={() => setMenuOpen(false)}
+          />
+          <div className="avatar-menu" role="menu">
+            <button
+              type="button"
+              className="am-item"
+              role="menuitem"
+              onClick={pick(loggedIn ? onLogout : onOpenLogin)}
+            >
+              <FeatherIcon kind="login" />
+              <span>{loggedIn ? "退出登录" : "登录坚果云"}</span>
+            </button>
+            <button type="button" className="am-item" role="menuitem" onClick={pick(onOpenRename)}>
+              <FeatherIcon kind="edit" />
+              <span>修改用户名</span>
+            </button>
+            <button type="button" className="am-item" role="menuitem" onClick={pick(onOpenAvatar)}>
+              <FeatherIcon kind="image" />
+              <span>修改头像</span>
+            </button>
+            <button type="button" className="am-item" role="menuitem" onClick={pick(onOpenSwitch)}>
+              <FeatherIcon kind="folder" />
+              <span>切换本地账号</span>
+            </button>
+            <button
+              type="button"
+              className="am-item"
+              role="menuitem"
+              onClick={pick(onLogoutAccount)}
+            >
+              <FeatherIcon kind="logout" />
+              <span>退出账号</span>
+            </button>
+          </div>
+        </>
       ) : null}
     </footer>
   );
@@ -530,16 +641,28 @@ function BootHero({
 function BootOption({
   title,
   sub,
+  icon,
   onClick,
 }: {
   title: string;
   sub: string;
+  icon?: "cloudUp" | "folder" | "folderPlus" | "folderOpen";
   onClick: () => void;
 }) {
   return (
     <button type="button" className="boot-option" onClick={onClick}>
-      <span className="boot-option-title">{title}</span>
-      <span className="boot-option-sub">{sub}</span>
+      {icon ? (
+        <span className="boot-option-tile">
+          <FeatherIcon kind={icon} />
+        </span>
+      ) : null}
+      <span className="boot-option-text">
+        <span className="boot-option-title">{title}</span>
+        <span className="boot-option-sub">{sub}</span>
+      </span>
+      <span className="boot-option-arrow">
+        <ChevronSm />
+      </span>
     </button>
   );
 }
@@ -665,20 +788,25 @@ function BootFlow({
 
   if (boot.page === "welcome") {
     return (
-      <div className="boot-page">
-        <BootTopBar title="欢迎使用闪念" />
+      <div className="boot-page boot-welcome">
+        <div className="boot-brand">
+          <BrandLogo size={32} />
+          <span className="boot-brand-text">闪念</span>
+        </div>
         <BootHero title="欢迎使用闪念" sub="选择数据存放方式，开始使用。" variant="welcome">
           <div className="boot-hero-wm">
-            <BrandLogo />
+            <BrandLogo size={242} />
           </div>
         </BootHero>
         <div className="boot-group-title">选择一种方式</div>
         <BootOption
+          icon="cloudUp"
           title="从坚果云同步"
           sub="换了设备？登录后同步已有数据"
           onClick={() => onNavigate({ page: "login", from: "welcome" })}
         />
         <BootOption
+          icon="folder"
           title="数据存本地"
           sub="新建或打开已有的数据文件夹"
           onClick={() => onNavigate({ page: "local" })}
@@ -695,11 +823,13 @@ function BootFlow({
         <BootHero title="数据存本地" sub="数据保存在这台设备的文件夹里，不联网也能使用。" />
         <div className="boot-group-title">选择数据文件夹</div>
         <BootOption
+          icon="folderPlus"
           title="新建数据文件夹"
           sub="首次使用，选一个文件夹保存数据"
           onClick={() => onNavigate({ page: "newFolder", from: "local" })}
         />
         <BootOption
+          icon="folderOpen"
           title="打开已有的数据文件夹"
           sub="选中存有闪念数据的文件夹"
           onClick={() => onNavigate({ page: "openExisting", from: "local" })}
@@ -1742,7 +1872,7 @@ function TabContent({
 
   return (
     <div className="tab-content">
-      <div className={tab === "news" ? "subnav subnav--flex" : "subnav"}>
+      <div className={tab === "notes" || tab === "news" ? "subnav subnav--3" : "subnav"}>
         {subnav.map((s) => (
           <button
             key={s.id}
@@ -2109,13 +2239,15 @@ export default function App() {
 
   const togglePin = async () => {
     const w = getCurrentWindow();
+    const next = !pinned;
+    /* 先改按钮状态再调系统接口：接口在个别机器上抛错时按钮也不会卡在旧态；
+     * 若接口真的失败，再把状态翻回去。 */
+    setPinned(next);
     try {
-      const next = !pinned;
       await w.setAlwaysOnTop(next);
-      setPinned(next);
       showToast(next ? "窗口已置顶" : "已取消置顶");
     } catch {
-      /* 忽略 */
+      setPinned(!next);
     }
   };
 
@@ -2247,6 +2379,7 @@ export default function App() {
       {boot === null && (
       <header
         className="titlebar"
+        data-tauri-drag-region
         onMouseDown={(e) => {
           if ((e.target as HTMLElement).closest("button, input, select, textarea, a")) return;
           getCurrentWindow().startDragging().catch(() => {});
@@ -2270,7 +2403,7 @@ export default function App() {
               </button>
               <button
                 type="button"
-                className="window-btn"
+                className={`window-btn${pinned ? " pin-on" : ""}`}
                 onClick={togglePin}
                 title={pinned ? "取消置顶" : "置顶窗口"}
                 aria-label="置顶窗口"
@@ -2344,6 +2477,7 @@ export default function App() {
       {boot !== null ? (
         <main
           className="content-stage boot-stage"
+          data-tauri-drag-region
           onMouseDown={(e) => {
             if ((e.target as HTMLElement).closest("button, input, select, textarea, a")) return;
             getCurrentWindow().startDragging().catch(() => {});

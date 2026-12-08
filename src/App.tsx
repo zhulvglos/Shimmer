@@ -534,10 +534,10 @@ export function comboOf(e: KeyboardEvent | React.KeyboardEvent): string | null {
 }
 
 /* ---------- 通用弹窗 ---------- */
-function Modal({ children, onClose }: { children: React.ReactNode; onClose: () => void }) {
+function Modal({ children, onClose, className = "" }: { children: React.ReactNode; onClose: () => void; className?: string }) {
   return (
     <div className="modal-overlay" onClick={onClose}>
-      <div className="modal-box" onClick={(e) => e.stopPropagation()}>
+      <div className={`modal-box ${className}`} role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
         {children}
       </div>
     </div>
@@ -2840,7 +2840,12 @@ export default function App() {
       )}
 
       {noCloud && (
-        <Modal onClose={() => undefined}>
+        <Modal onClose={() => undefined} className="boot-login-result">
+          <div className="boot-login-result-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9ZM5.5 5.5l13 13" />
+            </svg>
+          </div>
           <div className="confirm-title">云端暂无数据</div>
           <p className="confirm-text">这个账号还没同步过闪念。先进闪念，从空的开始写。</p>
           <div className="modal-actions">

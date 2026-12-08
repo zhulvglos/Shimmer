@@ -346,7 +346,7 @@ export function SettingsPage({
           </div>
         </div>
 
-        <div className="set-group-title">文件</div>
+        <div className="set-group-title set-group-title--files">文件</div>
 
         <SetRow
           icon="settings-export"
@@ -467,7 +467,7 @@ export function SettingsPage({
           <p className="engine-note">新录音存到这里。</p>
         </SetRow>
 
-        <div className="set-group-title">录音</div>
+        <div className="set-group-title set-group-title--recording">录音</div>
 
         <SetRow
           icon="settings-transcription"
@@ -615,50 +615,52 @@ export function SettingsPage({
           </div>
         </SetRow>
 
-        <SetRow
-          icon="settings-mic"
-          title="麦克风"
-          sub="录音用哪个"
-          value={deviceLabel(MIC_OPTIONS, mic)}
-          expanded={expanded === "mic"}
-          onToggle={() => toggle("mic")}
-        >
-          <select
-            className="device-select"
-            value={mic}
-            onChange={(e) => {
-              onMic(e.target.value);
-              showToast(`麦克风：${deviceLabel(MIC_OPTIONS, e.target.value)}`);
-            }}
-          >
-            {MIC_OPTIONS.map((o) => (
-              <option key={o.id} value={o.id}>
-                {o.virtual ? `${o.label}（虚拟）` : o.label}
-              </option>
-            ))}
-          </select>
-        </SetRow>
+        <div className="set-row-wrap">
+          <div className="set-row">
+            <span className="set-icon"><FigIcon name="settings-mic" /></span>
+            <span className="set-texts">
+              <label className="set-title" htmlFor="settings-mic">麦克风</label>
+              <span className="set-sub">录音用哪个</span>
+            </span>
+            <select
+              id="settings-mic"
+              className="device-select"
+              value={mic}
+              onChange={(e) => {
+                onMic(e.target.value);
+                showToast(`麦克风：${deviceLabel(MIC_OPTIONS, e.target.value)}`);
+              }}
+            >
+              {MIC_OPTIONS.map((o) => (
+                <option key={o.id} value={o.id}>
+                  {o.virtual ? `${o.label}（虚拟）` : o.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
 
-        <SetRow
-          icon="settings-speaker"
-          title="播放设备"
-          sub="扬声器 / 耳机"
-          value={deviceLabel(SPEAKER_OPTIONS, speaker)}
-          expanded={expanded === "speaker"}
-          onToggle={() => toggle("speaker")}
-        >
-          <select
-            className="device-select"
-            value={speaker}
-            onChange={(e) => onSpeaker(e.target.value)}
-          >
-            {SPEAKER_OPTIONS.map((o) => (
-              <option key={o.id} value={o.id}>
-                {o.virtual ? `${o.label}（虚拟）` : o.label}
-              </option>
-            ))}
-          </select>
-        </SetRow>
+        <div className="set-row-wrap">
+          <div className="set-row">
+            <span className="set-icon"><FigIcon name="settings-speaker" /></span>
+            <span className="set-texts">
+              <label className="set-title" htmlFor="settings-speaker">播放设备</label>
+              <span className="set-sub">扬声器 / 耳机</span>
+            </span>
+            <select
+              id="settings-speaker"
+              className="device-select"
+              value={speaker}
+              onChange={(e) => onSpeaker(e.target.value)}
+            >
+              {SPEAKER_OPTIONS.map((o) => (
+                <option key={o.id} value={o.id}>
+                  {o.virtual ? `${o.label}（虚拟）` : o.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
       </div>
     </div>
   );

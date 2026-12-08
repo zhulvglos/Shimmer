@@ -184,9 +184,20 @@ export function useCardWindows(key: string, cards: LocalCard[], enabled: boolean
       const step = (held.current.indexOf(id) + 1) * 24 * scale;
       const rightOfMain = position.x + size.width + step;
       const leftOfMain = position.x - 260 * scale - step;
-      const idealX = !edgeOnLeft && leftOfMain >= left ? leftOfMain : rightOfMain;
-      const x = Math.max(left, Math.min(idealX, area ? left + area.size.width - 260 * scale : idealX));
-      const y = Math.max(top, Math.min(position.y + step + 70 * scale, area ? top + area.size.height - 220 * scale : position.y + step + 70 * scale));
+      const rightOfEdge = rightOfMain + edgeWidth * scale;
+      const maxX = area ? left + area.size.width - 260 * scale : rightOfEdge;
+      const maxY = area ? top + area.size.height - 220 * scale : position.y + size.height;
+      let idealX = rightOfMain;
+      let idealY = position.y + step + 70 * scale;
+      if (!edgeOnLeft) {
+        // Place the two windows on separate sides when possible. A window
+        // snapped to the left still leaves room for its edge strip on the right.
+        if (leftOfMain >= left) idealX = leftOfMain;
+        else if (rightOfEdge <= maxX) idealX = rightOfEdge;
+        else idealY = Math.min(maxY, position.y + (112 + edgeHeight) * scale + step);
+      }
+      const x = Math.max(left, Math.min(idealX, maxX));
+      const y = Math.max(top, Math.min(idealY, maxY));
       const child = new WebviewWindow(`shimmer-float-${crypto.randomUUID()}`, {
         url: "index.html?cardWindow=float", title: "闪念浮贴", width: 260, height: 220,
         x: x / scale, y: y / scale, alwaysOnTop: true, skipTaskbar: true, decorations: false, transparent: false, visible: false, resizable: false,

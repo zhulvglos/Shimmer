@@ -61,11 +61,12 @@ jobs:
             }
           }
 
-          function Test-ShimmerLaunch {
+          function Test-ShimmerLaunch([switch]$CheckUi) {
             $app = Get-ChildItem -LiteralPath $env:ProgramFiles -Filter shimmer.exe -File -Recurse -ErrorAction SilentlyContinue |
               Where-Object { $_.Directory.Name -eq '闪念' } |
               Select-Object -First 1
             if (!$app) { throw "Shimmer was not found in its installed location." }
+            if ($CheckUi) { $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9331' }
             $process = Start-Process -FilePath $app.FullName -PassThru
             try {
               $deadline = [DateTime]::UtcNow.AddSeconds(30)
@@ -77,6 +78,10 @@ jobs:
                   if (!(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($process.Id)" |
                     Where-Object { $_.Name -eq 'msedgewebview2.exe' })) { continue }
                   Write-Host "Shimmer opened a window and initialized WebView2."
+                  if ($CheckUi) {
+                    node scripts/verify-windows.mjs
+                    if ($LASTEXITCODE -ne 0) { throw "Installed app failed the Windows UI checks." }
+                  }
                   return
                 }
               } while ([DateTime]::UtcNow -lt $deadline)
@@ -102,11 +107,18 @@ jobs:
           $currentMsi = Get-ChildItem src-tauri/target/release/bundle/msi -Filter *.msi -File
           if (@($currentMsi).Count -ne 1) { throw "Expected one current MSI." }
           Install-Shimmer $currentMsi
-          Test-ShimmerLaunch
+          Test-ShimmerLaunch -CheckUi
 
       - name: Upload MSI artifact
         uses: actions/upload-artifact@v4
         with:
           name: shimmer-windows-msi
           path: src-tauri/target/release/bundle/msi/*.msi
+          if-no-files-found: error
+
+      - name: Upload Windows verification screenshots
+        uses: actions/upload-artifact@v4
+        with:
+          name: shimmer-windows-ui
+          path: ${{ runner.temp }}/shimmer-ui-check/*.png
           if-no-files-found: error

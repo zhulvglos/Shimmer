@@ -1,0 +1,12 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "card-windows",
+  "description": "Attached title strips and floating cards",
+  "windows": ["shimmer-edge-*", "shimmer-float-*"],
+  "permissions": [
+    "core:event:default",
+    "core:window:allow-outer-position",
+    "core:window:allow-scale-factor",
+    "core:window:allow-set-position"
+  ]
+}

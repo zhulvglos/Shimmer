@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import "./styles/themes.css";
-import { getCurrentWindow, LogicalPosition } from "@tauri-apps/api/window";
+import { getAllWindows, getCurrentWindow, LogicalPosition } from "@tauri-apps/api/window";
 import { TrayIcon } from "@tauri-apps/api/tray";
 import { Menu } from "@tauri-apps/api/menu";
 import { Image as TauriImage } from "@tauri-apps/api/image";
@@ -9,6 +9,10 @@ import { isTauri } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { FIG_ICONS } from "./icons";
 import { SettingsPage } from "./SettingsPage";
+import { CardsPane } from "./LocalCards";
+import { BrowserCardWindows, useCardWindows } from "./CardWindows";
+import { cardStorageKey, changeCard, useLocalCards, type LocalCard } from "./cardStore";
+import { AvatarCrop } from "./AvatarCrop";
 
 type TabId = "memos" | "notes" | "recording" | "news";
 type LoginStage = "pending" | "empty" | "found" | "syncing";
@@ -561,23 +565,26 @@ function ConfirmDialog({
   confirmLabel,
   onConfirm,
   onCancel,
+  icon,
 }: {
   title: string;
   text?: string;
   confirmLabel: string;
   onConfirm: () => void;
   onCancel: () => void;
+  icon: React.ReactNode;
 }) {
   return (
-    <Modal onClose={onCancel}>
+    <Modal onClose={onCancel} className="account-dialog">
+      <span className="account-dialog-icon">{icon}</span>
       <div className="confirm-title">{title}</div>
       {text ? <p className="confirm-text">{text}</p> : null}
       <div className="modal-actions">
-        <button type="button" className="btn-ghost" onClick={onCancel}>
-          取消
-        </button>
         <button type="button" className="btn-primary" onClick={onConfirm}>
           {confirmLabel}
+        </button>
+        <button type="button" className="btn-ghost" onClick={onCancel}>
+          取消
         </button>
       </div>
     </Modal>
@@ -1522,6 +1529,7 @@ function TabContent({
   mic,
   onMic,
   demoMemos = false,
+  localCards,
 }: {
   tab: TabId;
   sub: string;
@@ -1531,14 +1539,8 @@ function TabContent({
   mic: string;
   onMic: (v: string) => void;
   demoMemos?: boolean;
+  localCards: React.ReactNode;
 }) {
-  const [memoTitle, setMemoTitle] = useState("");
-  const [memoLines, setMemoLines] = useState<{ done: boolean; text: string }[]>([{ done: false, text: "" }]);
-  const [noteTitle, setNoteTitle] = useState("无标题笔记");
-  const [noteTags, setNoteTags] = useState<string[]>([]);
-  const [savedFlash, setSavedFlash] = useState(false);
-  const savedTimer = useRef<number | undefined>(undefined);
-  const noteBodyRef = useRef<HTMLDivElement>(null);
   const [recPaused, setRecPaused] = useState(false);
   const [newsDomain, setNewsDomain] = useState<string | null>(null);
   const [hotRegion, setHotRegion] = useState<HotRegion>("asia");
@@ -1554,32 +1556,9 @@ function TabContent({
   const [hotPopOpen, setHotPopOpen] = useState(false);
   const [hotTipOpen, setHotTipOpen] = useState(false);
   const hotTipTimer = useRef<number | undefined>(undefined);
-  const [focusLine, setFocusLine] = useState<number | null>(null);
-  const lineInputRefs = useRef<(HTMLInputElement | null)[]>([]);
-  const memoListRef = useRef<HTMLDivElement>(null);
-  const memoTitleRef = useRef<HTMLDivElement>(null);
-  const noteTitleRef = useRef<HTMLDivElement>(null);
-
   useEffect(() => {
     setNewsDomain(null);
   }, [sub]);
-
-  /* 新建卡片的标题是 contentEditable div（Demo 同款）：初始文案只在切进新建页时
-     写一次，之后用户打字只走 onInput 进内存草稿，React 不再回写 DOM，避免光标跳动。
-     便签标题初始为空（只显示占位文案），笔记标题初始是「无标题笔记」。 */
-  useEffect(() => {
-    const memoEl = memoTitleRef.current;
-    if (memoEl && memoEl.textContent !== memoTitle) memoEl.textContent = memoTitle;
-    const noteEl = noteTitleRef.current;
-    if (noteEl && noteEl.textContent !== noteTitle) noteEl.textContent = noteTitle;
-  }, [sub]);
-
-  /* 新加一行待办后把焦点移到那一行的输入框（Demo：回车加行 / 点 + 加行后直接能打字） */
-  useEffect(() => {
-    if (focusLine === null) return;
-    lineInputRefs.current[focusLine]?.focus();
-    setFocusLine(null);
-  }, [focusLine]);
 
   const runHotFetch = () => {
     if (hotFetching) return;
@@ -1606,32 +1585,6 @@ function TabContent({
   };
   const onHotToggle = (idx: number) => {
     setHotOpen((cur) => (cur.includes(idx) ? cur.filter((x) => x !== idx) : [...cur, idx]));
-  };
-
-  const exec = (cmd: string, value?: string) => {
-    noteBodyRef.current?.focus();
-    document.execCommand(cmd, false, value);
-  };
-  /* Demo：新建笔记按 Ctrl+S 保存，卡片底部「✓ 已保存」短暂出现 2 秒，
-     再动手改任何一处提示立刻收起；平时不显示、不弹 Toast。 */
-  const onNoteKeyDown = (e: React.KeyboardEvent) => {
-    if (e.ctrlKey && (e.key === "s" || e.key === "S")) {
-      e.preventDefault();
-      setSavedFlash(true);
-      window.clearTimeout(savedTimer.current);
-      savedTimer.current = window.setTimeout(() => setSavedFlash(false), 2000);
-    }
-  };
-  /* Demo：标题可编辑 div 粘贴只贴纯文本；清空后把浏览器塞的 <br> 清掉，
-     占位文案（data-ph）才能正常显示。 */
-  const pastePlain = (e: React.ClipboardEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    const text = e.clipboardData.getData("text/plain");
-    document.execCommand("insertText", false, text);
-  };
-  const clearIfEmpty = (e: React.FormEvent<HTMLDivElement>) => {
-    const el = e.currentTarget;
-    if (!el.textContent) el.innerHTML = "";
   };
 
   const subnav = SUBNAV[tab];
@@ -1704,217 +1657,7 @@ function TabContent({
         })}
       </div>
 
-      {tab === "memos" && sub === "new" ? (
-        /* Demo 新建便签卡（buildNewStickyCard）：卡头是可编辑标题（占位「写个主题，比如『下午买菜』」）
-           + 铃铛 + 占位收起箭头；详情里先是「新建便签 · 写完自动保存」，下面是清单卡片，
-           每行待办带删除 ×，最后是虚线 + 加行。草稿只在内存里，不落盘。 */
-        <>
-        <CountBar label="新建便签" onExport={onExport} />
-        <div className="tcard open">
-          <div className="tcard-head">
-            <div className="tcard-main">
-              <div
-                ref={memoTitleRef}
-                className="tcard-title"
-                contentEditable
-                suppressContentEditableWarning
-                spellCheck={false}
-                data-ph="写个主题，比如「下午买菜」"
-                aria-label="新便签主题"
-                onInput={(e) => {
-                  clearIfEmpty(e);
-                  setMemoTitle(e.currentTarget.textContent.replace(/[\r\n]/g, ""));
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    memoListRef.current?.querySelector<HTMLInputElement>(".cktxt")?.focus();
-                  }
-                }}
-                onPaste={pastePlain}
-              />
-            </div>
-            <button
-              type="button"
-              className="bell-btn"
-              title="提醒"
-              aria-label="设置提醒"
-              onClick={() => showToast("提醒在后续阶段接入")}
-            >
-              <FigIcon name="bell-unset" />
-            </button>
-            <span className="collapse-btn slot-off" aria-hidden="true">
-              <Chevron dir="up" />
-            </span>
-          </div>
-          <div className="tcard-detail">
-            <div className="edmeta">新建便签 · 写完自动保存</div>
-            <div className="innercard checkwrap">
-              <div className="checklist" ref={memoListRef} aria-label="便签清单">
-                {memoLines.map((line, i) => (
-                  <div className={`ckrow${line.done ? " done" : ""}`} key={i}>
-                    <input
-                      type="checkbox"
-                      checked={line.done}
-                      aria-label="打勾"
-                      onChange={() =>
-                        setMemoLines((ls) => ls.map((l, j) => (j === i ? { ...l, done: !l.done } : l)))
-                      }
-                    />
-                    <input
-                      ref={(el) => {
-                        lineInputRefs.current[i] = el;
-                      }}
-                      className="cktxt"
-                      type="text"
-                      value={line.text}
-                      onChange={(e) =>
-                        setMemoLines((ls) => ls.map((l, j) => (j === i ? { ...l, text: e.target.value } : l)))
-                      }
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") {
-                          e.preventDefault();
-                          setMemoLines((ls) => {
-                            const next = [...ls];
-                            next.splice(i + 1, 0, { done: false, text: "" });
-                            return next;
-                          });
-                          setFocusLine(i + 1);
-                        }
-                      }}
-                    />
-                    <button
-                      type="button"
-                      className="ckdel"
-                      title="删掉这行"
-                      aria-label="删掉这行"
-                      onClick={() => setMemoLines((ls) => ls.filter((_, j) => j !== i))}
-                    >
-                      ✕
-                    </button>
-                  </div>
-                ))}
-                <button
-                  type="button"
-                  className="ckadd"
-                  title="加一行"
-                  aria-label="加一行"
-                  onClick={() => {
-                    setMemoLines((ls) => [...ls, { done: false, text: "" }]);
-                    setFocusLine(memoLines.length);
-                  }}
-                >
-                  +
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-        </>
-      ) : tab === "notes" && sub === "new" ? (
-        /* Demo 新建笔记卡（buildNewDocCard + buildDocDetail）：卡头是可编辑标题
-           （预填「无标题笔记」，删空后占位仍是「无标题笔记」）+「新笔记」角标 + 占位收起箭头；
-           详情里是工具栏（H / B / I / 无序 / 有序）+ 正文（初始一段占位文案）+ 标签行 + AI 推荐
-           （+ 产品 / + 备忘 / + API，取自推荐池前 3 个未用的）+ 底部「✓ 已保存」。
-           草稿只在内存里，不落盘。 */
-        <div className="tcard open">
-          <div className="tcard-head">
-            <div className="tcard-main">
-              <div
-                ref={noteTitleRef}
-                className="tcard-title"
-                contentEditable
-                suppressContentEditableWarning
-                spellCheck={false}
-                data-ph="无标题笔记"
-                aria-label="新笔记标题"
-                onInput={(e) => {
-                  clearIfEmpty(e);
-                  setNoteTitle(e.currentTarget.textContent.replace(/[\r\n]/g, ""));
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    noteBodyRef.current?.focus();
-                  } else {
-                    onNoteKeyDown(e);
-                  }
-                }}
-                onPaste={pastePlain}
-              />
-            </div>
-            <span className="tcard-date">新笔记</span>
-            <span className="collapse-btn slot-off" aria-hidden="true">
-              <Chevron dir="up" />
-            </span>
-          </div>
-          <div className="tcard-detail">
-            <div className="innercard">
-              <div className="innertools">
-                <button type="button" data-fmt="h" title="标题" onClick={() => exec("formatBlock", "h3")}>
-                  <span className="hletter">H</span>
-                </button>
-                <button type="button" data-fmt="b" title="加粗" onClick={() => exec("bold")}>
-                  <span className="bletter">B</span>
-                </button>
-                <button type="button" data-fmt="i" title="斜体" onClick={() => exec("italic")}>
-                  <span style={{ fontStyle: "italic", fontWeight: 700, fontSize: 14 }}>I</span>
-                </button>
-                <button type="button" data-fmt="ul" title="无序列表" onClick={() => exec("insertUnorderedList")}>
-                  <FeatherIcon kind="ul" />
-                </button>
-                <button type="button" data-fmt="ol" title="序号列表" onClick={() => exec("insertOrderedList")}>
-                  <FeatherIcon kind="ol" />
-                </button>
-              </div>
-              <div
-                ref={noteBodyRef}
-                className="docarea"
-                contentEditable
-                suppressContentEditableWarning
-                aria-label="笔记正文"
-                onKeyDown={onNoteKeyDown}
-                dangerouslySetInnerHTML={{ __html: "<p>在这里开始写…先起个标题，再慢慢排结构。</p>" }}
-              />
-            </div>
-            <div className="tagrow">
-              <span className="lbl">标签：</span>
-              {noteTags.length === 0 ? (
-                <span className="hint">还没有标签</span>
-              ) : (
-                noteTags.map((t) => (
-                  <span key={t} className="tag">
-                    {t}
-                  </span>
-                ))
-              )}
-            </div>
-            <div className="tagrow">
-              <span className="lbl">AI 推荐：</span>
-              {["产品", "备忘", "API", "生活", "计划", "同步"]
-                .filter((t) => !noteTags.includes(t))
-                .slice(0, 3)
-                .map((t) => (
-                  <button
-                    key={t}
-                    type="button"
-                    className="aitag"
-                    onClick={() => setNoteTags((cur) => [...cur, t])}
-                  >
-                    + {t}
-                  </button>
-                ))}
-              {["产品", "备忘", "API", "生活", "计划", "同步"].filter((t) => !noteTags.includes(t)).length ===
-                0 ? (
-                <span className="hint">暂无推荐</span>
-              ) : null}
-            </div>
-            <div className="detailfoot">
-              <span className={`savedtip${savedFlash ? " show" : ""}`}>✓ 已保存</span>
-            </div>
-          </div>
-        </div>
-      ) : tab === "recording" && sub === "mic" ? (
+      {tab === "recording" && sub === "mic" ? (
         <div className="rec-panel">
           <div className="rec-timer">00:00</div>
           <svg className="rec-wave" viewBox="0 0 280 48" aria-hidden="true">
@@ -1970,7 +1713,7 @@ function TabContent({
           onHotRetry={runHotFetch}
           showToast={showToast}
         />
-      ) : tab === "memos" && sub === "" && demoMemos ? (
+      ) : tab === "memos" && sub === "" && demoMemos && !localCards ? (
         <>
           <CountBar label={`便签 · ${DEMO_SYNC_MEMOS.length} 条`} />
           <div className="demo-memos">
@@ -1984,7 +1727,7 @@ function TabContent({
             ))}
           </div>
         </>
-      ) : (
+      ) : localCards ?? (
         <>
           {countLabel ? (
             <CountBar
@@ -2068,6 +1811,10 @@ export default function App() {
     news: "interest",
   });
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [selectedCard, setSelectedCard] = useState<string | null>(null);
+  const cardsKey = cardStorageKey(activeFolder);
+  const { cards, failed: cardsFailed } = useLocalCards(cardsKey);
+  useEffect(() => { setSelectedCard(null); }, [cardsKey]);
   const [pinned, setPinned] = useState(false);
   const [maximized, setMaximized] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -2090,7 +1837,11 @@ export default function App() {
         const menu = await Menu.new({
           items: [
             { id: "show", text: "显示", action: () => { void showWin(); } },
-            { id: "quit", text: "退出", action: () => { void win.close().catch(() => {}); } },
+            { id: "quit", text: "退出", action: () => {
+              void getAllWindows().then((windows) => Promise.allSettled(
+                windows.filter((child) => child.label.startsWith("shimmer-float-") || child.label.startsWith("shimmer-edge-")).map((child) => child.close()),
+              )).finally(() => win.close()).catch(() => {});
+            } },
           ],
         });
         /* 托盘图标：明确用打包进安装包的 32x32 图标文件。之前用 defaultWindowIcon()
@@ -2166,10 +1917,12 @@ export default function App() {
   const [recFolder, setRecFolder] = useStored("shimmer.recFolder", "数据文件夹 / recordings");
 
   const [dialog, setDialog] = useState<
-    null | "rename" | "avatar" | "switch" | "switchConfirm" | "logout" | "logoutAccount"
+    null | "login" | "rename" | "avatar" | "switch" | "logout" | "logoutAccount"
   >(null);
   const [switchPending, setSwitchPending] = useState<string | null>(null);
   const [pendingNutstore, setPendingNutstore] = useState("");
+  const [loginEmail, setLoginEmail] = useState("");
+  const [loginSecret, setLoginSecret] = useState("");
   const [renameName, setRenameName] = useState("");
   const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
   const avatarFileRef = useRef<HTMLInputElement>(null);
@@ -2279,7 +2032,8 @@ export default function App() {
         },
       });
     }
-    setSwitchPending(activeFolder);
+    const alternative = Object.values(folders).find((folder) => folder.kind === "shimmer" && folder.path !== activeFolder);
+    setSwitchPending(alternative?.path ?? activeFolder);
     setDialog("switch");
   }, [activeFolder, folders, setFolders, accountName, avatarDataUrl, nutstoreAccount]);
 
@@ -2296,6 +2050,7 @@ export default function App() {
 
   const switchTab = useCallback(
     (id: TabId) => {
+      setSelectedCard(null);
       setTab(id);
       setSettingsOpen(false);
     },
@@ -2303,6 +2058,7 @@ export default function App() {
   );
 
   const onSub = (id: string) => {
+    setSelectedCard(null);
     const cur = subByTab[tab];
     const next = cur === id ? (tab === "news" ? "interest" : "") : id;
     setSubByTab({ ...subByTab, [tab]: next });
@@ -2379,6 +2135,30 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [boot, dialog, searchOpen, shortcuts, switchTab]);
 
+  const jumpToCard = (id: string) => {
+    const card = cards.find((entry) => entry.id === id && !entry.deletedAt);
+    if (!card || boot) return;
+    setTab(card.kind);
+    setSubByTab({ ...subByTab, [card.kind]: "" });
+    setSettingsOpen(false);
+    setSelectedCard(id);
+  };
+  const { floats, toggleFloat, closeFloat } = useCardWindows(cardsKey, cards, boot === null, jumpToCard, showToast);
+
+  const saveCard = (card: LocalCard) => {
+    try {
+      changeCard(cardsKey, card.id, (saved) => ({ ...card, pinned: card.deletedAt ? false : saved?.pinned }));
+      return true;
+    } catch {
+      showToast("保存失败，当前修改还留在编辑器里");
+      return false;
+    }
+  };
+  const toggleCardPin = (id: string) => {
+    try { changeCard(cardsKey, id, (card) => card && { ...card, pinned: !card.pinned }); }
+    catch { showToast("贴边状态保存失败"); }
+  };
+
   const handleLoginAttempt = (account: string, password: string) => {
     if (!account || !password) {
       showToast("先填坚果云账号和应用密码（演示可随便填）");
@@ -2425,16 +2205,29 @@ export default function App() {
     }
   }, [finishLogin, loginStage, pendingNutstore, syncProgress]);
 
-  /* P1-5：退出登录只解绑坚果云账号（数据还在本地），回到欢迎页；P0 导航行为不变 */
+  const closeAccountDialog = () => { setDialog(null); setLoginSecret(""); };
+
+  const loginFromMenu = () => {
+    const account = loginEmail.trim();
+    if (!account || !loginSecret.trim()) { showToast("请填写邮箱和应用密码"); return; }
+    setLoggedIn(true);
+    setNutstoreAccount(account);
+    if (activeFolder && folders[activeFolder]) {
+      setFolders({ ...folders, [activeFolder]: { ...folders[activeFolder], nutstoreAccount: account } });
+    }
+    closeAccountDialog();
+    showToast("已登录 · 坚果云（演示）");
+  };
+
+  /* 退出坚果云登录后仍可以继续使用本地内容。 */
   const exitNutstoreLogin = () => {
     setLoggedIn(false);
     setNutstoreAccount(null);
     if (activeFolder && folders[activeFolder]) {
       setFolders({ ...folders, [activeFolder]: { ...folders[activeFolder], nutstoreAccount: null } });
     }
-    setBooted(false);
-    setBoot({ page: "welcome" });
-    setDialog(null);
+    closeAccountDialog();
+    showToast("已退出坚果云登录");
   };
 
   /* P1-5：退出账号 = 本地与坚果云一起退出，解绑当前文件夹，回到欢迎页；登记的文件夹记录保留，下次可再选 */
@@ -2452,25 +2245,11 @@ export default function App() {
   const onAvatarFile = (file: File | undefined) => {
     if (!file) return;
     const reader = new FileReader();
+    reader.onerror = () => showToast("无法读取图片");
     reader.onload = () => {
-      const img = new Image();
-      img.onload = () => {
-        const size = 256;
-        const canvas = document.createElement("canvas");
-        canvas.width = size;
-        canvas.height = size;
-        const ctx = canvas.getContext("2d");
-        if (!ctx) {
-          setAvatarPreview(reader.result as string);
-          return;
-        }
-        const side = Math.min(img.width, img.height);
-        const sx = (img.width - side) / 2;
-        const sy = (img.height - side) / 2;
-        ctx.drawImage(img, sx, sy, side, side, 0, 0, size, size);
-        setAvatarPreview(canvas.toDataURL("image/jpeg", 0.85));
-      };
-      img.src = reader.result as string;
+      if (typeof reader.result !== "string") return;
+      setAvatarPreview(reader.result);
+      setDialog("avatar");
     };
     reader.readAsDataURL(file);
   };
@@ -2482,7 +2261,7 @@ export default function App() {
 
   return (
     <div className="app-shell" data-theme={theme} data-font-size={fontSize}>
-      {(boot === null || showingLoginResult) && !settingsOpen && (
+      {(boot === null || showingLoginResult) && (
       <header
         className="titlebar"
         onMouseDown={beginManualDrag}
@@ -2497,7 +2276,7 @@ export default function App() {
               <button
                 type="button"
                 className="window-btn"
-                onClick={toggleSearch}
+                onClick={() => { setSettingsOpen(false); toggleSearch(); }}
                 title="全局搜索"
                 aria-label="全局搜索"
               >
@@ -2645,8 +2424,10 @@ export default function App() {
                 onClose={() => setSettingsOpen(false)}
                 showToast={showToast}
               />
-            ) : (
+            ) : null}
+            <div hidden={settingsOpen}>
               <TabContent
+                key={cardsKey}
                 tab={visibleTab}
                 sub={sub}
                 onSub={onSub}
@@ -2655,28 +2436,31 @@ export default function App() {
                 mic={mic}
                 onMic={setMic}
                 demoMemos={demoMemos && nutstoreAccount?.toLowerCase() === DEMO_SYNC_ACCOUNT}
+                localCards={(visibleTab === "memos" || visibleTab === "notes") &&
+                  (sub !== "" || visibleTab !== "memos" || !demoMemos || nutstoreAccount?.toLowerCase() !== DEMO_SYNC_ACCOUNT || cards.some((card) => card.kind === "memos") || cardsFailed) ?
+                  <CardsPane kind={visibleTab} sub={sub} cards={cards} failed={cardsFailed} selected={selectedCard}
+                    select={setSelectedCard} close={() => { setSelectedCard(null); if (sub === "new") onSub("new"); }}
+                    save={saveCard} togglePin={toggleCardPin} toggleFloat={toggleFloat} floats={floats} /> : null}
               />
-            )}
+            </div>
           </main>
-          {!settingsOpen && <BottomBar
+          <BottomBar
             accountName={accountName}
             avatarDataUrl={avatarDataUrl}
             loggedIn={loggedIn}
             message={bbMessage}
             onMessageDone={() => setBbMessage(null)}
-            onOpenLogin={() => setBoot({ page: "login", from: "menu" })}
+            onOpenLogin={() => { setLoginEmail(nutstoreAccount ?? ""); setLoginSecret(""); setDialog("login"); }}
             onOpenRename={() => {
               setRenameName(accountName);
               setDialog("rename");
             }}
-            onOpenAvatar={() => {
-              setAvatarPreview(avatarDataUrl);
-              setDialog("avatar");
-            }}
+            onOpenAvatar={() => avatarFileRef.current?.click()}
             onOpenSwitch={openSwitch}
             onLogout={() => setDialog("logout")}
             onLogoutAccount={() => setDialog("logoutAccount")}
-          />}
+          />
+          {boot === null && <BrowserCardWindows cards={cards} floats={floats} close={closeFloat} jump={jumpToCard} />}
         </>
       )}
 
@@ -2686,205 +2470,92 @@ export default function App() {
         </div>
       )}
 
-      {dialog === "rename" && (
-        <Modal onClose={() => setDialog(null)}>
-          <div className="confirm-title">修改用户名</div>
-          <input
-            className="boot-input modal-input"
-            type="text"
-            value={renameName}
-            onChange={(e) => setRenameName(e.target.value)}
-            autoFocus
-          />
-          <div className="modal-actions">
-            <button type="button" className="btn-ghost" onClick={() => setDialog(null)}>
-              取消
-            </button>
-            <button
-              type="button"
-              className="btn-primary"
-              onClick={() => {
-                const v = renameName.trim();
-                if (v) {
-                  setAccountName(v);
-                  if (activeFolder && folders[activeFolder]) {
-                    setFolders({ ...folders, [activeFolder]: { ...folders[activeFolder], accountName: v } });
-                  }
-                }
-                setDialog(null);
-              }}
-            >
-              确定
-            </button>
-          </div>
+      <input type="file" ref={avatarFileRef} hidden accept="image/*" onChange={(event) => {
+        onAvatarFile(event.currentTarget.files?.[0]);
+        event.currentTarget.value = "";
+      }} />
+
+      {dialog === "login" && (
+        <Modal onClose={closeAccountDialog} className="account-dialog">
+          <span className="account-dialog-icon"><FeatherIcon kind="login" /></span>
+          <div className="confirm-title">登录坚果云</div>
+          <p className="confirm-text">填邮箱和应用密码。</p>
+          <form onSubmit={(event) => { event.preventDefault(); loginFromMenu(); }}>
+            <div className="account-login-label"><label htmlFor="account-login-email">邮箱</label><a href="https://www.jianguoyun.com" target="_blank" rel="noopener noreferrer">去坚果云注册</a></div>
+            <input className="boot-input" id="account-login-email" value={loginEmail} autoComplete="off" onChange={(event) => setLoginEmail(event.target.value)} />
+            <label className="account-field-label" htmlFor="account-login-secret">应用密码</label>
+            <input className="boot-input" id="account-login-secret" value={loginSecret} type="password" placeholder="坚果云生成的应用密码" autoComplete="off" onChange={(event) => setLoginSecret(event.target.value)} />
+            <div className="modal-actions">
+              <button className="btn-primary" type="submit">登录</button>
+              <button className="btn-ghost" type="button" onClick={closeAccountDialog}>取消</button>
+            </div>
+          </form>
         </Modal>
       )}
 
-      {dialog === "avatar" && (
-        <Modal onClose={() => setDialog(null)}>
-          <div className="confirm-title">修改头像</div>
-          <div className="avatar-preview-wrap">
-            {avatarPreview ? (
-              <img src={avatarPreview} alt="" className="avatar-preview" />
-            ) : (
-              <div className="avatar-preview empty">
-                <FigIcon name="avatar-person" />
-              </div>
-            )}
-          </div>
-          <input
-            type="file"
-            ref={avatarFileRef}
-            hidden
-            accept="image/*"
-            onChange={(e) => onAvatarFile(e.target.files?.[0])}
-          />
-          <div className="modal-actions">
-            <button type="button" className="btn-ghost" onClick={() => avatarFileRef.current?.click()}>
-              选择照片
-            </button>
-            <button type="button" className="btn-ghost" onClick={() => setDialog(null)}>
-              取消
-            </button>
-            <button
-              type="button"
-              className="btn-primary"
-              disabled={!avatarPreview}
-              onClick={() => {
-                if (avatarPreview) {
-                  setAvatarDataUrl(avatarPreview);
-                  if (activeFolder && folders[activeFolder]) {
-                    setFolders({
-                      ...folders,
-                      [activeFolder]: { ...folders[activeFolder], avatar: avatarPreview },
-                    });
-                  }
-                }
-                setDialog(null);
-              }}
-            >
-              确定
-            </button>
-          </div>
+      {dialog === "rename" && (
+        <Modal onClose={closeAccountDialog} className="account-dialog">
+          <span className="account-dialog-icon"><FeatherIcon kind="edit" /></span>
+          <div className="confirm-title">修改用户名</div>
+          <p className="confirm-text">保存后底栏同步更新。</p>
+          <form onSubmit={(event) => {
+            event.preventDefault();
+            const name = renameName.trim();
+            if (!name) { showToast("先填一个名字"); return; }
+            setAccountName(name);
+            if (activeFolder && folders[activeFolder]) {
+              setFolders({ ...folders, [activeFolder]: { ...folders[activeFolder], accountName: name } });
+            }
+            closeAccountDialog();
+          }}>
+            <label className="account-field-label" htmlFor="account-rename">用户名</label>
+            <input className="boot-input" id="account-rename" value={renameName} maxLength={12} autoFocus onFocus={(event) => event.currentTarget.select()} onChange={(event) => setRenameName(event.target.value)} />
+            <div className="modal-actions">
+              <button type="submit" className="btn-primary">保存</button>
+              <button type="button" className="btn-ghost" onClick={closeAccountDialog}>取消</button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {dialog === "avatar" && avatarPreview && (
+        <Modal onClose={closeAccountDialog} className="account-dialog">
+          <AvatarCrop source={avatarPreview} cancel={closeAccountDialog} save={(data) => {
+            setAvatarDataUrl(data);
+            if (activeFolder && folders[activeFolder]) {
+              setFolders({ ...folders, [activeFolder]: { ...folders[activeFolder], avatar: data } });
+            }
+            closeAccountDialog();
+          }} />
         </Modal>
       )}
 
       {dialog === "switch" && (
-        <Modal onClose={() => setDialog(null)}>
+        <Modal onClose={closeAccountDialog} className="account-dialog">
+          <span className="account-dialog-icon"><FeatherIcon kind="folder" /></span>
           <div className="confirm-title">切换本地数据目录？</div>
-          <div className="switch-body">
-            <span className="switch-folder-icon">
-              <FigIcon name="settings-recording-folder" />
-            </span>
-            <label className="switch-label" htmlFor="switch-account">
-              本机已有账号
-            </label>
-            <select
-              id="switch-account"
-              className="device-select"
-              value={switchPending ?? ""}
-              onChange={(e) => setSwitchPending(e.target.value || null)}
-            >
-              {(() => {
-                const list = Object.values(folders).filter((f) => f.kind === "shimmer");
-                if (activeFolder && !folders[activeFolder]) {
-                  list.unshift({
-                    path: activeFolder,
-                    kind: "shimmer",
-                    accountName,
-                    avatar: avatarDataUrl,
-                    nutstoreAccount,
-                  });
-                }
-                if (list.length === 0) {
-                  return <option value="">还没有本机账号，先新建一个</option>;
-                }
-                return list.map((f) => (
-                  <option key={f.path} value={f.path}>
-                    {f.accountName}（{f.path}）
-                  </option>
-                ));
-              })()}
-            </select>
-            <div className="switch-new">
-              <span>本机没有记录，或想换个新位置？</span>
-              <button
-                type="button"
-                className="btn-ghost"
-                onClick={() => {
-                  setDialog(null);
-                  setBoot({ page: "newFolder", from: "switch" });
-                }}
-              >
-                新建
-              </button>
-            </div>
-            <div className="sim-box">
-              <div className="sim-title">模拟：数据目录异常（开发调试）</div>
-              <div className="sim-note">
-                没有真实文件系统时，用这里模拟启动时绑定的文件夹找不到了 / 数据文件损坏了，走恢复页。
-              </div>
-              <div className="sim-options">
-                <button
-                  type="button"
-                  className="sim-option"
-                  onClick={() => {
-                    setFolderMissing(true);
-                    setDialog(null);
-                    goRecovery("missing");
-                  }}
-                >
-                  模拟：文件夹丢失
-                </button>
-                <button
-                  type="button"
-                  className="sim-option"
-                  onClick={() => {
-                    setDataCorrupt(true);
-                    setDialog(null);
-                    goRecovery("corrupt");
-                  }}
-                >
-                  模拟：数据文件损坏
-                </button>
-              </div>
-            </div>
+          <label className="account-field-label" htmlFor="switch-account">本机已有账号</label>
+          <select id="switch-account" className="device-select" value={switchPending ?? ""} onChange={(event) => setSwitchPending(event.target.value || null)}>
+            {Object.values(folders).filter((folder) => folder.kind === "shimmer").map((folder) =>
+              <option key={folder.path} value={folder.path}>{folder.accountName} · {folder.path}{folder.path === activeFolder ? "（当前）" : ""}</option>)}
+            {!switchPending && <option value="">还没有本机账号，先新建一个</option>}
+          </select>
+          <div className="switch-new">
+            <span>本机没有记录，或想换个新位置？</span>
+            <button type="button" className="btn-ghost" onClick={() => { closeAccountDialog(); setBoot({ page: "newFolder", from: "switch" }); }}>新建</button>
           </div>
           <div className="modal-actions">
-            <button type="button" className="btn-ghost" onClick={() => setDialog(null)}>
-              取消
-            </button>
-            <button
-              type="button"
-              className="btn-primary"
-              onClick={() => {
-                if (!switchPending || switchPending === activeFolder) {
-                  setDialog(null);
-                  return;
-                }
-                setDialog("switchConfirm");
-              }}
-            >
-              确认切换
-            </button>
+            <button type="button" className="btn-primary" disabled={!switchPending} onClick={applySwitch}>确认切换</button>
+            <button type="button" className="btn-ghost" onClick={closeAccountDialog}>取消</button>
           </div>
         </Modal>
       )}
 
-      {dialog === "switchConfirm" && switchPending && folders[switchPending] ? (
-        <ConfirmDialog
-          title="切换本地账号？"
-          text={`换到「${folders[switchPending].accountName}」后，头像、用户名和坚果云账号会一起切换为该文件夹绑定的那一套。`}
-          confirmLabel="确认切换"
-          onConfirm={applySwitch}
-          onCancel={() => setDialog("switch")}
-        />
-      ) : null}
-
       {dialog === "logout" && (
         <ConfirmDialog
           title="退出登录？"
-          text="退出后同步会停，数据还在本地"
+          icon={<FeatherIcon kind="logout" />}
+          text="退出后同步会停，数据还在本地。"
           confirmLabel="退出登录"
           onConfirm={exitNutstoreLogin}
           onCancel={() => setDialog(null)}
@@ -2894,7 +2565,9 @@ export default function App() {
       {dialog === "logoutAccount" && (
         <ConfirmDialog
           title="退出账号？"
-          confirmLabel="退出账号"
+          icon={<FeatherIcon kind="logout" />}
+          text="确定要退出吗？本地账号和坚果云（如果已登录）会一起退出，退出后回到欢迎页。"
+          confirmLabel="确认退出"
           onConfirm={exitAccount}
           onCancel={() => setDialog(null)}
         />

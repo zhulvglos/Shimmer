@@ -13,7 +13,7 @@ import { CardsPane } from "./LocalCards";
 import { INTEREST_NEWS, MODEL_NEWS } from "./demoNews";
 import { RecordingPreview, useRecordingPreview } from "./RecordingPreview";
 import { BrowserCardWindows, useCardWindows } from "./CardWindows";
-import { cardStorageKey, changeCard, clearCardTrash, useLocalCards, type LocalCard } from "./cardStore";
+import { cardStorageKey, changeCard, removeTrashedCards, useLocalCards, type LocalCard } from "./cardStore";
 import { AvatarCrop } from "./AvatarCrop";
 
 type TabId = "memos" | "notes" | "recording" | "news";
@@ -2428,8 +2428,8 @@ export default function App() {
                   (sub !== "" || visibleTab !== "memos" || !demoMemos || nutstoreAccount?.toLowerCase() !== DEMO_SYNC_ACCOUNT || cards.some((card) => card.kind === "memos") || cardsFailed) ?
                   <CardsPane kind={visibleTab} sub={sub} cards={cards} failed={cardsFailed} selected={selectedCard}
                     select={setSelectedCard} close={() => { setSelectedCard(null); if (sub === "new") onSub("new"); }}
-                    save={saveCard} togglePin={toggleCardPin} toggleFloat={toggleFloat} floats={floats} clearTrash={() => {
-                      try { clearCardTrash(cardsKey, visibleTab); return true; }
+                    save={saveCard} togglePin={toggleCardPin} toggleFloat={toggleFloat} floats={floats} clearTrash={(ids) => {
+                      try { removeTrashedCards(cardsKey, visibleTab, ids); return true; }
                       catch { showToast("清空回收站失败"); return false; }
                     }} /> : null}
               />

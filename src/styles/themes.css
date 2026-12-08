@@ -757,18 +757,15 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .avatar-crop-hint { margin: 6px 0 0; color: var(--muted); font-size: var(--font-xs); line-height: 1.5; text-align: center; }
 
 /* 卡头在展开、收起时使用相同槽位，只有详情区增减。 */
-.stable-card-head { gap: 5px; }
-.stable-card-head .local-card-title { flex: 1 1 0; min-width: 0; padding: 2px 0 0; border: 0; height: 24px; line-height: 22px; }
+.stable-card-head .local-card-title { flex: 1 1 0; min-width: 0; padding: 2px 0 0; border: 0; height: calc(1.4em + 2px); line-height: 1.4; }
 .stable-card-head .local-card-title[readonly] { cursor: pointer; text-overflow: ellipsis; user-select: none; }
 .stable-card-head .local-card-title:not([readonly])::placeholder { opacity: 1; }
 .stable-card:not(.open) .stable-card-head { user-select: none; }
-.stable-card-head .tcard-date { flex: 0 0 57px; text-align: right; padding-right: 3px; }
-.stable-card-head .collapse-btn { flex: 0 0 26px; }
-.stable-card-head .card-star { flex-basis: 23px; }
+.stable-card-head .collapse-btn { width: 28px; height: 28px; padding: 0; }
 .card-star:disabled { visibility: hidden; }
 .card-star.starred { color: var(--accent); }
 .card-star.starred path { fill: color-mix(in srgb, currentColor 32%, transparent); }
-.stable-card-meta { min-height: 25px; padding: 0 8px 6px; margin-top: -2px; gap: 6px; }
+.stable-card-meta { min-height: 25px; padding: 0 8px 8px; margin-top: -2px; gap: 6px; }
 .stable-card-meta .tag { display: inline-block; border: 0; }
 .stable-card.open .stable-card-meta .tag, .stable-card.open .tagrow .tag { background: transparent; border: 0; }
 .stable-card-meta .local-card-actions { margin: 0 0 0 auto; gap: 2px; }
@@ -860,3 +857,8 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .card-export-list label span { flex: 1; }
 .card-export-list time { color: var(--muted); white-space: nowrap; }
 .card-export-list input { accent-color: var(--accent); }
+.trash-select { flex: none; width: 20px; height: 20px; margin: 2px 0 0; accent-color: var(--accent); }
+.trash-select-all { min-height: 26px; border: 1px solid var(--border); border-radius: 7px; padding: 3px 9px; color: var(--accent); background: var(--surface); font-size: var(--font-xs); font-weight: 700; }
+.card-count-actions .count-export[aria-pressed="true"] { color: var(--danger); background: var(--panel-soft); }
+.rec-actions button svg { width: 16px; height: 16px; flex: none; }
+.rec-compact button svg { width: 12px; height: 12px; }

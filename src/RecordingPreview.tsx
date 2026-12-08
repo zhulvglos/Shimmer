@@ -46,9 +46,11 @@ export function RecordingPreview({ recording, mic, devices, onMic, icon, compact
   const { active, paused, time, toggle } = recording;
   if (!active) return null;
   const actions = <div className="rec-actions">
-    <button type="button" onClick={toggle}><span aria-hidden="true">{paused ? "▸" : "Ⅱ"}</span>{paused ? "继续" : "暂停"}</button>
-    <button type="button" className="rec-stop" onClick={() => onEnd(false)}><span aria-hidden="true">▪</span>停止</button>
-    <button type="button" className="rec-cancel" onClick={() => onEnd(true)}><span aria-hidden="true">×</span>取消</button>
+    <button type="button" onClick={toggle}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
+      {paused ? <path d="m9 5 11 7-11 7Z" fill="currentColor" stroke="none" /> : <path d="M9 5v14m6-14v14" />}
+    </svg>{paused ? "继续" : "暂停"}</button>
+    <button type="button" className="rec-stop" onClick={() => onEnd(false)}><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" /></svg>停止</button>
+    <button type="button" className="rec-cancel" onClick={() => onEnd(true)}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>取消</button>
   </div>;
   const status = <div className="rec-status" role="status"><i />{paused ? "已暂停" : "录音中"}</div>;
   if (compact) return <div className={`rec-compact${paused ? " paused" : ""}`}>{status}<strong>{time}</strong>{actions}</div>;

@@ -64,8 +64,8 @@ export function cardTitle(card: LocalCard) {
   return card.title || (card.kind === "memos" ? card.lines.find((line) => line.text.trim())?.text || "无标题便签" : "无标题笔记");
 }
 
-export function clearCardTrash(key: string, kind: CardKind) {
+export function removeTrashedCards(key: string, kind: CardKind, ids: string[]) {
   const cards = readCards(key);
-  localStorage.setItem(key, JSON.stringify(cards.filter((card) => card.kind !== kind || !card.deletedAt)));
+  localStorage.setItem(key, JSON.stringify(cards.filter((card) => card.kind !== kind || !card.deletedAt || !ids.includes(card.id))));
   window.dispatchEvent(new CustomEvent(changed, { detail: key }));
 }

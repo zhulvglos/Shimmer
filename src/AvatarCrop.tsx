@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 
-const viewport = 176;
+const viewport = 232;
 
 export function AvatarCrop({ source, cancel, save }: { source: string; cancel: () => void; save: (data: string) => void }) {
   const image = useRef<HTMLImageElement>(null);
@@ -27,7 +27,7 @@ export function AvatarCrop({ source, cancel, save }: { source: string; cancel: (
   };
   return <>
     <div className="confirm-title">裁剪头像</div>
-    <p className="confirm-text">拖动图片调整位置，滑动缩放。</p>
+    <p className="confirm-text">拖动图片移位置，滑杆缩放。</p>
     <div className="avatar-crop" onPointerDown={(event) => {
       if (!size.width || event.button !== 0) return;
       event.currentTarget.setPointerCapture(event.pointerId);
@@ -41,13 +41,15 @@ export function AvatarCrop({ source, cancel, save }: { source: string; cancel: (
         onLoad={(event) => setSize({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })}
         onError={() => setFailed(true)}
         style={{ width: size.width * scale, height: size.height * scale, transform: `translate(calc(-50% + ${center.x}px), calc(-50% + ${center.y}px))` }} />
+      <span className="avatar-mask" aria-hidden="true" />
     </div>
     {failed && <p role="alert">无法打开这张图片。</p>}
-    <label className="avatar-zoom">缩放 <input type="range" min="1" max="3" step="0.01" value={zoom} onChange={(event) => {
+    <div className="avatar-zoom"><span aria-hidden="true">−</span><input aria-label="缩放图片" type="range" min="1" max="3" step="0.01" value={zoom} onChange={(event) => {
       const next = Number(event.target.value);
       setCenter(fit(center.x, center.y, scale * next / zoom));
       setZoom(next);
-    }} /></label>
+    }} /><span aria-hidden="true">＋</span></div>
+    <p className="avatar-crop-hint">圆圈里就是头像范围。</p>
     <div className="modal-actions">
       <button type="button" className="btn-primary" disabled={!size.width || failed} onClick={exportCrop}>确认</button>
       <button type="button" className="btn-ghost" onClick={cancel}>取消</button>

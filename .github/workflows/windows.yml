@@ -61,7 +61,7 @@ jobs:
             }
           }
 
-          function Test-ShimmerLaunch([switch]$CheckUi) {
+          function Test-ShimmerLaunch([switch]$CheckUi, [switch]$AfterRestart) {
             $app = Get-ChildItem -LiteralPath $env:ProgramFiles -Filter shimmer.exe -File -Recurse -ErrorAction SilentlyContinue |
               Where-Object { $_.Directory.Name -eq '闪念' } |
               Select-Object -First 1
@@ -79,7 +79,8 @@ jobs:
                     Where-Object { $_.Name -eq 'msedgewebview2.exe' })) { continue }
                   Write-Host "Shimmer opened a window and initialized WebView2."
                   if ($CheckUi) {
-                    node scripts/verify-windows.mjs
+                    if ($AfterRestart) { node scripts/verify-windows.mjs --after-restart }
+                    else { node scripts/verify-windows.mjs }
                     if ($LASTEXITCODE -ne 0) { throw "Installed app failed the Windows UI checks." }
                   }
                   return
@@ -108,6 +109,7 @@ jobs:
           if (@($currentMsi).Count -ne 1) { throw "Expected one current MSI." }
           Install-Shimmer $currentMsi
           Test-ShimmerLaunch -CheckUi
+          Test-ShimmerLaunch -CheckUi -AfterRestart
 
       - name: Upload MSI artifact
         uses: actions/upload-artifact@v4

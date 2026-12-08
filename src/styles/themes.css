@@ -753,7 +753,9 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .account-dialog .device-select { font-weight: 600; }
 .account-dialog .switch-new { margin-top: 10px; }
 .account-dialog .switch-new button { border-color: var(--accent); background: var(--surface); color: var(--accent); font-weight: 700; }
-.avatar-crop { position: relative; width: 176px; height: 176px; margin: 14px auto; overflow: hidden; border-radius: 50%; background: var(--tint); cursor: grab; touch-action: none; }
+.avatar-crop { position: relative; width: 232px; height: 232px; max-width: 100%; margin: 12px auto 0; overflow: hidden; border-radius: 12px; background: #2b241e; cursor: grab; touch-action: none; }
 .avatar-crop img { position: absolute; left: 50%; top: 50%; max-width: none; pointer-events: none; }
-.avatar-zoom { display: flex; align-items: center; gap: 8px; font-size: var(--font-sm); }
-.avatar-zoom input { flex: 1; min-width: 0; accent-color: var(--accent); }
+.avatar-mask { position: absolute; inset: 0; border-radius: 50%; box-shadow: 0 0 0 999px rgb(24 19 15 / 62%), inset 0 0 0 2px #fff; pointer-events: none; }
+.avatar-zoom { display: flex; align-items: center; gap: 8px; width: 232px; max-width: 100%; margin: 12px auto 0; color: var(--muted); font-size: 15px; font-weight: 700; }
+.avatar-zoom input { flex: 1; min-width: 0; height: 28px; margin: 0; accent-color: var(--accent); }
+.avatar-crop-hint { margin: 6px 0 0; color: var(--muted); font-size: var(--font-xs); line-height: 1.5; text-align: center; }

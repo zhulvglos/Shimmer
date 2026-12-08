@@ -96,6 +96,8 @@ try {
   Click $main "开始使用"
   Type-Text $main "便签标题" "Shimmer Windows memo"
   Type-Text $main "清单第 1 行" "Restart proof"
+  Click $main "收起卡片"
+  Click $main "展开 Shimmer Windows memo"
   Click $main "贴边"
   $edge = Window-Of $process '闪念贴边条'
   $null = Element $edge "打开贴边卡片 Shimmer Windows memo"
@@ -103,6 +105,8 @@ try {
   Click $main "置顶浮贴"
   $float = Window-Of $process '闪念浮贴'
   $null = Element $float "Shimmer Windows memo"
+  $null = Element $float "Restart proof"
+  $null = Element $edge "打开贴边卡片 Shimmer Windows memo"
   $close = Element $float "收回浮贴"
   $before = $float.Current.BoundingRectangle
   $buttonBounds = $close.Current.BoundingRectangle
@@ -137,11 +141,19 @@ try {
 $process = Start-Process -FilePath $app -PassThru
 try {
   $main = Window-Of $process "闪念 Shimmer"
-  $note = Element $main "Shimmer Windows note*"
-  Click $main $note.Current.Name
+  Click $main "展开 Shimmer Windows note"
   $null = Element $main "笔记正文"
+  Click $main "贴边"
+  $edge = Window-Of $process '闪念贴边条'
+  $null = Element $edge "打开贴边卡片 Shimmer Windows note"
+  Click $main "置顶浮贴"
+  $float = Window-Of $process '闪念浮贴'
+  $null = Element $float "Shimmer Windows note"
+  $null = Element $float "A note survives a restart"
+  Click $float "收回浮贴"
+  Click $main "取消贴边"
   Click $main "便签"
-  $null = Element $main "Shimmer Windows memo*"
+  $null = Element $main "展开 Shimmer Windows memo"
   Write-Host "The installed app opened independent edge and floating windows and recovered saved cards after restart."
 } finally {
   if (!$process.HasExited) {

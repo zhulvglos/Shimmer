@@ -10,8 +10,10 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { FIG_ICONS } from "./icons";
 import { SettingsPage } from "./SettingsPage";
 import { CardsPane } from "./LocalCards";
+import { INTEREST_NEWS, MODEL_NEWS } from "./demoNews";
+import { RecordingPreview, useRecordingPreview } from "./RecordingPreview";
 import { BrowserCardWindows, useCardWindows } from "./CardWindows";
-import { cardStorageKey, changeCard, useLocalCards, type LocalCard } from "./cardStore";
+import { cardStorageKey, changeCard, clearCardTrash, useLocalCards, type LocalCard } from "./cardStore";
 import { AvatarCrop } from "./AvatarCrop";
 
 type TabId = "memos" | "notes" | "recording" | "news";
@@ -400,15 +402,6 @@ export const SHORTCUT_DEFAULTS: Record<string, string> = {
   "tab-recording": "Ctrl+3",
   "tab-news": "Ctrl+4",
 };
-
-/* ---------- 兴趣资讯五个方向（总览卡片名 / 列表标题名） ---------- */
-const NEWS_DIRS = [
-  { id: "ai", card: "AI", list: "AI" },
-  { id: "finance", card: "财经", list: "财经" },
-  { id: "money", card: "金融", list: "金融" },
-  { id: "world", card: "政治", list: "国际局势" },
-  { id: "design", card: "海外设计", list: "海外设计" },
-];
 
 /* ---------- 热点榜（Demo 原文照抄） ----------
  * 顶部三个下拉（地区 / 需求 / 榜单）的组合决定下面唯一的列表，显示前 10 名：
@@ -1367,6 +1360,8 @@ function NewsContent({
   onHotRetry: () => void;
   showToast: (text: string, ms?: number) => void;
 }) {
+  const [openNews, setOpenNews] = useState<string[]>([]);
+  const toggleNews = (id: string) => setOpenNews((open) => open.includes(id) ? open.filter((value) => value !== id) : [...open, id]);
   if (sub === "hot") {
     /* Demo：三个下拉的组合决定下面唯一的列表，显示前 10 名（购物需求筛后有几条
        显示几条、上限 10 条，不硬凑）；榜单只对应用需求有效，选购物需求时变灰，
@@ -1480,44 +1475,61 @@ function NewsContent({
     );
   }
   if (sub === "model") {
-    return (
-      <div className="news-page">
-        <div className="news-error">
-          <p>没拉到模型资讯，也没有缓存可显示。</p>
-          <button type="button" className="btn-ghost" onClick={() => showToast("来源暂不可用")}>
-            重试
+    const items = MODEL_NEWS.filter((item) => !item.deadline || new Date(`${item.deadline}T23:59:59`).getTime() >= Date.now());
+    return <section className="news-page news-feed">
+      <CountBar label={`模型资讯 · ${items.length} 条`} />
+      {items.map((item) => {
+        const key = `model-${item.id}`;
+        const open = openNews.includes(key);
+        return <article className={`news-story${open ? " open" : ""}`} key={key}>
+          <button type="button" className="news-story-head" aria-expanded={open} onClick={() => toggleNews(key)}>
+            <span><small>限时免费 · {item.deadline ? `截止 ${item.deadline.replaceAll("-", "/")}` : "期限待确认"}</small>
+              <strong>{item.model} · {item.free}</strong></span>
+            <Chevron dir={open ? "down" : "right"} />
           </button>
-        </div>
-      </div>
-    );
+          {open && <div className="news-story-detail">
+            <small>来源：{item.src}</small>
+            <h4>限免内容</h4><p>{item.desc}</p>
+            <h4>截止时间</h4><p>{item.deadlineText}</p>
+            <details><summary>来源依据</summary><p>{item.srcNote}</p></details>
+          </div>}
+        </article>;
+      })}
+    </section>;
   }
-  if (domain) {
-    const dir = NEWS_DIRS.find((d) => d.id === domain);
-    return (
-      <div className="news-page">
-        <div className="news-domain-head">
-          <button type="button" className="news-back" aria-label="返回" onClick={() => onDomain(null)}>
-            <Chevron dir="left" />
-          </button>
-          <span className="news-domain-title">{dir ? dir.list : ""} · 0 条</span>
-        </div>
-        <div className="news-status">暂无新内容</div>
-      </div>
-    );
-  }
-  return (
-    <div className="news-page">
-      {NEWS_DIRS.map((d) => (
-        <button key={d.id} type="button" className="news-dir-card" onClick={() => onDomain(d.id)}>
-          <span>{d.card}</span>
-          <span className="news-dir-chevron">
-            <Chevron dir="right" />
-          </span>
-        </button>
-      ))}
-      <div className="news-status">暂无新内容</div>
+  const dir = INTEREST_NEWS.find((item) => item.key === domain);
+  return <section className="news-page news-feed">
+    <div className="count-bar">
+      <span>{dir ? `${dir.listName} · ${dir.items.length} 条` : `兴趣 · ${INTEREST_NEWS.length} 条`}</span>
+      {dir ? <button type="button" className="count-export" aria-label="返回兴趣总览" onClick={() => onDomain(null)}>
+        <Chevron dir="left" />
+      </button> : <button type="button" className="count-export" aria-label="刷新兴趣资讯" onClick={() => showToast("已显示 Demo 资讯快照")}>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6" />
+        </svg>
+      </button>}
     </div>
-  );
+    {dir ? dir.items.map((item, index) => {
+      const key = `${dir.key}-${index}`;
+      const open = openNews.includes(key);
+      return <article className={`news-story${open ? " open" : ""}`} key={key}>
+        <button type="button" className="news-story-head" aria-expanded={open} onClick={() => toggleNews(key)}>
+          <span><small>{item.src} · {item.time || "发布时间未知"}{index === 0 ? " · 重点" : ""}</small><strong>{item.title}</strong></span>
+          <Chevron dir={open ? "down" : "right"} />
+        </button>
+        {open && <div className="news-story-detail"><p>{item.sum}</p>
+          <a href={item.url} target="_blank" rel="noreferrer">查看原文</a>
+        </div>}
+      </article>;
+    }) : INTEREST_NEWS.map((item) => (
+      <article className="news-story" key={item.key}>
+        <button type="button" className="news-story-head" onClick={() => onDomain(item.key)}>
+          <span><small><b>{item.tag}</b> · {item.items[0].src} · {item.items[0].time}</small><strong>{item.items[0].title}</strong></span>
+          <Chevron dir="right" />
+        </button>
+      </article>
+    ))}
+  </section>;
 }
 
 function TabContent({
@@ -1541,7 +1553,7 @@ function TabContent({
   demoMemos?: boolean;
   localCards: React.ReactNode;
 }) {
-  const [recPaused, setRecPaused] = useState(false);
+  const recording = useRecordingPreview();
   const [newsDomain, setNewsDomain] = useState<string | null>(null);
   const [hotRegion, setHotRegion] = useState<HotRegion>("asia");
   const [hotKind, setHotKind] = useState<HotKind>("app");
@@ -1591,21 +1603,36 @@ function TabContent({
   const countLabel = COUNT_LABEL[tab][sub] ?? "";
   const emptyText = EMPTY_TEXT[tab][sub] ?? "";
 
+  const recordingPanel = (compact: boolean) => recording.active && (
+    <RecordingPreview recording={recording} mic={mic} devices={MIC_OPTIONS} onMic={onMic}
+      icon={<FigIcon name="secondary-recording-mic" />} compact={compact}
+      onEnd={(canceled) => {
+        recording.end();
+        showToast(canceled ? "已取消录音演示" : "录音演示已结束，未采集音频");
+      }}
+    />
+  );
+
   return (
     <div className="tab-content" data-tab={tab}>
+      {tab !== "recording" && recordingPanel(true)}
       <div className={tab === "notes" || tab === "news" ? "subnav subnav--3" : "subnav"}>
         {subnav.map((s) => {
           const btn = (
             <button
               key={s.id}
               type="button"
-              className={`sub-capsule${sub === s.id ? " selected" : ""}${s.muted ? " muted" : ""}`}
+              className={`sub-capsule${sub === s.id ? " selected" : ""}${s.muted ? " muted" : ""}${s.id === "mic" && recording.active ? " rec-active" : ""}`}
               title={s.title}
               aria-label={s.title}
-              aria-pressed={sub === s.id}
-              onClick={() => onSub(s.id)}
+              aria-pressed={s.id === "mic" ? recording.active : sub === s.id}
+              onClick={() => {
+                if (tab === "recording" && s.id === "mic") recording.toggle();
+                else onSub(s.id);
+              }}
             >
               <FigIcon name={s.icon} />
+              {s.id === "mic" && recording.active && !recording.paused && <i className="rec-nav-dot" aria-hidden="true" />}
             </button>
           );
           /* Demo：热点榜拉取失败时，胶囊右上角出现红点（平时没有）；
@@ -1657,47 +1684,8 @@ function TabContent({
         })}
       </div>
 
-      {tab === "recording" && sub === "mic" ? (
-        <div className="rec-panel">
-          <div className="rec-timer">00:00</div>
-          <svg className="rec-wave" viewBox="0 0 280 48" aria-hidden="true">
-            <path d="M0 24 C15 24 20 14 30 24 S50 34 60 24 80 14 90 24 110 34 120 24 140 14 150 24 170 34 180 24 200 14 210 24 230 34 240 24 260 14 270 24 L280 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-          </svg>
-          <select
-            className="device-select rec-mic"
-            value={mic}
-            aria-label="麦克风"
-            onChange={(e) => {
-              onMic(e.target.value);
-              showToast(`麦克风：${deviceLabel(MIC_OPTIONS, e.target.value)}`);
-            }}
-          >
-            {MIC_OPTIONS.map((o) => (
-              <option key={o.id} value={o.id}>
-                {o.virtual ? `${o.label}（虚拟）` : o.label}
-              </option>
-            ))}
-          </select>
-          <div className="rec-actions">
-            <button type="button" className="btn-ghost" onClick={() => setRecPaused((v) => !v)}>
-              {recPaused ? "继续" : "暂停"}
-            </button>
-            <button type="button" className="btn-ghost" onClick={() => showToast("录音功能在 P4 接入")}>
-              停止
-            </button>
-            <button
-              type="button"
-              className="btn-ghost"
-              onClick={() => {
-                onSub("mic");
-                showToast("已取消，这段录音没有保存");
-              }}
-            >
-              取消
-            </button>
-          </div>
-        </div>
-      ) : tab === "news" ? (
+      {tab === "recording" && recordingPanel(false)}
+      {tab === "news" ? (
         <NewsContent
           sub={sub}
           domain={newsDomain}
@@ -2440,7 +2428,10 @@ export default function App() {
                   (sub !== "" || visibleTab !== "memos" || !demoMemos || nutstoreAccount?.toLowerCase() !== DEMO_SYNC_ACCOUNT || cards.some((card) => card.kind === "memos") || cardsFailed) ?
                   <CardsPane kind={visibleTab} sub={sub} cards={cards} failed={cardsFailed} selected={selectedCard}
                     select={setSelectedCard} close={() => { setSelectedCard(null); if (sub === "new") onSub("new"); }}
-                    save={saveCard} togglePin={toggleCardPin} toggleFloat={toggleFloat} floats={floats} /> : null}
+                    save={saveCard} togglePin={toggleCardPin} toggleFloat={toggleFloat} floats={floats} clearTrash={() => {
+                      try { clearCardTrash(cardsKey, visibleTab); return true; }
+                      catch { showToast("清空回收站失败"); return false; }
+                    }} /> : null}
               />
             </div>
           </main>

@@ -7,6 +7,8 @@ export type LocalCard = {
   kind: CardKind;
   title: string;
   updatedAt: number;
+  createdAt?: number;
+  reminderAt?: number;
   lines: MemoLine[];
   body: string;
   tags: string[];
@@ -30,7 +32,8 @@ export function readCards(key: string): LocalCard[] {
 export function changeCard(key: string, id: string, edit: (card: LocalCard | undefined) => LocalCard | undefined) {
   const cards = readCards(key);
   const current = cards.find((card) => card.id === id);
-  const next = edit(current);
+  const result = edit(current);
+  const next = result && { ...result, createdAt: current?.createdAt ?? current?.updatedAt ?? result.createdAt ?? result.updatedAt };
   const updated = next ? [next, ...cards.filter((card) => card.id !== id)] : cards.filter((card) => card.id !== id);
   localStorage.setItem(key, JSON.stringify(updated));
   window.dispatchEvent(new CustomEvent(changed, { detail: key }));
@@ -59,4 +62,10 @@ export function useLocalCards(key: string) {
 
 export function cardTitle(card: LocalCard) {
   return card.title || (card.kind === "memos" ? card.lines.find((line) => line.text.trim())?.text || "无标题便签" : "无标题笔记");
+}
+
+export function clearCardTrash(key: string, kind: CardKind) {
+  const cards = readCards(key);
+  localStorage.setItem(key, JSON.stringify(cards.filter((card) => card.kind !== kind || !card.deletedAt)));
+  window.dispatchEvent(new CustomEvent(changed, { detail: key }));
 }

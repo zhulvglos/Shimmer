@@ -4,13 +4,22 @@ import { emitTo, listen, TauriEvent } from "@tauri-apps/api/event";
 import { WebviewWindow, getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { currentMonitor, getCurrentWindow, LogicalPosition, PhysicalPosition } from "@tauri-apps/api/window";
 import type { UnlistenFn } from "@tauri-apps/api/event";
-import { cardTitle, useLocalCards, type LocalCard } from "./cardStore";
+import { cardTitle, type LocalCard } from "./cardStore";
 
 const edgeWidth = 154;
 const edgeHeight = 296;
-type OverlayAction = { key: string; id: string };
-const overlayUrl = (kind: "edge" | "float", key: string, id = "") =>
-  `index.html?${new URLSearchParams({ cardWindow: kind, key, id })}`;
+type OverlayAction = { label: string; id?: string };
+type Snapshot = { cards: LocalCard[]; theme: string | null; fontSize: string | null };
+type Overlay = { win: WebviewWindow; kind: "edge" | "float"; id?: string; painted: boolean; timer: number };
+
+function renderSnapshot(overlay: Overlay, cards: LocalCard[]) {
+  const visibleCards = cards.filter((card) => !card.deletedAt && (overlay.kind === "edge" ? card.pinned : card.id === overlay.id));
+  return emitTo(overlay.win.label, "shimmer-overlay-content", {
+    cards: visibleCards,
+    theme: document.documentElement.dataset.theme ?? null,
+    fontSize: document.documentElement.dataset.fontSize ?? null,
+  } satisfies Snapshot);
+}
 
 async function windowOrigin() {
   const win = getCurrentWindow();
@@ -24,43 +33,102 @@ async function windowOrigin() {
 
 export function useCardWindows(key: string, cards: LocalCard[], enabled: boolean, jump: (id: string) => void, showError: (message: string) => void) {
   const [floats, setFloats] = useState<string[]>([]);
-  const windows = useRef(new Map<string, WebviewWindow>());
+  const windows = useRef(new Map<string, Overlay>());
+  const latest = useRef(cards);
+  latest.current = cards;
   const request = useRef({ key, enabled });
   request.current = { key, enabled };
   const held = useRef<string[]>([]);
   const update = (ids: string[]) => { held.current = ids; setFloats(ids); };
+  const dispose = (label: string) => {
+    const item = windows.current.get(label);
+    if (!item) return;
+    window.clearTimeout(item.timer);
+    windows.current.delete(label);
+    void item.win.close().catch(() => {});
+  };
   const closeFloat = (id: string) => {
     update(held.current.filter((item) => item !== id));
-    const win = windows.current.get(id);
-    windows.current.delete(id);
-    void win?.close().catch(() => {});
+    for (const [label, item] of windows.current) if (item.id === id) dispose(label);
+  };
+  const register = (win: WebviewWindow, kind: Overlay["kind"], id?: string) => {
+    const overlay: Overlay = { win, kind, id, painted: false, timer: window.setTimeout(() => {
+      if (id) closeFloat(id);
+      else dispose(win.label);
+      showError(kind === "edge" ? "贴边条内容加载失败，请取消贴边后重试" : "浮贴内容加载失败，请重试");
+    }, 12000) };
+    windows.current.set(win.label, overlay);
+    void win.once("tauri://created", () => {
+      if (!windows.current.has(win.label)) void win.close().catch(() => {});
+      else void win.once(TauriEvent.WINDOW_DESTROYED, () => {
+        if (windows.current.get(win.label) !== overlay) return;
+        window.clearTimeout(overlay.timer);
+        windows.current.delete(win.label);
+        if (id) update(held.current.filter((item) => item !== id));
+      }).catch(() => {});
+    });
+    void win.once("tauri://error", () => {
+      if (!windows.current.has(win.label)) return;
+      if (id) closeFloat(id);
+      else dispose(win.label);
+      showError(kind === "edge" ? "无法打开贴边条" : "无法打开浮贴");
+    });
+    return overlay;
   };
   useEffect(() => {
     update([]);
-    for (const win of windows.current.values()) void win.close().catch(() => {});
-    windows.current.clear();
+    for (const label of windows.current.keys()) dispose(label);
   }, [key, enabled]);
   useEffect(() => {
     for (const id of held.current) if (!cards.some((card) => card.id === id && !card.deletedAt)) closeFloat(id);
+    for (const overlay of windows.current.values()) {
+      if (overlay.painted) void renderSnapshot(overlay, cards).catch(() => {});
+    }
   }, [cards]);
+
+  useEffect(() => {
+    if (!enabled || !isTauri()) return;
+    const observer = new MutationObserver(() => {
+      for (const overlay of windows.current.values()) {
+        if (overlay.painted) void renderSnapshot(overlay, latest.current).catch(() => {});
+      }
+    });
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-font-size"] });
+    return () => observer.disconnect();
+  }, [enabled]);
 
   const onJump = useRef(jump);
   onJump.current = jump;
   useEffect(() => {
     if (!isTauri()) return;
     const handlers: Promise<UnlistenFn>[] = [
+      listen<OverlayAction>("shimmer-overlay-request", ({ payload }) => {
+        const overlay = windows.current.get(payload.label);
+        if (enabled && overlay) void renderSnapshot(overlay, latest.current).catch(() => {});
+      }),
+      listen<OverlayAction>("shimmer-overlay-painted", ({ payload }) => {
+        const overlay = windows.current.get(payload.label);
+        if (!enabled || !overlay || overlay.painted) return;
+        overlay.painted = true;
+        window.clearTimeout(overlay.timer);
+        if (overlay.kind === "float") void overlay.win.show().catch(() => {
+          if (overlay.id) closeFloat(overlay.id);
+          showError("无法显示浮贴");
+        });
+      }),
       listen<OverlayAction>("shimmer-card-jump", ({ payload }) => {
-        if (payload.key !== key || !enabled) return;
+        if (!windows.current.has(payload.label) || !enabled || !payload.id) return;
         onJump.current(payload.id);
         const main = getCurrentWindow();
         void main.unminimize().then(() => main.show()).then(() => main.setFocus()).catch(() => {});
       }),
       listen<OverlayAction>("shimmer-card-close", ({ payload }) => {
-        if (payload.key === key) closeFloat(payload.id);
+        const overlay = windows.current.get(payload.label);
+        if (overlay?.id) closeFloat(overlay.id);
       }),
     ];
     return () => { for (const pending of handlers) void pending.then((unlisten) => unlisten()).catch(() => {}); };
-  }, [key, enabled]);
+  }, [key, enabled, showError]);
 
   const hasPins = cards.some((card) => card.pinned && !card.deletedAt);
   useEffect(() => {
@@ -70,7 +138,7 @@ export function useCardWindows(key: string, cards: LocalCard[], enabled: boolean
     let edge: WebviewWindow | undefined;
     let timer: number | undefined;
     const follow = async () => {
-      if (!edge || busy) return;
+      if (!edge || !windows.current.get(edge.label)?.painted || busy) return;
       busy = true;
       try {
         const { position, size, scale, area, left, visible } = await windowOrigin();
@@ -90,21 +158,16 @@ export function useCardWindows(key: string, cards: LocalCard[], enabled: boolean
         // The user can still open the saved card from the main list.
       } finally { busy = false; }
     };
-    const child = new WebviewWindow(`shimmer-edge-${crypto.randomUUID()}`, {
-      url: overlayUrl("edge", key), title: "闪念贴边条", width: edgeWidth, height: edgeHeight,
-      decorations: false, transparent: true, alwaysOnTop: true, skipTaskbar: true, visible: false, focus: false, resizable: false,
+    edge = new WebviewWindow(`shimmer-edge-${crypto.randomUUID()}`, {
+      url: "index.html?cardWindow=edge", title: "闪念贴边条", width: edgeWidth, height: edgeHeight,
+      decorations: false, transparent: true, shadow: false, alwaysOnTop: true, skipTaskbar: true, visible: false, focus: false, resizable: false,
     });
-    void child.once("tauri://created", () => {
-      if (!live) { void child.close().catch(() => {}); return; }
-      edge = child;
-      void follow();
-      timer = window.setInterval(follow, 200);
-    });
-    void child.once("tauri://error", () => { if (live) showError("无法打开贴边条"); });
+    register(edge, "edge");
+    timer = window.setInterval(follow, 200);
     return () => {
       live = false;
       window.clearInterval(timer);
-      void edge?.close().catch(() => {});
+      if (edge) dispose(edge.label);
     };
   }, [key, hasPins, enabled, showError]);
 
@@ -114,29 +177,21 @@ export function useCardWindows(key: string, cards: LocalCard[], enabled: boolean
     update([...held.current, id]);
     if (!isTauri()) return;
     try {
-      const { position, size, scale, area } = await windowOrigin();
+      const { position, size, scale, area, left: edgeOnLeft } = await windowOrigin();
       if (request.current.key !== key || !request.current.enabled || !held.current.includes(id)) return;
       const left = area?.position.x ?? position.x;
       const top = area?.position.y ?? position.y;
       const step = (held.current.indexOf(id) + 1) * 24 * scale;
-      const x = Math.max(left, Math.min(position.x + size.width + step, area ? left + area.size.width - 260 * scale : position.x + size.width + step));
+      const rightOfMain = position.x + size.width + step;
+      const leftOfMain = position.x - 260 * scale - step;
+      const idealX = !edgeOnLeft && leftOfMain >= left ? leftOfMain : rightOfMain;
+      const x = Math.max(left, Math.min(idealX, area ? left + area.size.width - 260 * scale : idealX));
       const y = Math.max(top, Math.min(position.y + step + 70 * scale, area ? top + area.size.height - 220 * scale : position.y + step + 70 * scale));
       const child = new WebviewWindow(`shimmer-float-${crypto.randomUUID()}`, {
-        url: overlayUrl("float", key, id), title: "闪念浮贴", width: 260, height: 220,
-        x: x / scale, y: y / scale, alwaysOnTop: true, skipTaskbar: true, decorations: false, transparent: true, resizable: false,
+        url: "index.html?cardWindow=float", title: "闪念浮贴", width: 260, height: 220,
+        x: x / scale, y: y / scale, alwaysOnTop: true, skipTaskbar: true, decorations: false, transparent: false, visible: false, resizable: false,
       });
-      void child.once("tauri://created", () => {
-        if (request.current.key !== key || !request.current.enabled || !held.current.includes(id)) void child.close().catch(() => {});
-        else {
-          windows.current.set(id, child);
-          void child.once(TauriEvent.WINDOW_DESTROYED, () => {
-            if (windows.current.get(id) !== child) return;
-            windows.current.delete(id);
-            update(held.current.filter((item) => item !== id));
-          }).catch(() => {});
-        }
-      });
-      void child.once("tauri://error", () => { closeFloat(id); showError("无法打开浮贴"); });
+      register(child, "float", id);
     } catch {
       closeFloat(id);
       showError("无法打开浮贴");
@@ -171,12 +226,19 @@ function CardFloat({ card, close, jump, index = 0 }: { card: LocalCard; close: (
       if (isTauri()) void getCurrentWindow().setPosition(new LogicalPosition(next.x, next.y)).catch(() => {});
       else setOffset(next);
     }} onLostPointerCapture={() => { drag.current = null; }}>
-      <button type="button" onClick={jump} title="在闪念中打开">{cardTitle(card)}</button>
+      <span>{card.kind === "memos" ? "便签" : "笔记"} · 置顶浮贴</span>
       <button type="button" aria-label="收回浮贴" onClick={close}>×</button>
     </header>
     <div className="card-floating-body">
+      <button className="float-card-title" type="button" onClick={jump} title="在闪念中打开">{cardTitle(card)}</button>
       {card.kind === "memos" ? card.lines.filter((line) => line.text.trim()).map((line, i) =>
-        <div key={i} className={line.done ? "done" : ""}>{line.done ? "☑" : "☐"} {line.text}</div>) : text}
+        <div key={i} className={`float-line${line.done ? " done" : ""}`}>
+          <span className="float-check" role="img" aria-label={line.done ? "已完成" : "未完成"}>{line.done ? "✓" : ""}</span>
+          <span>{line.text}</span>
+        </div>) : text}
+      {card.reminderAt && <div className="float-reminder">提醒 {new Intl.DateTimeFormat("zh-CN", {
+        month: "long", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false,
+      }).format(card.reminderAt)}</div>}
     </div>
   </article>;
 }
@@ -205,23 +267,42 @@ export function BrowserCardWindows({ cards, floats, close, jump }: { cards: Loca
   </>;
 }
 
-export function CardWindow({ kind, storageKey, id }: { kind: string; storageKey: string; id: string }) {
-  const { cards } = useLocalCards(storageKey);
+export function CardWindow({ kind }: { kind: "edge" | "float" }) {
+  const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [left, setLeft] = useState(false);
+  const label = getCurrentWebviewWindow().label;
   useEffect(() => {
-    const sync = () => {
+    let alive = true;
+    let timer: number | undefined;
+    let unlisten: UnlistenFn | undefined;
+    const request = () => { void emitTo("main", "shimmer-overlay-request", { label }).catch(() => {}); };
+    void listen<Snapshot>("shimmer-overlay-content", ({ payload }) => {
+      if (!payload.cards.length || !alive) return;
+      window.clearInterval(timer);
       const root = document.documentElement;
-      root.dataset.theme = JSON.parse(localStorage.getItem("shimmer.theme") ?? '"starlit_purple_blue"');
-      root.dataset.fontSize = JSON.parse(localStorage.getItem("shimmer.fontSize") ?? '"standard"');
+      root.dataset.theme = payload.theme ?? "starlit_purple_blue";
+      root.dataset.fontSize = payload.fontSize ?? "standard";
+      setSnapshot(payload);
+    }).then((remove) => {
+      if (!alive) { remove(); return; }
+      unlisten = remove;
+      request();
+      timer = window.setInterval(request, 250);
+    }).catch(() => {});
+    const side = kind === "edge" ? listen<boolean>("shimmer-edge-side", ({ payload }) => setLeft(payload)) : undefined;
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+      unlisten?.();
+      void side?.then((fn) => fn()).catch(() => {});
     };
-    sync();
-    window.addEventListener("storage", sync);
-    const side = isTauri() && kind === "edge" ? listen<boolean>("shimmer-edge-side", ({ payload }) => setLeft(payload)) : undefined;
-    return () => { window.removeEventListener("storage", sync); void side?.then((fn) => fn()).catch(() => {}); };
-  }, [kind]);
-  const jump = (id: string) => { void emitTo("main", "shimmer-card-jump", { key: storageKey, id }); };
-  if (kind === "edge") return <EdgeCards cards={cards} left={left} jump={jump} />;
-  const card = cards.find((entry) => entry.id === id && !entry.deletedAt);
-  if (!card) return null;
-  return <CardFloat card={card} close={() => { void emitTo("main", "shimmer-card-close", { key: storageKey, id }); }} jump={() => jump(id)} />;
+  }, [kind, label]);
+  useEffect(() => {
+    if (snapshot) void emitTo("main", "shimmer-overlay-painted", { label }).catch(() => {});
+  }, [label, snapshot]);
+  const jump = (id: string) => { void emitTo("main", "shimmer-card-jump", { label, id }); };
+  if (!snapshot) return null;
+  if (kind === "edge") return <EdgeCards cards={snapshot.cards} left={left} jump={jump} />;
+  const card = snapshot.cards[0];
+  return <CardFloat card={card} close={() => { void emitTo("main", "shimmer-card-close", { label }); }} jump={() => jump(card.id)} />;
 }

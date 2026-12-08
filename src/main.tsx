@@ -6,11 +6,11 @@ import "./styles/themes.css";
 
 const params = new URLSearchParams(location.search);
 const type = params.get("cardWindow");
-const key = params.get("key");
-if (type && key) document.body.classList.add("card-window");
+const overlay = type === "edge" || type === "float" ? type : null;
+if (overlay) document.body.classList.add("card-window", `card-window-${overlay}`);
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
-    {type && key ? <CardWindow kind={type} storageKey={key} id={params.get("id") ?? ""} /> : <App />}
+    {overlay ? <CardWindow kind={overlay} /> : <App />}
   </React.StrictMode>,
 );

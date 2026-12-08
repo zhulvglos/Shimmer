@@ -311,12 +311,8 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .savedtip.show { opacity: 1; visibility: visible; }
 
 /* 录音波形卡（外壳：计时器不动，P4 接真录音） */
-.rec-panel { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 20px 12px; border-radius: 10px; background: var(--surface); }
 .rec-timer { font-size: 28px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--text); }
-.rec-wave { width: 100%; max-width: 280px; height: 48px; color: var(--accent); }
-.rec-wave path { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
 .rec-mic { width: 100%; }
-.rec-actions { display: flex; gap: 8px; }
 
 /* 新闻 */
 .news-page { display: flex; flex-direction: column; gap: 8px; flex: 1; }
@@ -759,3 +755,108 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .avatar-zoom { display: flex; align-items: center; gap: 8px; width: 232px; max-width: 100%; margin: 12px auto 0; color: var(--muted); font-size: 15px; font-weight: 700; }
 .avatar-zoom input { flex: 1; min-width: 0; height: 28px; margin: 0; accent-color: var(--accent); }
 .avatar-crop-hint { margin: 6px 0 0; color: var(--muted); font-size: var(--font-xs); line-height: 1.5; text-align: center; }
+
+/* 卡头在展开、收起时使用相同槽位，只有详情区增减。 */
+.stable-card-head { gap: 5px; }
+.stable-card-head .local-card-title { flex: 1 1 0; min-width: 0; padding: 2px 0 0; border: 0; height: 24px; line-height: 22px; }
+.stable-card-head .local-card-title[readonly] { cursor: pointer; text-overflow: ellipsis; user-select: none; }
+.stable-card-head .local-card-title:not([readonly])::placeholder { opacity: 1; }
+.stable-card:not(.open) .stable-card-head { user-select: none; }
+.stable-card-head .tcard-date { flex: 0 0 57px; text-align: right; padding-right: 3px; }
+.stable-card-head .collapse-btn { flex: 0 0 26px; }
+.stable-card-head .card-star { flex-basis: 23px; }
+.card-star:disabled { visibility: hidden; }
+.card-star.starred { color: var(--accent); }
+.card-star.starred path { fill: color-mix(in srgb, currentColor 32%, transparent); }
+.stable-card-meta { min-height: 25px; padding: 0 8px 6px; margin-top: -2px; gap: 6px; }
+.stable-card-meta .tag { display: inline-block; border: 0; }
+.stable-card.open .stable-card-meta .tag, .stable-card.open .tagrow .tag { background: transparent; border: 0; }
+.stable-card-meta .local-card-actions { margin: 0 0 0 auto; gap: 2px; }
+.local-card-actions button { color: var(--accent); }
+.local-card-actions button[aria-pressed="true"] { background: var(--seed); color: var(--accent-hover); }
+.card-count-actions { display: flex; gap: 5px; margin-left: auto; }
+.card-bell { display: inline-grid; place-items: center; border: 0; background: transparent; color: var(--accent); width: 24px; height: 22px; padding: 0; }
+.card-bell svg { width: 14px; height: 14px; }
+.memo-progress { color: var(--accent-hover); font-weight: 700; font-size: var(--font-sm); }
+.trash-countdown { color: var(--danger); font-weight: 700; }
+.card-swipe { position: relative; border-radius: 8px; overflow: hidden; }
+.stable-card { position: relative; touch-action: pan-y; transition: transform .18s ease; }
+.stable-card.revealing { transform: translateX(-76px); }
+.card-swipe-delete { position: absolute; inset: 0 0 0 auto; width: 76px; display: grid; place-content: center; justify-items: center; gap: 3px; border: 0; background: var(--danger-bg); color: white; font-weight: 700; }
+.card-swipe-delete svg { width: 17px; height: 17px; }
+.card-save-status { margin-top: 8px; font-size: var(--font-xs); color: var(--muted); }
+.card-restore { margin-top: 10px; }
+.card-reminder { margin-bottom: 8px; display: flex; align-items: flex-end; flex-wrap: wrap; gap: 5px; font-size: var(--font-xs); }
+.card-reminder label { display: grid; gap: 3px; }
+.card-reminder input { width: 100%; min-height: 27px; }
+.trashed-note { min-height: 80px; white-space: pre-wrap; }
+.card-window-float { background: var(--surface); }
+.card-floating header > span { margin-right: auto; color: var(--accent-hover); font-size: var(--font-sm); font-weight: 700; }
+.float-card-title { display: block; width: 100%; border: 0; color: var(--text); background: none; padding: 0 0 8px; text-align: left; font-weight: 700; }
+
+/* Recording controls stay above the selected list while a session is active. */
+.rec-hero { background: linear-gradient(180deg, var(--panel), var(--surface)); border: 1px solid var(--border); border-radius: 14px; padding: 16px 14px 13px; margin: 0 0 10px; text-align: center; }
+.rec-status { display: inline-flex; align-items: center; gap: 7px; font-size: var(--font-sm); font-weight: 700; color: var(--muted); white-space: nowrap; }
+.rec-status i, .rec-nav-dot { width: 9px; height: 9px; border-radius: 50%; background: #e5483c; flex: none; }
+.recording .rec-status, .recording .rec-timer { color: var(--danger, #a33d33); }
+.rec-hero .rec-timer { font-size: 36px; font-weight: 800; line-height: 1.2; letter-spacing: .02em; margin-top: 4px; }
+.rec-hero.paused .rec-status i, .rec-compact.paused .rec-status i { background: var(--accent); }
+.rec-bars { display: flex; align-items: center; justify-content: center; height: 64px; gap: 2.5px; overflow: hidden; margin: 6px 0 2px; }
+.rec-bars i { flex: 0 1 3.5px; border-radius: 2px; background: var(--accent); }
+.recording .rec-bars i { background: #e5483c; animation: rec-wave-pulse .65s ease-in-out infinite alternate; }
+@keyframes rec-wave-pulse { from { transform: scaleY(.6); } to { transform: scaleY(1.25); } }
+@media (prefers-reduced-motion: reduce) { .recording .rec-bars i { animation: none; } }
+.rec-mic-pick, .rec-actions button, .rec-mic-menu { border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 9px; }
+.rec-mic-pick { width: 100%; display: flex; align-items: center; gap: 7px; padding: 8px 10px; min-height: 38px; margin-top: 10px; font-size: var(--font-sm); text-align: left; }
+.rec-mic-pick svg { width: 15px; height: 15px; color: var(--accent); }
+.rec-mic-pick span { flex: none; color: var(--muted); }
+.rec-mic-pick strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rec-mic-menu { margin-top: 4px; overflow: hidden; }
+.rec-mic-menu button { display: flex; justify-content: space-between; width: 100%; min-height: 38px; text-align: left; padding: 8px 10px; font-size: var(--font-sm); }
+.rec-mic-menu button[aria-pressed="true"] { color: var(--accent); background: var(--panel); font-weight: 700; }
+.rec-actions { display: flex; gap: 6px; margin-top: 12px; }
+.rec-actions button { flex: 1; padding: 6px; min-height: 44px; display: flex; gap: 6px; align-items: center; justify-content: center; font-size: var(--font-base); font-weight: 700; white-space: nowrap; }
+.rec-actions button:hover, .rec-mic-pick:hover { border-color: var(--accent); }
+.rec-actions .rec-stop { background: var(--danger-bg, #b54b3e); border-color: transparent; color: white; }
+.rec-actions .rec-cancel { color: var(--danger, #a33d33); }
+.rec-compact { display: flex; gap: 6px; justify-content: space-between; align-items: center; background: var(--surface); border: 1px solid var(--border); padding: 3px 6px; border-radius: 8px; }
+.rec-compact .rec-actions { margin: 0; }
+.rec-compact .rec-actions button { min-height: 30px; font-size: var(--font-xs); }
+.sub-capsule.rec-active { position: relative; background: var(--panel); }
+.rec-nav-dot { position: absolute; top: 4px; right: 5px; width: 7px; height: 7px; }
+
+.news-feed { gap: 6px; }
+.news-feed .count-bar { min-height: 26px; padding-bottom: 0; font-size: 12px; }
+.news-story { border: 1px solid var(--border); border-radius: 8px; background: var(--surface); overflow: hidden; }
+.news-story.open { border-color: var(--accent); background: var(--tint); }
+.news-story-head { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px; border: 0; background: transparent; color: var(--text); text-align: left; }
+.news-story-head > span { flex: 1; min-width: 0; }
+.news-story-head small, .news-story-head strong { display: block; }
+.news-story small { color: var(--muted); font-size: var(--font-xs); line-height: 1.55; }
+.news-story-head small { margin-bottom: 4px; }
+.news-story-head small b, .news-story-detail a { color: var(--accent); }
+.news-story-head strong { font-size: var(--font-base); line-height: 1.5; }
+.news-story-head svg { width: 12px; height: 12px; flex: none; color: var(--muted); }
+.news-story-head:hover strong { color: var(--accent-hover); }
+.news-story-detail { padding: 2px 8px 10px; font-size: var(--font-sm); line-height: 1.7; }
+.news-story-detail p { margin: 0 0 8px; }
+.news-story-detail h4 { margin: 8px 0 0; }
+.card-floating header button { background: var(--surface); border-radius: 6px; min-height: 23px; }
+.card-floating-body .float-line { display: flex; align-items: center; gap: 8px; min-height: 32px; }
+.card-floating-body .float-line.done { text-decoration: none; }
+.float-line.done > span:last-child { text-decoration: line-through; }
+.float-check { width: 17px; height: 17px; flex: none; border: 1px solid var(--muted); border-radius: 4px; display: inline-grid; place-items: center; }
+.float-line.done .float-check { color: white; background: var(--accent); border-color: var(--accent); }
+.float-reminder { margin-top: 8px; color: var(--accent); font-size: var(--font-xs); }
+.card-edge-list button { min-width: 64px; min-height: 36px; border-radius: 0 10px 10px 0; }
+.card-edge-list.left button, .app-shell > .card-edge-list button { border-radius: 10px 0 0 10px; }
+.card-export-dialog { width: min(300px, calc(100% - 24px)); }
+.card-export-head, .card-export-format, .card-export-list label { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.card-export-head button { border: 0; background: transparent; color: var(--muted); font-size: 20px; line-height: 1; }
+.card-export-format { margin: 12px 0 8px; font-size: var(--font-sm); color: var(--muted); }
+.card-export-format select { border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); padding: 4px; }
+.card-export-list { max-height: 240px; overflow: auto; }
+.card-export-list label { min-height: 40px; border-bottom: 1px solid var(--border); font-size: var(--font-sm); }
+.card-export-list label span { flex: 1; }
+.card-export-list time { color: var(--muted); white-space: nowrap; }
+.card-export-list input { accent-color: var(--accent); }

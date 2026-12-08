@@ -7,13 +7,13 @@ const NoteBody = lazy(() => import("./NoteBody"));
 type SaveCard = (card: LocalCard) => boolean;
 const cardDate = new Intl.DateTimeFormat("zh-CN", { month: "long", day: "numeric" });
 
-export function CardPinIcon({ floating = false }: { floating?: boolean }) {
-  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" aria-hidden="true">
+export function CardPinIcon({ floating = false, selected = false }: { floating?: boolean; selected?: boolean }) {
+  return <svg viewBox="0 0 24 24" fill={selected ? "color-mix(in srgb, currentColor 34%, transparent)" : "none"} stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" aria-hidden="true">
     {floating ? <path d="M6 4h12v16l-6-4-6 4V4Z" /> : <path d="M5 4h14v10l-6 6H5V4Zm8 16v-6h6" />}
   </svg>;
 }
 
-export function CardLines({ lines, update }: { lines: MemoLine[]; update: (lines: MemoLine[]) => void }) {
+export function CardLines({ lines, update, readOnly = false }: { lines: MemoLine[]; update?: (lines: MemoLine[]) => void; readOnly?: boolean }) {
   const refs = useRef<(HTMLInputElement | null)[]>([]);
   const targetFocus = useRef<number | null>(null);
   useEffect(() => {
@@ -25,111 +25,260 @@ export function CardLines({ lines, update }: { lines: MemoLine[]; update: (lines
     const next = [...lines];
     next.splice(index, 0, { text: "", done: false });
     targetFocus.current = index;
-    update(next);
+    update?.(next);
   };
   return <div className="innercard checkwrap"><div className="checklist" aria-label="便签清单">
     {lines.map((line, index) => <div className={`ckrow${line.done ? " done" : ""}`} key={index}>
-      <input type="checkbox" checked={line.done} aria-label="打勾" onChange={(e) => update(lines.map((row, i) => i === index ? { ...row, done: e.target.checked } : row))} />
-      <input className="cktxt" aria-label={`清单第 ${index + 1} 行`} value={line.text} ref={(el) => { refs.current[index] = el; }}
-        onChange={(e) => update(lines.map((row, i) => i === index ? { ...row, text: e.target.value } : row))}
-        onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); add(index + 1); } }} />
-      <button type="button" className="ckdel" aria-label="删掉这行" onClick={() => update(lines.filter((_, i) => i !== index))}>✕</button>
+      <input type="checkbox" disabled={readOnly} checked={line.done} aria-label="打勾" onChange={(e) => update?.(lines.map((row, i) => i === index ? { ...row, done: e.target.checked } : row))} />
+      <input className="cktxt" readOnly={readOnly} aria-label={`清单第 ${index + 1} 行`} value={line.text} ref={(el) => { refs.current[index] = el; }}
+        onChange={(e) => update?.(lines.map((row, i) => i === index ? { ...row, text: e.target.value } : row))}
+        onKeyDown={(e) => { if (!readOnly && e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); add(index + 1); } }} />
+      {!readOnly && <button type="button" className="ckdel" aria-label="删掉这行" onClick={() => update?.(lines.filter((_, i) => i !== index))}>✕</button>}
     </div>)}
-    <button type="button" className="ckadd" aria-label="加一行" onClick={() => add(lines.length)}>+</button>
+    {!readOnly && <button type="button" className="ckadd" aria-label="加一行" onClick={() => add(lines.length)}>+</button>}
   </div></div>;
 }
 
-function CardEditor({ card, kind, save, close, pin, float, pins, floats, remove }: {
-  card?: LocalCard; kind: CardKind; save: SaveCard; close: () => void;
-  pin: (id: string) => void; float: (id: string) => void; pins: Set<string>; floats: string[];
-  remove?: () => void;
+const modifiedDate = new Intl.DateTimeFormat("zh-CN", { month: "long", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
+const day = 86400000;
+
+export function noteText(html: string) {
+  const document = new DOMParser().parseFromString(html, "text/html");
+  for (const node of document.body.querySelectorAll("br,p,h1,h2,h3,h4,h5,h6,li")) node.append("\n");
+  return document.body.textContent.trim();
+}
+
+function exportCards(cards: LocalCard[], noun: string, format: "md" | "txt") {
+  const content = cards.map((card) => {
+    const lines = card.lines.filter((line) => line.text.trim()).map((line) =>
+      format === "md" ? `- [${line.done ? "x" : " "}] ${line.text}` : `${line.done ? "☑" : "☐"} ${line.text}`);
+    return [format === "md" ? `## ${cardTitle(card)}` : cardTitle(card), ...(card.kind === "notes" ? [noteText(card.body)] : lines), ...(card.tags.length ? [`标签：${card.tags.join("、")}`] : [])].join("\n");
+  }).join("\n\n");
+  const url = URL.createObjectURL(new Blob([content], { type: format === "md" ? "text/markdown;charset=utf-8" : "text/plain;charset=utf-8" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `闪念-${noun}.${format}`;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+
+function CardExportDialog({ cards, noun, close }: { cards: LocalCard[]; noun: string; close: () => void }) {
+  const [format, setFormat] = useState<"md" | "txt">("md");
+  const [ids, setIds] = useState<string[]>([]);
+  const download = (selected: LocalCard[]) => {
+    exportCards(selected, noun, format);
+    close();
+  };
+  return <div className="modal-overlay" onClick={close} onKeyDown={(event) => { if (event.key === "Escape") close(); }}>
+    <div className="modal-box card-export-dialog" role="dialog" aria-modal="true" aria-label="选择要导出的条目" onClick={(event) => event.stopPropagation()}>
+      <div className="card-export-head"><b>导出{noun}</b><button autoFocus type="button" aria-label="关闭" onClick={close}>×</button></div>
+      <div className="card-export-format">
+        <label>导出格式 <select aria-label="导出格式" value={format} onChange={(event) => setFormat(event.target.value === "txt" ? "txt" : "md")}>
+          <option value="md">Markdown</option><option value="txt">纯文本</option>
+        </select></label>
+        <span>已选 {ids.length} / {cards.length}</span>
+      </div>
+      <div className="card-export-list">
+        {cards.map((card) => <label key={card.id}>
+          <input type="checkbox" checked={ids.includes(card.id)} onChange={(event) => {
+            setIds(event.target.checked ? [...ids, card.id] : ids.filter((id) => id !== card.id));
+          }} />
+          <span>{cardTitle(card)}</span><time>{cardDate.format(card.createdAt ?? card.updatedAt)}</time>
+        </label>)}
+      </div>
+      <div className="modal-actions">
+        <button type="button" className="btn-ghost" disabled={!ids.length} onClick={() => download(cards.filter((card) => ids.includes(card.id)))}>导出选中</button>
+        <button type="button" className="btn-primary" onClick={() => download(cards)}>导出全部</button>
+      </div>
+    </div>
+  </div>;
+}
+
+function CardRow({ card, kind, open, onToggle, save, pin, unpin, float, floats, pinnedIds, remove, restore, setTag, fresh = false }: {
+  card?: LocalCard; kind: CardKind; open: boolean; onToggle: () => void; save: SaveCard;
+  pin: (id: string) => void; unpin: (id: string) => void; float: (id: string) => void;
+  floats: string[]; pinnedIds: Set<string>; remove?: () => void; restore?: () => void; setTag: (tag: string) => void; fresh?: boolean;
 }) {
-  const initial = () => card ?? { id: crypto.randomUUID(), kind, title: "", body: "", tags: [], lines: [{ text: "", done: false }], updatedAt: Date.now() };
-  const [draft, setDraft] = useState<LocalCard>(initial);
+  const [draft, setDraft] = useState<LocalCard>(() => card ?? {
+    id: crypto.randomUUID(), kind, title: "", body: "", tags: [], lines: [{ text: "", done: false }],
+    updatedAt: Date.now(), createdAt: Date.now(),
+  });
+  const working = useRef(draft);
   const [result, setResult] = useState<"saved" | "error">();
   const stored = useRef(!!card);
-  const write = (changes: Partial<LocalCard> = {}) => {
-    const next = { ...draft, ...changes, updatedAt: Date.now() };
+  const [reveal, setReveal] = useState(false);
+  const [reminderOpen, setReminderOpen] = useState(false);
+  const start = useRef<{ x: number; y: number } | null>(null);
+  const suppressClick = useRef(false);
+  const trashed = !!card?.deletedAt;
+  const memo = kind === "memos";
+  const row = open ? draft : card ?? draft;
+  const completed = row.lines.filter((line) => line.done && line.text.trim()).length;
+  const total = row.lines.filter((line) => line.text.trim()).length;
+  const words = Array.from(noteText(row.body).replace(/\s/g, "")).length;
+  const favorite = !!card?.favorite;
+  const pinned = pinnedIds.has(row.id);
+  const floating = floats.includes(row.id);
+  useEffect(() => {
+    if (!open && card) { working.current = card; setDraft(card); }
+  }, [open, card]);
+
+  const write = (changes: Partial<LocalCard> = {}, edit = true) => {
+    const current = working.current;
+    const next = { ...current, ...changes, updatedAt: edit ? Date.now() : current.updatedAt };
+    working.current = next;
     setDraft(next);
     if (!stored.current && !next.title.trim() && !next.body && !next.lines.some((line) => line.text.trim())) return false;
-    const success = save(next);
+    const success = save({ ...next, favorite: card?.favorite ?? next.favorite });
     stored.current ||= success;
     setResult(success ? "saved" : "error");
     return success;
   };
-  const memo = kind === "memos";
-  const pinned = pins.has(draft.id);
-  const floating = floats.includes(draft.id);
-  return <article className="tcard open local-card-editor" onKeyDown={(e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); write(); }
-  }}>
-    <div className="tcard-head">
-      <input className="tcard-title local-card-title" aria-label={memo ? "便签标题" : "笔记标题"} placeholder={memo ? "写个主题，比如「下午买菜」" : "无标题笔记"} value={draft.title} onChange={(e) => write({ title: e.target.value })} />
-      <button type="button" className="collapse-btn" aria-label="收起卡片" onClick={() => { if (result !== "error" || write()) close(); }}><Chevron dir="up" /></button>
-    </div>
-    <div className="tcard-detail">
-      {memo ? <CardLines lines={draft.lines} update={(lines) => write({ lines })} /> : <>
-        <Suspense fallback={<p className="empty-card">正在打开笔记…</p>}><NoteBody initial={draft.body} update={(body) => write({ body })} /></Suspense>
-        <div className="tagrow"><span className="lbl">标签</span>{draft.tags.map((tag) => <button type="button" key={tag} className="tag" onClick={() => write({ tags: draft.tags.filter((value) => value !== tag) })}>{tag} ×</button>)}
-          {["产品", "备忘", "API", "生活", "计划", "同步"].filter((tag) => !draft.tags.includes(tag)).slice(0, 3).map((tag) =>
-            <button type="button" className="aitag" key={tag} onClick={() => write({ tags: [...draft.tags, tag] })}>+ {tag}</button>)}
-        </div>
-      </>}
-      <div className="local-card-actions">
-        <span role="status">{result === "error" ? "保存失败，请重试" : result === "saved" ? "✓ 已保存" : card ? "" : "输入后自动保存"}</span>
-        {remove && <button type="button" className="collapse-btn" aria-label="移到回收站" onClick={remove}><FigIcon name="secondary-recycle" /></button>}
-        <button type="button" className="collapse-btn" title={pinned ? "取消贴边" : "贴边"} aria-label={pinned ? "取消贴边" : "贴边"} aria-pressed={pinned} onClick={() => { if (write()) pin(draft.id); }}><CardPinIcon /></button>
-        <button type="button" className="collapse-btn" title={floating ? "收回浮贴" : "置顶浮贴"} aria-label={floating ? "收回浮贴" : "置顶浮贴"} aria-pressed={floating} onClick={() => { if (write()) float(draft.id); }}><CardPinIcon floating /></button>
+  const ready = () => (stored.current && result !== "error") || write({}, false);
+  const toggle = () => {
+    if (suppressClick.current) { suppressClick.current = false; return; }
+    if (reveal) { setReveal(false); return; }
+    if (result !== "error" || write({}, false)) onToggle();
+  };
+  const hasMeta = !memo || total > 0 || row.reminderAt || trashed || (open && !fresh);
+  return <div className="card-swipe">
+    {remove && !open && <button type="button" tabIndex={reveal ? 0 : -1} aria-hidden={!reveal} className="card-swipe-delete" onClick={() => { setReveal(false); remove(); }}>
+      <FigIcon name="secondary-recycle" />删除
+    </button>}
+    <article className={`tcard local-card-editor stable-card${open ? " open" : ""}${reveal && !open ? " revealing" : ""}`}
+      onPointerDown={(event) => {
+        suppressClick.current = false;
+        if (!open && remove && event.button === 0) start.current = { x: event.clientX, y: event.clientY };
+      }} onPointerUp={(event) => {
+        if (!start.current) return;
+        const dx = event.clientX - start.current.x;
+        const dy = event.clientY - start.current.y;
+        start.current = null;
+        if (Math.abs(dx) < 26 || Math.abs(dx) < Math.abs(dy)) return;
+        suppressClick.current = true;
+        setReveal(dx < 0);
+      }} onPointerCancel={() => { start.current = null; }}
+      onKeyDown={(event) => {
+        if (open && !trashed && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
+          event.preventDefault();
+          write({}, false);
+        }
+      }}>
+      <div className="tcard-head stable-card-head">
+        <input className="tcard-title local-card-title" aria-label={open && !trashed ? (memo ? "便签标题" : "笔记标题") : cardTitle(row)}
+          readOnly={!open || trashed} placeholder={fresh && memo ? "写个主题，比如「下午买菜」" : cardTitle(row)}
+          value={open && !trashed ? row.title : cardTitle(row)}
+          onFocus={(event) => { if (open && !trashed && !row.title) event.currentTarget.select(); }}
+          onClick={() => { if (!open) toggle(); }}
+          onKeyDown={(event) => { if (!open && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); toggle(); } }}
+          onChange={(event) => write({ title: event.target.value })} />
+        {!memo && !trashed && !fresh && <button type="button" className={`collapse-btn card-star${favorite ? " starred" : ""}`}
+          disabled={!open && !favorite} aria-hidden={!open && !favorite} aria-pressed={favorite}
+          aria-label={favorite ? "取消收藏" : "收藏笔记"} onClick={() => card && save({ ...card, favorite: !favorite })}>
+          <FigIcon name="secondary-star-outline" />
+        </button>}
+        <time className="tcard-date">{fresh ? (memo ? "" : "新笔记") : cardDate.format(row.createdAt ?? row.updatedAt)}</time>
+        <button type="button" className="collapse-btn" aria-label={open ? "收起卡片" : `展开 ${cardTitle(row)}`} aria-expanded={open} onClick={toggle}>
+          <Chevron dir={open ? "up" : "down"} />
+        </button>
       </div>
-    </div>
-  </article>;
+      {hasMeta && <div className="local-card-meta stable-card-meta">
+        {memo ? <>
+          {total > 0 && <span className="memo-progress">☑ {completed}/{total}</span>}
+          {row.reminderAt && !trashed && <span className="memo-progress">{modifiedDate.format(row.reminderAt)}</span>}
+          {!trashed && (row.reminderAt || (open && !fresh)) && <button type="button" className="card-bell" aria-label="设置提醒" onClick={() => { if (!open) onToggle(); setReminderOpen((value) => !value); }}><FigIcon name="bell-unset" /></button>}
+        </> : <>
+          {row.tags.map((tag) => <button type="button" className="tag" key={tag} disabled={trashed} onClick={() => setTag(tag)}>{tag}</button>)}
+          <span>约 {words} 字</span>
+        </>}
+        {trashed && <span className="trash-countdown">{Math.ceil((card!.deletedAt! + 30 * day - Date.now()) / day) > 0
+          ? `还剩 ${Math.ceil((card!.deletedAt! + 30 * day - Date.now()) / day)} 天` : "已满 30 天"}</span>}
+        {open && !trashed && !fresh && <div className="local-card-actions">
+          <button type="button" className="collapse-btn" aria-label={pinned ? "取消贴边" : "贴边"} title={pinned ? "取消贴边" : "贴边"} aria-pressed={pinned} onClick={() => { if (ready()) (pinned ? unpin : pin)(row.id); }}><CardPinIcon selected={pinned} /></button>
+          <button type="button" className="collapse-btn" aria-label={floating ? "收回浮贴" : "置顶浮贴"} title={floating ? "收回浮贴" : "置顶浮贴"} aria-pressed={floating} onClick={() => { if (ready()) float(row.id); }}><CardPinIcon floating selected={floating} /></button>
+        </div>}
+      </div>}
+      {open && <div className="tcard-detail">
+        {memo && <div className="edmeta">{trashed ? "回收站 · " : ""}{fresh ? "新建便签 · 写完自动保存" : `上次修改 ${modifiedDate.format(row.updatedAt)}`}
+          {row.reminderAt && !trashed && ` · 提醒 ${modifiedDate.format(row.reminderAt)}`}</div>}
+        {reminderOpen && !trashed && <form className="card-reminder" onSubmit={(event) => {
+          event.preventDefault();
+          const value = new FormData(event.currentTarget).get("reminder");
+          const timestamp = typeof value === "string" ? new Date(value).getTime() : NaN;
+          if (Number.isFinite(timestamp)) { write({ reminderAt: timestamp }); setReminderOpen(false); }
+        }}>
+          <label>提醒时间 <input type="datetime-local" name="reminder" required defaultValue={row.reminderAt ? new Date(row.reminderAt - new Date(row.reminderAt).getTimezoneOffset() * 60000).toISOString().slice(0, 16) : ""} /></label>
+          <button type="submit" className="btn-primary">保存时间</button>
+          {row.reminderAt && <button type="button" className="btn-ghost" onClick={() => { write({ reminderAt: undefined }); setReminderOpen(false); }}>取消提醒</button>}
+        </form>}
+        {memo ? <CardLines lines={row.lines} update={(lines) => write({ lines })} readOnly={trashed} /> : trashed ?
+          <div className="innercard docarea trashed-note">{noteText(row.body)}</div> : <>
+          <Suspense fallback={<p className="empty-card">正在打开笔记…</p>}><NoteBody initial={row.body} update={(body) => write({ body })} /></Suspense>
+          <div className="tagrow"><span className="lbl">标签：</span>{row.tags.length ? row.tags.map((tag) =>
+            <button type="button" key={tag} className="tag" onClick={() => write({ tags: row.tags.filter((value) => value !== tag) })}>{tag}</button>) : <span className="hint">还没有标签</span>}</div>
+          <div className="tagrow"><span className="lbl">AI 推荐：</span>
+            {["产品", "备忘", "API", "生活", "计划", "同步"].filter((tag) => !row.tags.includes(tag)).slice(0, 3).map((tag) =>
+              <button type="button" className="aitag" key={tag} onClick={() => write({ tags: [...row.tags, tag] })}>+ {tag}</button>)}
+          </div>
+        </>}
+        {trashed ? <button type="button" className="btn-ghost card-restore" onClick={restore}>恢复</button> : result &&
+          <div className="card-save-status" role="status">{result === "error" ? "保存失败，请重试" : "✓ 已保存"}</div>}
+      </div>}
+    </article>
+  </div>;
 }
 
-export function CardsPane({ kind, sub, cards, failed, selected, select, close, save, togglePin, toggleFloat, floats }: {
+export function CardsPane({ kind, sub, cards, failed, selected, select, close, save, togglePin, toggleFloat, floats, clearTrash }: {
   kind: CardKind; sub: string; cards: LocalCard[]; failed: boolean; selected: string | null; select: (id: string) => void; close: () => void;
-  save: SaveCard; togglePin: (id: string) => void; toggleFloat: (id: string) => void; floats: string[];
+  save: SaveCard; togglePin: (id: string) => void; toggleFloat: (id: string) => void; floats: string[]; clearTrash: () => boolean;
 }) {
+  const [tag, setTag] = useState<string | null>(null);
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+  useEffect(() => { setTag(null); setConfirmClear(false); setExportOpen(false); }, [kind, sub]);
   const list = cards.filter((card) => {
     if (card.kind !== kind) return false;
     if (sub === "recycle") return !!card.deletedAt;
-    if (card.deletedAt) return false;
+    if (card.deletedAt || (tag && !card.tags.includes(tag))) return false;
+    if (selected === card.id) return true;
     if (sub === "fav") return card.favorite;
     if (sub === "todo") return card.lines.some((line) => line.text.trim() && !line.done);
     if (sub === "done") return card.lines.some((line) => line.text.trim()) && card.lines.every((line) => !line.text.trim() || line.done);
     return true;
-  }).sort((a, b) => b.updatedAt - a.updatedAt);
+  }).sort((a, b) => (b.createdAt ?? b.updatedAt) - (a.createdAt ?? a.updatedAt) || a.id.localeCompare(b.id));
   const noun = kind === "memos" ? "便签" : "笔记";
   const title = sub === "recycle" ? "回收站" : sub === "todo" ? "待办" : sub === "done" ? "已办" : sub === "fav" ? "收藏" : noun;
-  const props = { kind, save, close, pin: togglePin, float: toggleFloat, floats, pins: new Set(cards.filter((card) => card.pinned).map((card) => card.id)) };
+  const props = { kind, save, pin: togglePin, unpin: togglePin, float: toggleFloat, floats,
+    pinnedIds: new Set(cards.filter((card) => card.pinned).map((card) => card.id)), setTag: (value: string) => { close(); setTag(value); } };
   if (failed) return <p role="alert" className="empty-card">本地记录暂时无法读取。</p>;
-  if (sub === "new") {
-    const current = cards.find((card) => card.id === selected);
-    return <><div className="count-bar">新建{noun}</div><CardEditor key={current && selected ? selected : "new"} {...props} card={current} /></>;
-  }
+  if (sub === "new") return <><div className="count-bar">新建{noun}</div><CardRow key={kind} {...props} open fresh onToggle={close} /></>;
   return <>
-    <div className="count-bar">{title} · {list.length} {kind === "memos" ? "条" : "篇"}</div>
+    <div className="count-bar">
+      <span>{title} · {list.length} {kind === "memos" ? "条" : "篇"}</span>
+      {tag && <button type="button" className="tag" onClick={() => setTag(null)}>{tag} ×</button>}
+      <div className="card-count-actions">
+        {sub === "recycle" && <button type="button" className="count-export" aria-label="清空回收站" title="清空回收站" disabled={!list.length} onClick={() => setConfirmClear(true)}><FigIcon name="secondary-recycle" /></button>}
+        <button type="button" className="count-export" aria-label={`导出${noun}`} title={`导出${noun}`} disabled={!list.length} onClick={() => setExportOpen(true)}><FigIcon name="export" /></button>
+      </div>
+    </div>
     {list.length === 0 && <div className="empty-card">{sub === "recycle" ? "回收站是空的" : `这里还没有${noun}`}</div>}
     <div className="demo-memos">
-      {list.map((card) => selected === card.id && !card.deletedAt ?
-        <CardEditor key={card.id} {...props} card={card} remove={() => {
-          if (save({ ...card, deletedAt: Date.now(), pinned: false })) close();
-        }} /> :
-        <article className="tcard" key={card.id}>
-          <div className="tcard-head">
-            <button className="local-card-open" type="button" onClick={() => card.deletedAt ? save({ ...card, deletedAt: undefined }) : select(card.id)}>
-              <span className="tcard-title">{cardTitle(card)}</span>
-              <span className="tcard-date">{card.deletedAt ? "恢复" : cardDate.format(card.updatedAt)}</span>
-              {!card.deletedAt && <Chevron dir="down" />}
-            </button>
-          </div>
-          {!card.deletedAt && (card.tags.length > 0 || card.pinned || floats.includes(card.id) || kind === "notes") &&
-            <div className="local-card-meta">
-              {card.tags.map((tag) => <span className="tag" key={tag}>{tag}</span>)}
-              {card.pinned && <span>已贴边</span>}
-              {floats.includes(card.id) && <span>浮贴中</span>}
-              {kind === "notes" && <button type="button" className="collapse-btn" aria-label={card.favorite ? "取消收藏" : "收藏笔记"} onClick={() => save({ ...card, favorite: !card.favorite })}><FigIcon name="secondary-star-outline" /></button>}
-            </div>}
-        </article>)}
+      {list.map((card) => <CardRow key={card.id} {...props} card={card} open={selected === card.id}
+        onToggle={() => selected === card.id ? close() : select(card.id)}
+        remove={card.deletedAt ? undefined : () => { if (save({ ...card, deletedAt: Date.now(), pinned: false })) close(); }}
+        restore={card.deletedAt ? () => { if (save({ ...card, deletedAt: undefined })) close(); } : undefined} />)}
     </div>
+    {exportOpen && <CardExportDialog cards={list} noun={noun} close={() => setExportOpen(false)} />}
+    {confirmClear && <div className="modal-overlay" onClick={() => setConfirmClear(false)}>
+      <div className="modal-box account-dialog" role="dialog" aria-modal="true" onClick={(event) => event.stopPropagation()}>
+        <div className="confirm-title">清空回收站？</div><p className="confirm-text">将永久删除这 {list.length} {kind === "memos" ? "条便签" : "篇笔记"}，无法恢复。</p>
+        <div className="modal-actions">
+          <button className="btn-primary" type="button" onClick={() => { if (clearTrash()) { setConfirmClear(false); close(); } }}>确认清空</button>
+          <button className="btn-ghost" type="button" onClick={() => setConfirmClear(false)}>取消</button>
+        </div>
+      </div>
+    </div>}
   </>;
 }

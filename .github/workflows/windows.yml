@@ -8,6 +8,14 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      upgrade_from_run:
+        description: Previous successful build run ID for an in-place upgrade check
+        type: string
+
+permissions:
+  contents: read
+  actions: read
 
 jobs:
   build-windows:
@@ -39,6 +47,62 @@ jobs:
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Verify installer starts Shimmer on Windows
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPGRADE_FROM_RUN: ${{ inputs.upgrade_from_run }}
+        run: |
+          function Install-Shimmer($Msi) {
+            $installer = Start-Process msiexec.exe -ArgumentList "/i `"$($Msi.FullName)`" /quiet /norestart" -Wait -PassThru
+            if ($installer.ExitCode -notin @(0, 3010)) {
+              throw "MSI installation failed with Windows Installer code $($installer.ExitCode)."
+            }
+          }
+
+          function Test-ShimmerLaunch {
+            $app = Get-ChildItem -LiteralPath $env:ProgramFiles -Filter shimmer.exe -File -Recurse -ErrorAction SilentlyContinue |
+              Where-Object { $_.Directory.Name -eq '闪念' } |
+              Select-Object -First 1
+            if (!$app) { throw "Shimmer was not found in its installed location." }
+            $process = Start-Process -FilePath $app.FullName -PassThru
+            try {
+              $deadline = [DateTime]::UtcNow.AddSeconds(30)
+              do {
+                Start-Sleep -Milliseconds 500
+                $process.Refresh()
+                if ($process.HasExited) { throw "Shimmer exited during startup with code $($process.ExitCode)." }
+                if ($process.MainWindowHandle -ne [IntPtr]::Zero) {
+                  if (!(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($process.Id)" |
+                    Where-Object { $_.Name -eq 'msedgewebview2.exe' })) { continue }
+                  Write-Host "Shimmer opened a window and initialized WebView2."
+                  return
+                }
+              } while ([DateTime]::UtcNow -lt $deadline)
+              throw "Shimmer did not open a WebView2 window within 30 seconds."
+            } finally {
+              if (!$process.HasExited) {
+                $null = $process.CloseMainWindow()
+                if (!$process.WaitForExit(5000)) { Stop-Process -Id $process.Id -Force }
+              }
+            }
+          }
+
+          if ($env:UPGRADE_FROM_RUN) {
+            $previous = Join-Path $env:RUNNER_TEMP 'shimmer-previous'
+            gh run download $env:UPGRADE_FROM_RUN --name shimmer-windows-msi --dir $previous
+            if ($LASTEXITCODE -ne 0) { throw "Could not download the previous Windows installer." }
+            $previousMsi = Get-ChildItem -LiteralPath $previous -Filter *.msi -Recurse -File
+            if (@($previousMsi).Count -ne 1) { throw "Expected one previous MSI." }
+            Install-Shimmer $previousMsi
+            Test-ShimmerLaunch
+          }
+
+          $currentMsi = Get-ChildItem src-tauri/target/release/bundle/msi -Filter *.msi -File
+          if (@($currentMsi).Count -ne 1) { throw "Expected one current MSI." }
+          Install-Shimmer $currentMsi
+          Test-ShimmerLaunch
 
       - name: Upload MSI artifact
         uses: actions/upload-artifact@v4

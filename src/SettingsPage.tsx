@@ -78,7 +78,7 @@ function SetRow({
 }) {
   return (
     <div className="set-row-wrap">
-      <button type="button" className="set-row" onClick={onToggle}>
+      <button type="button" className="set-row" aria-expanded={expanded} onClick={onToggle}>
         <span className="set-icon">
           <FigIcon name={icon} />
         </span>
@@ -88,7 +88,7 @@ function SetRow({
         </span>
         {value ? <span className="set-value">{value}</span> : null}
         <span className={`set-chevron${expanded ? " open" : ""}`}>
-          <Chevron dir="down" />
+          <Chevron dir="right" />
         </span>
       </button>
       {expanded && children ? <div className="set-detail">{children}</div> : null}
@@ -563,7 +563,7 @@ export function SettingsPage({
           icon="settings-summary"
           title="摘要引擎"
           sub="在线大模型生成摘要"
-          value="在线大模型"
+          value={summary.modelId}
           expanded={expanded === "summary"}
           onToggle={() => toggle("summary")}
         >

@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import "./styles/themes.css";
 import { getCurrentWindow, LogicalPosition } from "@tauri-apps/api/window";
 import { TrayIcon } from "@tauri-apps/api/tray";
 import { Menu } from "@tauri-apps/api/menu";
 import { Image as TauriImage } from "@tauri-apps/api/image";
 import { resolveResource } from "@tauri-apps/api/path";
+import { isTauri } from "@tauri-apps/api/core";
+import { open } from "@tauri-apps/plugin-dialog";
 import { FIG_ICONS } from "./icons";
 import { SettingsPage } from "./SettingsPage";
 
@@ -120,7 +122,7 @@ export function Chevron({ dir }: { dir: "left" | "right" | "up" | "down" }) {
           ? "M18 15l-6-6-6 6"
           : "M6 9l6 6 6-6";
   return (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d={d} />
     </svg>
   );
@@ -132,7 +134,7 @@ function FeatherIcon({
   kind,
   className,
 }: {
-  kind: "login" | "edit" | "image" | "folder" | "logout" | "cloudUp" | "folderPlus" | "folderOpen" | "ul" | "ol";
+  kind: "login" | "edit" | "image" | "folder" | "logout" | "cloudUp" | "folderPlus" | "folderOpen" | "key" | "ul" | "ol";
   className?: string;
 }) {
   const paths: Record<string, React.ReactNode> = {
@@ -177,6 +179,12 @@ function FeatherIcon({
       <>
         <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
         <path d="M2 13h20l-2.2 6.2a2 2 0 0 1-1.9 1.3H6.1a2 2 0 0 1-1.9-1.3L2 13Z" />
+      </>
+    ),
+    key: (
+      <>
+        <circle cx="7.5" cy="15.5" r="4.3" />
+        <path d="m10.7 12.3 9.3-9.3M15.5 7.5l2.8 2.8" />
       </>
     ),
     /* 笔记工具栏的无序 / 有序列表图标，照抄 Demo 的 ulSVG / olSVG */
@@ -253,19 +261,20 @@ function NavIcon({ paths }: { paths: string[] }) {
 
 // 左上角品牌：Figma「闪念-logo」的渐变 logo（莫比乌斯 N + 圆点，透明底）
 // + “闪念”文字；效果同欢迎页左上角。
-function BrandLogo({ size = 20 }: { size?: number }) {
+function BrandLogo({ size = 20, watermark = false }: { size?: number; watermark?: boolean }) {
+  const id = useId();
   return (
     <svg viewBox="0 0 272 272" fill="none" aria-hidden="true" style={{ width: size, height: size, flex: "none" }}>
 
-<g id="&#230;&#152;&#159;&#230;&#154;&#174;&#231;&#180;&#171;&#232;&#147;&#157; &#194;&#183; &#231;&#159;&#162;&#233;&#135;&#143; Logo">
-<g id="logo-body">
-<use xlinkHref="#stroke0_0_4" fill="url(#paint0_linear_0_4)"/>
-<use xlinkHref="#stroke0_0_4" fill="url(#paint1_radial_0_4)"/>
+<g>
+<g>
+<use href={`#${id}-shape`} fill={watermark ? "currentColor" : `url(#${id}-linear)`}/>
+{!watermark && <use href={`#${id}-shape`} fill={`url(#${id}-radial)`}/>}
 </g>
-<path id="logo-dot" d="M99.7901 71.264C106.7 71.264 112.302 65.6622 112.302 58.752C112.302 51.8418 106.7 46.24 99.7901 46.24C92.8799 46.24 87.2781 51.8418 87.2781 58.752C87.2781 65.6622 92.8799 71.264 99.7901 71.264Z" fill="url(#paint2_linear_0_4)"/>
+<path d="M99.7901 71.264C106.7 71.264 112.302 65.6622 112.302 58.752C112.302 51.8418 106.7 46.24 99.7901 46.24C92.8799 46.24 87.2781 51.8418 87.2781 58.752C87.2781 65.6622 92.8799 71.264 99.7901 71.264Z" fill={watermark ? "currentColor" : `url(#${id}-dot)`}/>
 </g>
 <defs>
-<linearGradient id="paint0_linear_0_4" x1="40.8" y1="187" x2="195.5" y2="173.4" gradientUnits="userSpaceOnUse">
+<linearGradient id={`${id}-linear`} x1="40.8" y1="187" x2="195.5" y2="173.4" gradientUnits="userSpaceOnUse">
 <stop stopColor="#E8C5FF"/>
 <stop offset="0.26" stopColor="#CE8FFA"/>
 <stop offset="0.43" stopColor="#8E5ED6"/>
@@ -274,20 +283,20 @@ function BrandLogo({ size = 20 }: { size?: number }) {
 <stop offset="0.86" stopColor="#2456FF"/>
 <stop offset="1" stopColor="#4F6BFF"/>
 </linearGradient>
-<radialGradient id="paint1_radial_0_4" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(211.48 60.86) scale(78.2 126.48)">
+<radialGradient id={`${id}-radial`} cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(211.48 60.86) scale(78.2 126.48)">
 <stop stopColor="#73D5FC"/>
 <stop offset="0.27" stopColor="#4BC7FC" stopOpacity="0.960784"/>
 <stop offset="0.56" stopColor="#0EA8FC" stopOpacity="0.87451"/>
 <stop offset="0.83" stopColor="#008DFC" stopOpacity="0.419608"/>
 <stop offset="1" stopColor="#008DFC" stopOpacity="0"/>
 </radialGradient>
-<linearGradient id="paint2_linear_0_4" x1="95.5401" y1="48.62" x2="106.42" y2="67.32" gradientUnits="userSpaceOnUse">
+<linearGradient id={`${id}-dot`} x1="95.5401" y1="48.62" x2="106.42" y2="67.32" gradientUnits="userSpaceOnUse">
 <stop stopColor="#E8C5FF"/>
 <stop offset="0.27" stopColor="#DFA6FC"/>
 <stop offset="0.69" stopColor="#8E5ED6"/>
 <stop offset="1" stopColor="#7738F2"/>
 </linearGradient>
-<path id="stroke0_0_4" d="M214.88 59.16C188.068 63.9608 167.379 94.0338 150.62 114.58C135.714 99.3684 121.611 77.6288 99.28 77.86C78.7746 78.591 66.4326 97.7636 57.12 113.56C44.9786 137.19 34.0986 162.421 33.32 190.74C33.4084 203.922 38.0664 220.612 54.06 220.32C82.5656 217.216 104.516 184.46 124.1 164.56L174.76 225.76C192.44 201.8 208.066 177.167 220.32 150.96C228.562 131.23 237.14 111.173 238 88.4C238.289 80.1516 236.83 72.6614 232.56 66.3C227.82 60.7376 222.112 58.6772 214.88 59.16ZM89.76 123.42L120.36 160.14C104.224 176.729 85.8398 201.001 64.6 207.4C59.6564 208.661 56.3618 203.16 56.78 198.56C58.7112 171.173 75.038 145.316 89.76 123.42ZM208.08 72.08C213.078 72.9334 214.367 76.8332 214.88 81.26C212.626 107.467 198.132 132.029 184.62 153.34L154.36 118.32C169.058 101.949 186.449 76.7312 208.08 72.08Z" fillRule="evenodd" clipRule="evenodd"/>
+<path id={`${id}-shape`} d="M214.88 59.16C188.068 63.9608 167.379 94.0338 150.62 114.58C135.714 99.3684 121.611 77.6288 99.28 77.86C78.7746 78.591 66.4326 97.7636 57.12 113.56C44.9786 137.19 34.0986 162.421 33.32 190.74C33.4084 203.922 38.0664 220.612 54.06 220.32C82.5656 217.216 104.516 184.46 124.1 164.56L174.76 225.76C192.44 201.8 208.066 177.167 220.32 150.96C228.562 131.23 237.14 111.173 238 88.4C238.289 80.1516 236.83 72.6614 232.56 66.3C227.82 60.7376 222.112 58.6772 214.88 59.16ZM89.76 123.42L120.36 160.14C104.224 176.729 85.8398 201.001 64.6 207.4C59.6564 208.661 56.3618 203.16 56.78 198.56C58.7112 171.173 75.038 145.316 89.76 123.42ZM208.08 72.08C213.078 72.9334 214.367 76.8332 214.88 81.26C212.626 107.467 198.132 132.029 184.62 153.34L154.36 118.32C169.058 101.949 186.449 76.7312 208.08 72.08Z" fillRule="evenodd" clipRule="evenodd"/>
 </defs>
     </svg>
   );
@@ -739,7 +748,9 @@ function BootTopBar({ title, onBack }: { title: string; onBack?: () => void }) {
     <div className="boot-topbar">
       {onBack ? (
         <button type="button" className="boot-back" aria-label="返回" onClick={onBack}>
-          <Chevron dir="left" />
+          <svg width="4" height="9" viewBox="0 0 4 9" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M3.3 .8L.8 4.5l2.5 3.7" />
+          </svg>
         </button>
       ) : null}
       <span className="boot-title">{title}</span>
@@ -757,7 +768,7 @@ function BootHero({
   title: string;
   sub: string;
   align?: "center" | "left";
-  variant?: "welcome" | "login" | "new";
+  variant?: "welcome" | "local" | "login" | "new";
   children?: React.ReactNode;
 }) {
   return (
@@ -773,15 +784,17 @@ function BootOption({
   title,
   sub,
   icon,
+  selected = false,
   onClick,
 }: {
   title: string;
   sub: string;
   icon?: "cloudUp" | "folder" | "folderPlus" | "folderOpen";
+  selected?: boolean;
   onClick: () => void;
 }) {
   return (
-    <button type="button" className="boot-option" onClick={onClick}>
+    <button type="button" className={`boot-option${selected ? " boot-option--selected" : ""}`} onClick={onClick}>
       {icon ? (
         <span className="boot-option-tile">
           <FeatherIcon kind={icon} />
@@ -861,39 +874,72 @@ function BootFlow({
   accountName,
   activeFolder,
   onNavigate,
-  onEnterMain,
   onBackToMain,
   onBackToRecovery,
   onReopenSwitch,
   onFolderReady,
   onRegisterFolder,
   onLoginAttempt,
+  loginPending,
   showToast,
 }: {
   boot: BootState;
   accountName: string;
   activeFolder: string | null;
   onNavigate: (b: BootState) => void;
-  onEnterMain: () => void;
   onBackToMain: () => void;
   onBackToRecovery: () => void;
   onReopenSwitch: () => void;
-  onFolderReady: (rec: FolderRecord) => void;
+  onFolderReady: (rec: FolderRecord, openNewMemo?: boolean) => void;
   onRegisterFolder: (rec: FolderRecord) => void;
   onLoginAttempt: (account: string, password: string) => void;
+  loginPending: boolean;
   showToast: (text: string, ms?: number) => void;
 }) {
   const [folderPath, setFolderPath] = useState("D:\\闪念数据");
   const [openPath, setOpenPath] = useState("");
   const [loginAccount, setLoginAccount] = useState("");
   const [loginPassword, setLoginPassword] = useState("");
+  const directoryInput = useRef<HTMLInputElement>(null);
+  const pickingDirectory = useRef(false);
   /* P1-3 模拟：没有真实文件系统时，用这里指定待打开文件夹里的内容，走 D41 三条分支 */
   const [simKind, setSimKind] = useState<FolderKind>("shimmer");
   const [openConfirm, setOpenConfirm] = useState<null | "empty" | "foreign">(null);
 
-  const cleanPath = folderPath.replace(/[\\/]+$/, "");
+  const cleanPath = folderPath.trim().replace(/[\\/]+$/, "");
   const actualFolder = cleanPath ? `${cleanPath}\\${accountName}` : "";
   const openTarget = normalizePath(openPath);
+
+  const openSelectedFolder = (path: string) => {
+    const normalPath = normalizePath(path);
+    onFolderReady({
+      path: normalPath,
+      kind: "shimmer",
+      accountName: folderNameOf(normalPath) || accountName,
+      avatar: null,
+      nutstoreAccount: null,
+    }, boot.page === "local");
+    showToast("已打开所选文件夹里的数据");
+  };
+
+  const chooseDirectory = async (purpose: "open" | "new") => {
+    if (!isTauri()) {
+      if (purpose === "open") directoryInput.current?.click();
+      else showToast("演示：这里会打开系统的文件夹选择框");
+      return;
+    }
+    if (pickingDirectory.current) return;
+    pickingDirectory.current = true;
+    try {
+      const path = await open({ directory: true, title: purpose === "open" ? "打开已有的数据文件夹" : "选择存储位置" });
+      if (path && purpose === "open") openSelectedFolder(path);
+      else if (path) setFolderPath(path);
+    } catch {
+      showToast("无法打开文件夹选择器，请重试");
+    } finally {
+      pickingDirectory.current = false;
+    }
+  };
 
   /* P1-3：打开已有文件夹的三条分支（D41） */
   const handleOpenExisting = () => {
@@ -902,14 +948,7 @@ function BootFlow({
       return;
     }
     if (simKind === "shimmer") {
-      onFolderReady({
-        path: openTarget,
-        kind: "shimmer",
-        accountName: folderNameOf(openTarget) || accountName,
-        avatar: null,
-        nutstoreAccount: null,
-      });
-      showToast("已打开所选文件夹里的数据");
+      openSelectedFolder(openTarget);
     } else if (simKind === "empty") {
       setOpenConfirm("empty");
     } else {
@@ -926,7 +965,7 @@ function BootFlow({
         </div>
         <BootHero title="欢迎使用闪念" sub="选择数据存放方式，开始使用。" variant="welcome">
           <div className="boot-hero-wm">
-            <BrandLogo size={242} />
+            <BrandLogo size={242} watermark />
           </div>
         </BootHero>
         <div className="boot-group-title">选择一种方式</div>
@@ -949,21 +988,36 @@ function BootFlow({
 
   if (boot.page === "local") {
     return (
-      <div className="boot-page">
+      <div className="boot-page boot-local">
         <BootTopBar title="数据位置" onBack={() => onNavigate({ page: "welcome" })} />
-        <BootHero title="数据存本地" sub="数据保存在这台设备的文件夹里，不联网也能使用。" />
+        <BootHero title="数据存本地" sub="数据保存在这台设备的文件夹里，不联网也能使用。" align="left" variant="local">
+          <FeatherIcon kind="folder" className="boot-folder-watermark" />
+          <div className="boot-hero-tile"><FeatherIcon kind="folder" /></div>
+        </BootHero>
         <div className="boot-group-title">选择数据文件夹</div>
         <BootOption
           icon="folderPlus"
           title="新建数据文件夹"
           sub="首次使用，选一个文件夹保存数据"
+          selected
           onClick={() => onNavigate({ page: "newFolder", from: "local" })}
         />
         <BootOption
           icon="folderOpen"
           title="打开已有的数据文件夹"
           sub="选中存有闪念数据的文件夹"
-          onClick={() => onNavigate({ page: "openExisting", from: "local" })}
+          onClick={() => void chooseDirectory("open")}
+        />
+        <input
+          ref={directoryInput}
+          type="file"
+          hidden
+          {...{ webkitdirectory: "" }}
+          onChange={(event) => {
+            const file = event.currentTarget.files?.[0];
+            if (file) openSelectedFolder(file.webkitRelativePath.split("/")[0]);
+            event.currentTarget.value = "";
+          }}
         />
         <BootInfo title="文件夹与账号" text="打开哪个文件夹，就使用它绑定的头像、用户名和坚果云账号。" />
       </div>
@@ -972,7 +1026,7 @@ function BootFlow({
 
   if (boot.page === "newFolder") {
     return (
-      <div className="boot-page">
+      <div className="boot-page boot-new">
         <BootTopBar
           title="新建数据文件夹"
           onBack={() => {
@@ -982,27 +1036,33 @@ function BootFlow({
           }}
         />
         <BootHero title="新建数据文件夹" sub="便签、笔记和录音保存在本机，离线也能用。" align="left" variant="new">
+          <FeatherIcon kind="folder" className="boot-folder-watermark boot-folder-watermark--thin" />
           <div className="boot-hero-tile">
-            <FigIcon name="settings-recording-folder" />
+            <FeatherIcon kind="folder" />
           </div>
         </BootHero>
         <label className="boot-field-title" htmlFor="new-folder-path">
           选择存储位置
         </label>
-        <input
-          id="new-folder-path"
-          className="boot-input"
-          type="text"
-          value={folderPath}
-          onChange={(e) => setFolderPath(e.target.value)}
-        />
+        <div className="boot-path-row">
+          <input
+            id="new-folder-path"
+            className="boot-input"
+            type="text"
+            value={folderPath}
+            onChange={(e) => setFolderPath(e.target.value)}
+          />
+          <button type="button" className="boot-path-picker" aria-label="选择文件夹" title="选择文件夹" onClick={() => void chooseDirectory("new")}>
+            <FeatherIcon kind="folder" />
+          </button>
+        </div>
         <div className="boot-preview">
           <div className="boot-preview-title">实际文件夹</div>
-          <div className="boot-preview-value">{actualFolder || "—"}</div>
+          <div className="boot-preview-value">{actualFolder || "（先选存放位置）"}</div>
           <div className="boot-preview-note">将在所选位置下按账户名创建文件夹。</div>
         </div>
-        <div className="boot-list-title">文件夹中保存的内容</div>
         <div className="boot-list">
+          <div className="boot-list-title">文件夹中保存的内容</div>
           {["账户头像", "便签", "笔记", "录音信息", "图片", "坚果云账号（如云端同步）"].map((x) => (
             <div className="boot-list-item" key={x}>
               {x}
@@ -1024,7 +1084,7 @@ function BootFlow({
               accountName,
               avatar: null,
               nutstoreAccount: null,
-            });
+            }, boot.from !== "recovery");
             showToast(`开始使用：数据存在 ${actualFolder}，登录坚果云在底部头像菜单里`);
           }}
         >
@@ -1202,65 +1262,43 @@ function BootFlow({
     );
   }
 
-  /* login */
+  const backFromLogin = () => {
+    if (loginPending) return;
+    setLoginAccount("");
+    setLoginPassword("");
+    if (boot.from === "menu") onBackToMain();
+    else onNavigate({ page: "welcome" });
+  };
+
   return (
-    <div className="boot-page">
-      <BootTopBar
-        title="登录同步账号"
-        onBack={() => {
-          if (boot.from === "menu") onBackToMain();
-          else onNavigate({ page: "welcome" });
-        }}
-      />
+    <div className="boot-page boot-login">
+      <BootTopBar title="登录同步账号" onBack={backFromLogin} />
       <BootHero title="登录坚果云" sub="登录后同步已有数据，也可以跳过。" align="left" variant="login">
         <NutstoreLogo />
       </BootHero>
-      <div className="login-field">
-        <label className="login-label" htmlFor="login-account">
-          账号
-        </label>
-        <input
-          id="login-account"
-          className="boot-input login-input"
-          type="text"
-          value={loginAccount}
-          placeholder="邮箱或手机号"
-          onChange={(e) => setLoginAccount(e.target.value)}
-        />
-        <button
-          type="button"
-          className="login-register"
-          onClick={() => showToast("去坚果云官网注册")}
-        >
-          注册
+      <form className="boot-login-form" onSubmit={(event) => {
+        event.preventDefault();
+        onLoginAttempt(loginAccount.trim(), loginPassword.trim());
+      }}>
+        <label className="login-label" htmlFor="login-account">账号</label>
+        <div className="login-field">
+          <svg width="16" height="12" viewBox="0 0 24 18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <rect x="2" y="1" width="20" height="16" rx="2" />
+            <path d="m3.5 3.5 8.5 6.5 8.5-6.5" />
+          </svg>
+          <input id="login-account" autoComplete="off" value={loginAccount} placeholder="邮箱或手机号" onChange={(event) => setLoginAccount(event.target.value)} />
+        </div>
+        <label className="login-label" htmlFor="login-password">应用密码</label>
+        <div className="login-field">
+          <FeatherIcon kind="key" />
+          <input id="login-password" type="password" autoComplete="off" value={loginPassword} placeholder="坚果云生成的应用密码" onChange={(event) => setLoginPassword(event.target.value)} />
+        </div>
+        <div className="login-tip">请在坚果云「账号安全」中生成应用密码，应用密码与坚果云登录密码不同。</div>
+        <button type="submit" className="btn-primary boot-primary" disabled={loginPending}>
+          {loginPending ? "登录中…" : "登录"}
         </button>
-      </div>
-      <div className="login-field">
-        <label className="login-label" htmlFor="login-password">
-          应用密码
-        </label>
-        <input
-          id="login-password"
-          className="boot-input login-input"
-          type="password"
-          value={loginPassword}
-          placeholder="坚果云生成的应用密码"
-          onChange={(e) => setLoginPassword(e.target.value)}
-        />
-      </div>
-      <div className="login-tip">
-        请在坚果云「账号安全」中生成应用密码，应用密码与坚果云登录密码不同。
-      </div>
-      <button
-        type="button"
-        className="btn-primary boot-primary"
-        onClick={() => onLoginAttempt(loginAccount.trim(), loginPassword)}
-      >
-        登录
-      </button>
-      <button type="button" className="login-skip" onClick={onEnterMain}>
-        先不登录
-      </button>
+        <button type="button" className="login-skip" onClick={backFromLogin} disabled={loginPending}>先不登录</button>
+      </form>
     </div>
   );
 }
@@ -1665,6 +1703,8 @@ function TabContent({
         /* Demo 新建便签卡（buildNewStickyCard）：卡头是可编辑标题（占位「写个主题，比如『下午买菜』」）
            + 铃铛 + 占位收起箭头；详情里先是「新建便签 · 写完自动保存」，下面是清单卡片，
            每行待办带删除 ×，最后是虚线 + 加行。草稿只在内存里，不落盘。 */
+        <>
+        <CountBar label="新建便签" onExport={onExport} />
         <div className="tcard open">
           <div className="tcard-head">
             <div className="tcard-main">
@@ -1765,6 +1805,7 @@ function TabContent({
             </div>
           </div>
         </div>
+        </>
       ) : tab === "notes" && sub === "new" ? (
         /* Demo 新建笔记卡（buildNewDocCard + buildDocDetail）：卡头是可编辑标题
            （预填「无标题笔记」，删空后占位仍是「无标题笔记」）+「新笔记」角标 + 占位收起箭头；
@@ -1945,7 +1986,7 @@ function TabContent({
    改用手动拖动：按下记下窗口位置与鼠标屏坐标，移动时按差值调窗口位置。
    用 LogicalPosition + scaleFactor 处理高分屏缩放。 */
 async function beginManualDrag(e: React.MouseEvent) {
-  if ((e.target as HTMLElement).closest("button, input, select, textarea, a")) return;
+  if (!isTauri() || e.button !== 0 || (e.target as HTMLElement).closest("button, input, select, textarea, a")) return;
   const win = getCurrentWindow();
   try {
     const scale = await win.scaleFactor();
@@ -2119,6 +2160,7 @@ export default function App() {
   }, [boot]);
 
   useEffect(() => {
+    if (!isTauri()) return;
     const win = getCurrentWindow();
     win.isMaximized().then(setMaximized).catch(() => undefined);
     /* 双击标题栏 / Windows 贴靠也会改最大化状态，监听尺寸变化保持图标同步 */
@@ -2180,11 +2222,15 @@ export default function App() {
 
   /* 文件夹就绪（新建 / 打开已有 / 恢复定位成功）：绑定后进主界面；P1-6 由 shimmer.lastTab 恢复上次 tab */
   const handleFolderReady = useCallback(
-    (rec: FolderRecord) => {
+    (rec: FolderRecord, openNewMemo = false) => {
       bindFolder(rec);
+      if (openNewMemo) {
+        setTab("memos");
+        setSubByTab({ ...subByTab, memos: "new" });
+      }
       enterMain();
     },
-    [bindFolder, enterMain],
+    [bindFolder, enterMain, setTab, setSubByTab, subByTab],
   );
 
   const goRecovery = useCallback((reason: "missing" | "corrupt") => {
@@ -2236,13 +2282,12 @@ export default function App() {
   };
 
   const togglePin = async () => {
-    const w = getCurrentWindow();
     const next = !pinned;
     /* 先改按钮状态再调系统接口：接口在个别机器上抛错时按钮也不会卡在旧态；
      * 若接口真的失败，再把状态翻回去。 */
     setPinned(next);
     try {
-      await w.setAlwaysOnTop(next);
+      if (isTauri()) await getCurrentWindow().setAlwaysOnTop(next);
       showToast(next ? "窗口已置顶" : "已取消置顶");
     } catch {
       setPinned(!next);
@@ -2300,7 +2345,7 @@ export default function App() {
         window.setTimeout(() => searchInputRef.current?.focus(), 0);
       } else if (combo === sc("minimize")) {
         e.preventDefault();
-        getCurrentWindow().minimize().catch(() => undefined);
+        if (isTauri()) getCurrentWindow().minimize().catch(() => undefined);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -2374,7 +2419,7 @@ export default function App() {
 
   return (
     <div className="app-shell" data-theme={theme} data-font-size={fontSize}>
-      {boot === null && (
+      {boot === null && !settingsOpen && (
       <header
         className="titlebar"
         onMouseDown={beginManualDrag}
@@ -2400,7 +2445,7 @@ export default function App() {
                 className={`window-btn${pinned ? " pin-on" : ""}`}
                 onClick={togglePin}
                 title={pinned ? "取消置顶" : "置顶窗口"}
-                aria-label="置顶窗口"
+                aria-label={pinned ? "取消置顶" : "置顶窗口"}
                 aria-pressed={pinned}
               >
                 <span className="window-pin-icon">
@@ -2422,7 +2467,7 @@ export default function App() {
           <button
             type="button"
             className="window-btn"
-            onClick={() => getCurrentWindow().minimize()}
+            onClick={() => { if (isTauri()) void getCurrentWindow().minimize(); }}
             title="最小化"
             aria-label="最小化"
           >
@@ -2432,6 +2477,7 @@ export default function App() {
             type="button"
             className="window-btn"
             onClick={async () => {
+              if (!isTauri()) return;
               const w = getCurrentWindow();
               const next = !(await w.isMaximized());
               if (next) await w.maximize();
@@ -2446,7 +2492,7 @@ export default function App() {
           <button
             type="button"
             className="window-btn close"
-            onClick={() => getCurrentWindow().hide()}
+            onClick={() => { if (isTauri()) void getCurrentWindow().hide(); }}
             title="最小化到托盘"
             aria-label="最小化到托盘"
           >
@@ -2456,7 +2502,7 @@ export default function App() {
       </header>
       )}
 
-      {boot === null && searchOpen && (
+      {boot === null && !settingsOpen && searchOpen && (
         <SearchBar
           query={searchQuery}
           onQuery={setSearchQuery}
@@ -2478,7 +2524,6 @@ export default function App() {
             accountName={accountName}
             activeFolder={activeFolder}
             onNavigate={setBoot}
-            onEnterMain={enterMain}
             onBackToMain={() => setBoot(null)}
             onBackToRecovery={() => goRecovery(recoveryReason)}
             onReopenSwitch={() => {
@@ -2488,6 +2533,7 @@ export default function App() {
             onFolderReady={handleFolderReady}
             onRegisterFolder={registerFolder}
             onLoginAttempt={handleLoginAttempt}
+            loginPending={syncing}
             showToast={showToast}
           />
         </main>
@@ -2510,7 +2556,7 @@ export default function App() {
             ))}
           </nav>
           )}
-          <main className="content-stage">
+          <main className={settingsOpen ? "content-stage settings-stage" : "content-stage"}>
             {settingsOpen ? (
               <SettingsPage
                 theme={theme}
@@ -2550,7 +2596,7 @@ export default function App() {
               />
             )}
           </main>
-          <BottomBar
+          {!settingsOpen && <BottomBar
             accountName={accountName}
             avatarDataUrl={avatarDataUrl}
             loggedIn={loggedIn}
@@ -2569,7 +2615,7 @@ export default function App() {
             onOpenSwitch={openSwitch}
             onLogout={() => setDialog("logout")}
             onLogoutAccount={() => setDialog("logoutAccount")}
-          />
+          />}
         </>
       )}
 
@@ -2791,16 +2837,6 @@ export default function App() {
           onConfirm={exitAccount}
           onCancel={() => setDialog(null)}
         />
-      )}
-
-      {syncing && (
-        <Modal onClose={() => undefined}>
-          <div className="confirm-title">正在同步</div>
-          <p className="confirm-text">从坚果云下载到这台设备</p>
-          <div className="sync-progress">
-            <div className="sync-progress-bar" />
-          </div>
-        </Modal>
       )}
 
       {noCloud && (

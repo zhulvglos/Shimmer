@@ -21,6 +21,7 @@
     "core:image:allow-from-path",
     "core:path:allow-resolve",
     "autostart:default",
+    "dialog:allow-open",
     "sql:default"
   ],
   "windows": [

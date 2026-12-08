@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import "./styles/themes.css";
-import { getCurrentWindow } from "@tauri-apps/api/window";
+import { getCurrentWindow, LogicalPosition } from "@tauri-apps/api/window";
 import { FIG_ICONS } from "./icons";
 
 type TabId = "memos" | "notes" | "recording" | "news";
@@ -2041,6 +2041,36 @@ function TabContent({
 }
 
 /* ---------- 主应用 ---------- */
+/* ---------- 手动拖动窗口 ---------- */
+/* startDragging / data-tauri-drag-region 在用户 Windows 上不生效，
+   改用手动拖动：按下记下窗口位置与鼠标屏坐标，移动时按差值调窗口位置。
+   用 LogicalPosition + scaleFactor 处理高分屏缩放。 */
+async function beginManualDrag(e: React.MouseEvent) {
+  if ((e.target as HTMLElement).closest("button, input, select, textarea, a")) return;
+  const win = getCurrentWindow();
+  try {
+    const scale = await win.scaleFactor();
+    const pos = await win.outerPosition();
+    const startX = pos.x / scale;
+    const startY = pos.y / scale;
+    const startMouseX = e.screenX;
+    const startMouseY = e.screenY;
+    const onMove = (ev: MouseEvent) => {
+      const nx = startX + (ev.screenX - startMouseX);
+      const ny = startY + (ev.screenY - startMouseY);
+      win.setPosition(new LogicalPosition(nx, ny)).catch(() => {});
+    };
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  } catch {
+    // 手动拖动也起不来时不做任何事，窗口留在原地。
+  }
+}
+
 export default function App() {
   const [theme, setTheme] = useStored("shimmer.theme", "starlit_purple_blue");
   const [fontSize, setFontSize] = useStored("shimmer.fontSize", "standard");
@@ -2379,11 +2409,7 @@ export default function App() {
       {boot === null && (
       <header
         className="titlebar"
-        data-tauri-drag-region
-        onMouseDown={(e) => {
-          if ((e.target as HTMLElement).closest("button, input, select, textarea, a")) return;
-          getCurrentWindow().startDragging().catch(() => {});
-        }}
+        onMouseDown={beginManualDrag}
       >
         <div className="brand">
           <BrandLogo size={30} />
@@ -2477,11 +2503,7 @@ export default function App() {
       {boot !== null ? (
         <main
           className="content-stage boot-stage"
-          data-tauri-drag-region
-          onMouseDown={(e) => {
-            if ((e.target as HTMLElement).closest("button, input, select, textarea, a")) return;
-            getCurrentWindow().startDragging().catch(() => {});
-          }}
+          onMouseDown={beginManualDrag}
         >
           <BootFlow
             boot={boot}

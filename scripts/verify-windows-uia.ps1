@@ -98,9 +98,26 @@ try {
   Type-Text $main "清单第 1 行" "Restart proof"
   Click $main "贴边"
   $edge = Window-Of $process '闪念贴边条'
+  $null = Element $edge "打开贴边卡片 Shimmer Windows memo"
   Save-Screenshot $edge 'windows-edge'
   Click $main "置顶浮贴"
   $float = Window-Of $process '闪念浮贴'
+  $null = Element $float "Shimmer Windows memo"
+  $close = Element $float "收回浮贴"
+  $before = $float.Current.BoundingRectangle
+  $buttonBounds = $close.Current.BoundingRectangle
+  $x = [int]$buttonBounds.Left - 12
+  $y = [int]($buttonBounds.Top + $buttonBounds.Height / 2)
+  $null = [ShimmerMouse]::SetCursorPos($x, $y)
+  [ShimmerMouse]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+  Start-Sleep -Milliseconds 300
+  for ($i = 1; $i -le 5; $i++) {
+    $null = [ShimmerMouse]::SetCursorPos($x - 6 * $i, $y + 4 * $i)
+    Start-Sleep -Milliseconds 70
+  }
+  [ShimmerMouse]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+  $null = Wait-For "floating window movement" { [Math]::Abs($float.Current.BoundingRectangle.X - $before.X) -gt 10 }
+  Write-Host "The floating window moved on pointer drag."
   Save-Screenshot $float 'windows-floating'
   Click $float "收回浮贴"
   Click $main "取消贴边"

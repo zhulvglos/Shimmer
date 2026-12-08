@@ -1,0 +1,678 @@
+import { useEffect, useRef, useState } from "react";
+import {
+  enable as enableAutostart,
+  disable as disableAutostart,
+  isEnabled as isAutostartEnabled,
+} from "@tauri-apps/plugin-autostart";
+import {
+  Chevron,
+  FigIcon,
+  MIC_OPTIONS,
+  SHORTCUT_DEFAULTS,
+  comboOf,
+  deviceLabel,
+} from "./App";
+import type { DeviceOpt, OnlineEngine } from "./App";
+
+const THEMES: { id: string; label: string }[] = [
+  { id: "starlit_purple_blue", label: "星暮紫蓝" },
+  { id: "warm_apricot", label: "暖杏色" },
+  { id: "mint_morning", label: "薄荷晨露" },
+  { id: "new_leaf", label: "青芽" },
+  { id: "coral", label: "珊瑚" },
+  { id: "lilac_mist", label: "丁香雾" },
+];
+
+const FONT_SIZES: { id: string; label: string }[] = [
+  { id: "small", label: "小" },
+  { id: "standard", label: "标准" },
+  { id: "large", label: "大" },
+];
+
+const SPEAKER_OPTIONS: DeviceOpt[] = [
+  { id: "default", label: "系统默认" },
+  { id: "spk-realtek", label: "扬声器 (Realtek(R) Audio)" },
+  { id: "bt-spk", label: "蓝牙耳机 (AirPods Pro)" },
+  { id: "hdmi-spk", label: "显示器音箱 (HDMI)" },
+  { id: "todesk-spk", label: "扬声器 (ToDesk Virtual Audio)", virtual: true },
+];
+
+const SHORTCUT_ROWS: { group: string; id: string; desc: string }[] = [
+  { group: "全局", id: "rec-toggle", desc: "录音 开始 / 暂停 / 继续（按一下循环切换状态）" },
+  { group: "全局", id: "rec-stop", desc: "录音停止（结束录音并保存）" },
+  { group: "全局", id: "new-memo", desc: "新建便签（在任何界面新建便签）" },
+  { group: "全局", id: "new-note", desc: "新建笔记（在任何界面新建笔记）" },
+  { group: "全局", id: "search", desc: "全局搜索（搜索便签与笔记全文）" },
+  { group: "全局", id: "popup", desc: "界面弹出 / 收回（靠边隐藏时弹出固定，再按收回）" },
+  { group: "全局", id: "minimize", desc: "最小化（把窗口最小化）" },
+  { group: "应用内", id: "undo", desc: "撤销（撤销上一步操作）" },
+  { group: "应用内", id: "redo", desc: "重做（或 Ctrl+Shift+Z）" },
+  { group: "应用内", id: "newline", desc: "换行（便签与笔记里换行）" },
+  { group: "应用内", id: "save-note", desc: "保存笔记（保存当前笔记）" },
+  { group: "应用内", id: "tab-memos", desc: "切换顶栏 · 便签（切换到便签页）" },
+  { group: "应用内", id: "tab-notes", desc: "切换顶栏 · 笔记（切换到笔记页）" },
+  { group: "应用内", id: "tab-recording", desc: "切换顶栏 · 录音（切换到录音页）" },
+  { group: "应用内", id: "tab-news", desc: "切换顶栏 · 新闻（切换到新闻页）" },
+];
+
+function CloseIcon() {
+  return <FigIcon name="window-close" />;
+}
+
+function SetRow({
+  icon,
+  title,
+  sub,
+  value,
+  expanded,
+  onToggle,
+  children,
+}: {
+  icon: string;
+  title: string;
+  sub: string;
+  value?: string;
+  expanded: boolean;
+  onToggle: () => void;
+  children?: React.ReactNode;
+}) {
+  return (
+    <div className="set-row-wrap">
+      <button type="button" className="set-row" onClick={onToggle}>
+        <span className="set-icon">
+          <FigIcon name={icon} />
+        </span>
+        <span className="set-texts">
+          <span className="set-title">{title}</span>
+          <span className="set-sub">{sub}</span>
+        </span>
+        {value ? <span className="set-value">{value}</span> : null}
+        <span className={`set-chevron${expanded ? " open" : ""}`}>
+          <Chevron dir="down" />
+        </span>
+      </button>
+      {expanded && children ? <div className="set-detail">{children}</div> : null}
+    </div>
+  );
+}
+
+function SetOption({
+  label,
+  hint,
+  selected,
+  onClick,
+}: {
+  label: string;
+  hint?: string;
+  selected: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button type="button" className={`set-option${selected ? " selected" : ""}`} onClick={onClick}>
+      <span className="set-option-label">{label}</span>
+      {hint ? <span className="set-option-hint">{hint}</span> : null}
+      {selected ? <span className="set-option-check">✓</span> : null}
+    </button>
+  );
+}
+
+const REVIEW_OPTIONS = [
+  { id: "weekly", label: "每周" },
+  { id: "monthly", label: "每月" },
+  { id: "quarterly", label: "每季度" },
+];
+
+export function SettingsPage({
+  theme,
+  onTheme,
+  fontSize,
+  onFontSize,
+  reviewFreq,
+  onReviewFreq,
+  shortcuts,
+  onShortcut,
+  engineDefault,
+  onEngineDefault,
+  onlineAsr,
+  onOnlineAsr,
+  summary,
+  onSummary,
+  summaryDefault,
+  onSummaryDefault,
+  mic,
+  onMic,
+  speaker,
+  onSpeaker,
+  recFolder,
+  onRecFolder,
+  accountName,
+  onOpenSwitch,
+  onClose,
+  showToast,
+}: {
+  theme: string;
+  onTheme: (id: string) => void;
+  fontSize: string;
+  onFontSize: (id: string) => void;
+  reviewFreq: string;
+  onReviewFreq: (v: string) => void;
+  shortcuts: Record<string, string>;
+  onShortcut: (id: string, combo: string) => void;
+  engineDefault: "online" | "local";
+  onEngineDefault: (v: "online" | "local") => void;
+  onlineAsr: OnlineEngine;
+  onOnlineAsr: (v: OnlineEngine) => void;
+  summary: OnlineEngine;
+  onSummary: (v: OnlineEngine) => void;
+  summaryDefault: boolean;
+  onSummaryDefault: (v: boolean) => void;
+  mic: string;
+  onMic: (v: string) => void;
+  speaker: string;
+  onSpeaker: (v: string) => void;
+  recFolder: string;
+  onRecFolder: (v: string) => void;
+  accountName: string;
+  onOpenSwitch: () => void;
+  onClose: () => void;
+  showToast: (text: string, ms?: number) => void;
+}) {
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const [capturing, setCapturing] = useState<string | null>(null);
+
+  /* 开机自启动：默认关；打开设置时读一次当前状态，开关切换时调插件启用/禁用。 */
+  const [autostart, setAutostart] = useState(false);
+  useEffect(() => {
+    isAutostartEnabled().then(setAutostart).catch(() => {});
+  }, []);
+  const toggleAutostart = async () => {
+    const next = !autostart;
+    try {
+      if (next) await enableAutostart();
+      else await disableAutostart();
+      setAutostart(next);
+    } catch {
+      // 切换失败不改状态
+    }
+  };
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [chosenFile, setChosenFile] = useState("");
+  const [importTarget, setImportTarget] = useState<"memos" | "notes">("memos");
+  const [editingFolder, setEditingFolder] = useState(false);
+  const [folderDraft, setFolderDraft] = useState(recFolder);
+
+  const toggle = (id: string) => setExpanded((cur) => (cur === id ? null : id));
+
+  /* 改键：点按键后捕获下一次按键组合，Esc 取消 */
+  useEffect(() => {
+    if (!capturing) return;
+    const onKey = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === "Escape") {
+        setCapturing(null);
+        return;
+      }
+      const combo = comboOf(e);
+      if (combo) {
+        onShortcut(capturing, combo);
+        setCapturing(null);
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [capturing, onShortcut]);
+
+  const reviewLabel = REVIEW_OPTIONS.find((o) => o.id === reviewFreq)?.label ?? "每周";
+  const themeLabel = THEMES.find((t) => t.id === theme)?.label ?? "";
+  const fontLabel = FONT_SIZES.find((f) => f.id === fontSize)?.label ?? "";
+
+  return (
+    <div className="settings-page">
+      <div className="settings-header">
+        <h1 style={{ margin: "0 auto" }}>设置</h1>
+        <button type="button" className="settings-close" aria-label="关闭设置" onClick={onClose}>
+          <CloseIcon />
+        </button>
+      </div>
+      <div className="settings-body">
+        <div className="set-group-title">通用</div>
+
+        <SetRow
+          icon="settings-review"
+          title="回顾推送频率"
+          sub="定期回看旧便签"
+          value={reviewLabel}
+          expanded={expanded === "review"}
+          onToggle={() => toggle("review")}
+        >
+          {REVIEW_OPTIONS.map((o) => (
+            <SetOption
+              key={o.id}
+              label={o.label}
+              selected={reviewFreq === o.id}
+              onClick={() => onReviewFreq(o.id)}
+            />
+          ))}
+        </SetRow>
+
+        <SetRow
+          icon="settings-theme"
+          title="外观主题"
+          sub="6 套配色 · 点开切换"
+          value={themeLabel}
+          expanded={expanded === "theme"}
+          onToggle={() => toggle("theme")}
+        >
+          <div className="theme-list">
+            {THEMES.map((t) => (
+              <button
+                type="button"
+                key={t.id}
+                className={`theme-option${theme === t.id ? " selected" : ""}`}
+                onClick={() => onTheme(t.id)}
+              >
+                <span className="theme-swatch" data-theme-swatch={t.id} />
+                <span>{t.label}</span>
+              </button>
+            ))}
+          </div>
+        </SetRow>
+
+        <SetRow
+          icon="settings-fontsize"
+          title="字号"
+          sub="小 / 标准 / 大 三档"
+          value={fontLabel}
+          expanded={expanded === "fontsize"}
+          onToggle={() => toggle("fontsize")}
+        >
+          <div className="font-options">
+            {FONT_SIZES.map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                className={fontSize === f.id ? "active" : ""}
+                onClick={() => onFontSize(f.id)}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+        </SetRow>
+
+        <SetRow
+          icon="settings-shortcuts"
+          title="快捷指令"
+          sub="全局 + 应用内 · 点开可改键"
+          expanded={expanded === "shortcuts"}
+          onToggle={() => toggle("shortcuts")}
+        >
+          {(["全局", "应用内"] as const).map((g) => (
+            <div key={g} className="shortcut-group">
+              <div className="shortcut-group-title">
+                {g === "全局" ? "全局 · 闪念在后台 / 靠边隐藏时也能用" : "应用内 · 闪念打开时用"}
+              </div>
+              {SHORTCUT_ROWS.filter((r) => r.group === g).map((r) => (
+                <div className="shortcut-row" key={r.id}>
+                  <span className="shortcut-desc">{r.desc}</span>
+                  <button
+                    type="button"
+                    className={`key-chip${capturing === r.id ? " capturing" : ""}`}
+                    onClick={() => setCapturing(r.id)}
+                  >
+                    {capturing === r.id ? "按新按键…" : (shortcuts[r.id] ?? SHORTCUT_DEFAULTS[r.id])}
+                  </button>
+                </div>
+              ))}
+            </div>
+          ))}
+          <p className="engine-note">点按键改键，Esc 取消。</p>
+        </SetRow>
+
+        <div className="set-row-wrap">
+          <div className="set-row">
+            <span className="set-icon">
+              <FigIcon name="window-settings" />
+            </span>
+            <span className="set-texts">
+              <span className="set-title">开机自启动</span>
+              <span className="set-sub">开机时自动打开闪念</span>
+            </span>
+            <button
+              type="button"
+              className="set-switch"
+              role="switch"
+              aria-checked={autostart}
+              aria-label="开机自启动"
+              onClick={toggleAutostart}
+            />
+          </div>
+        </div>
+
+        <div className="set-group-title">文件</div>
+
+        <SetRow
+          icon="settings-export"
+          title="导出数据"
+          sub="选范围 · 导出为 Markdown"
+          expanded={expanded === "export"}
+          onToggle={() => toggle("export")}
+        >
+          <SetOption label="全部内容" selected={false} onClick={() => showToast("没有内容可以导出")} />
+          <SetOption label="仅便签" selected={false} onClick={() => showToast("没有内容可以导出")} />
+          <SetOption label="仅笔记" selected={false} onClick={() => showToast("没有内容可以导出")} />
+          <p className="engine-note">一起导出合成一个文件。</p>
+        </SetRow>
+
+        <SetRow
+          icon="settings-import"
+          title="导入数据"
+          sub="选文件 · 选导入到便签或笔记"
+          expanded={expanded === "import"}
+          onToggle={() => toggle("import")}
+        >
+          <input
+            type="file"
+            ref={fileInputRef}
+            hidden
+            accept=".md,.txt,.docx"
+            onChange={(e) => setChosenFile(e.target.files?.[0]?.name ?? "")}
+          />
+          <button type="button" className="btn-ghost" onClick={() => fileInputRef.current?.click()}>
+            选择文件
+          </button>
+          {chosenFile ? <div className="import-file-name">{chosenFile}</div> : null}
+          <div className="import-target">
+            <span>导入到</span>
+            <button
+              type="button"
+              className={importTarget === "memos" ? "active" : ""}
+              onClick={() => setImportTarget("memos")}
+            >
+              便签
+            </button>
+            <button
+              type="button"
+              className={importTarget === "notes" ? "active" : ""}
+              onClick={() => setImportTarget("notes")}
+            >
+              笔记
+            </button>
+          </div>
+          <button
+            type="button"
+            className="btn-primary import-confirm"
+            onClick={() => {
+              if (!chosenFile) {
+                showToast("请先选择文件");
+                return;
+              }
+              showToast("导入功能在 P6 接入");
+            }}
+          >
+            确认合并导入
+          </button>
+        </SetRow>
+
+        <SetRow
+          icon="settings-recording-folder"
+          title="录音文件位置"
+          sub={recFolder}
+          expanded={expanded === "recFolder"}
+          onToggle={() => toggle("recFolder")}
+        >
+          <div className="recfolder-current">当前路径 {recFolder}</div>
+          {editingFolder ? (
+            <div className="recfolder-edit">
+              <input
+                className="boot-input"
+                type="text"
+                value={folderDraft}
+                onChange={(e) => setFolderDraft(e.target.value)}
+              />
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => {
+                  const v = folderDraft.trim() || "数据文件夹 / recordings";
+                  onRecFolder(v);
+                  setEditingFolder(false);
+                  showToast(`录音文件位置已改为${v}`);
+                }}
+              >
+                确定
+              </button>
+            </div>
+          ) : (
+            <div className="engine-actions">
+              <button
+                type="button"
+                className="btn-ghost"
+                onClick={() => {
+                  setFolderDraft(recFolder);
+                  setEditingFolder(true);
+                }}
+              >
+                更改文件夹
+              </button>
+              <button
+                type="button"
+                className="btn-ghost"
+                onClick={() => {
+                  onRecFolder("数据文件夹 / recordings");
+                  showToast("录音文件位置已改为数据文件夹 / recordings");
+                }}
+              >
+                恢复默认
+              </button>
+            </div>
+          )}
+          <p className="engine-note">新录音存到这里。</p>
+        </SetRow>
+
+        <SetRow
+          icon="avatar-person"
+          title="切换本地账号"
+          sub="换一个本地数据文件夹"
+          value={accountName}
+          expanded={false}
+          onToggle={onOpenSwitch}
+        />
+
+        <div className="set-group-title">录音</div>
+
+        <SetRow
+          icon="settings-transcription"
+          title="转写引擎"
+          sub="在线 / 本地二选一 · 点开配置和测试"
+          value={engineDefault === "local" ? "本地模型" : "在线模型"}
+          expanded={expanded === "transcription"}
+          onToggle={() => toggle("transcription")}
+        >
+          <div className={`engine-card${engineDefault === "online" ? " selected" : ""}`}>
+            <div className="engine-head">
+              <span className="engine-title">在线语音识别</span>
+              <span className="engine-badge">当前模型：doubao-asr-2.0</span>
+            </div>
+            <p className="engine-note">选在线会上传录音。</p>
+            <label className="engine-field">
+              <span>API 地址</span>
+              <input
+                type="text"
+                value={onlineAsr.apiUrl}
+                onChange={(e) => onOnlineAsr({ ...onlineAsr, apiUrl: e.target.value })}
+              />
+            </label>
+            <label className="engine-field">
+              <span>模型 ID</span>
+              <input
+                type="text"
+                value={onlineAsr.modelId}
+                onChange={(e) => onOnlineAsr({ ...onlineAsr, modelId: e.target.value })}
+              />
+            </label>
+            <label className="engine-field">
+              <span>API Key</span>
+              <input
+                type="password"
+                value={onlineAsr.apiKey}
+                onChange={(e) => onOnlineAsr({ ...onlineAsr, apiKey: e.target.value })}
+              />
+            </label>
+            <div className="engine-actions">
+              <button type="button" className="btn-ghost" onClick={() => showToast("测试功能在 P4 接入")}>
+                测试连接
+              </button>
+              {engineDefault === "online" ? (
+                <button type="button" className="btn-ghost" disabled>
+                  已是默认引擎
+                </button>
+              ) : (
+                <button type="button" className="btn-primary" onClick={() => onEngineDefault("online")}>
+                  设为默认引擎
+                </button>
+              )}
+            </div>
+            <p className="engine-note">测试用内置 3 秒语音。</p>
+          </div>
+          <div className={`engine-card${engineDefault === "local" ? " selected" : ""}`}>
+            <div className="engine-head">
+              <span className="engine-title">本地语音识别</span>
+              <button
+                type="button"
+                className="engine-badge as-button"
+                onClick={() => showToast("已重新扫描：Whisper large-v3")}
+              >
+                已识别：Whisper large-v3
+              </button>
+            </div>
+            <p className="engine-note">只扫固定文件夹，不联网。</p>
+            <div className="engine-path">安装目录 / models</div>
+            <p className="engine-note">模型请放到这个文件夹。</p>
+            <div className="model-row">
+              <span className="model-name">Whisper large-v3</span>
+              <span className="model-meta">已在模型文件夹中 · 约 3.1 GB</span>
+              <span className="model-badge">已下载</span>
+            </div>
+            <div className="engine-actions">
+              <button type="button" className="btn-ghost" onClick={() => showToast("测试功能在 P4 接入")}>
+                测试（试转一小段）
+              </button>
+              {engineDefault === "local" ? (
+                <button type="button" className="btn-ghost" disabled>
+                  已是默认引擎
+                </button>
+              ) : (
+                <button type="button" className="btn-primary" onClick={() => onEngineDefault("local")}>
+                  设为默认引擎
+                </button>
+              )}
+            </div>
+          </div>
+        </SetRow>
+
+        <SetRow
+          icon="settings-summary"
+          title="摘要引擎"
+          sub="在线大模型生成摘要"
+          value="在线大模型"
+          expanded={expanded === "summary"}
+          onToggle={() => toggle("summary")}
+        >
+          <div className="engine-card selected">
+            <div className="engine-head">
+              <span className="engine-title">在线大模型</span>
+              <span className="engine-badge">当前模型：doubao-seed-1.6</span>
+            </div>
+            <p className="engine-note">只用在线，不接本地。</p>
+            <label className="engine-field">
+              <span>API 地址</span>
+              <input
+                type="text"
+                value={summary.apiUrl}
+                onChange={(e) => onSummary({ ...summary, apiUrl: e.target.value })}
+              />
+            </label>
+            <label className="engine-field">
+              <span>模型 ID</span>
+              <input
+                type="text"
+                value={summary.modelId}
+                onChange={(e) => onSummary({ ...summary, modelId: e.target.value })}
+              />
+            </label>
+            <label className="engine-field">
+              <span>API Key</span>
+              <input
+                type="password"
+                value={summary.apiKey}
+                onChange={(e) => onSummary({ ...summary, apiKey: e.target.value })}
+              />
+            </label>
+            <div className="engine-actions">
+              <button type="button" className="btn-ghost" onClick={() => showToast("测试功能在 P4 接入")}>
+                测试连接
+              </button>
+              {summaryDefault ? (
+                <button type="button" className="btn-ghost" disabled>
+                  已是默认引擎
+                </button>
+              ) : (
+                <button type="button" className="btn-primary" onClick={() => onSummaryDefault(true)}>
+                  设为默认引擎
+                </button>
+              )}
+            </div>
+            <p className="engine-note">测试用内置一段文字做摘要。</p>
+          </div>
+        </SetRow>
+
+        <SetRow
+          icon="settings-mic"
+          title="麦克风"
+          sub="录音用哪个"
+          value={deviceLabel(MIC_OPTIONS, mic)}
+          expanded={expanded === "mic"}
+          onToggle={() => toggle("mic")}
+        >
+          <select
+            className="device-select"
+            value={mic}
+            onChange={(e) => {
+              onMic(e.target.value);
+              showToast(`麦克风：${deviceLabel(MIC_OPTIONS, e.target.value)}`);
+            }}
+          >
+            {MIC_OPTIONS.map((o) => (
+              <option key={o.id} value={o.id}>
+                {o.virtual ? `${o.label}（虚拟）` : o.label}
+              </option>
+            ))}
+          </select>
+        </SetRow>
+
+        <SetRow
+          icon="settings-speaker"
+          title="播放设备"
+          sub="扬声器 / 耳机"
+          value={deviceLabel(SPEAKER_OPTIONS, speaker)}
+          expanded={expanded === "speaker"}
+          onToggle={() => toggle("speaker")}
+        >
+          <select
+            className="device-select"
+            value={speaker}
+            onChange={(e) => onSpeaker(e.target.value)}
+          >
+            {SPEAKER_OPTIONS.map((o) => (
+              <option key={o.id} value={o.id}>
+                {o.virtual ? `${o.label}（虚拟）` : o.label}
+              </option>
+            ))}
+          </select>
+        </SetRow>
+      </div>
+    </div>
+  );
+}

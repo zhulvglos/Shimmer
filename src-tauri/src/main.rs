@@ -7,6 +7,18 @@ fn main() {
         // 首次启动由插件在应用数据目录创建；建表（便签 / 笔记 / 录音 /
         // 标签 / 设置 / 已推记录）随 P0-2 / P1 落地，这里只注册插件、不建表。
         .plugin(tauri_plugin_sql::Builder::default().build())
+        // 开机自启：tauri-plugin-autostart v2。init 参数按官方文档：
+        // MacosLauncher::LaunchAgent（仅 macOS 有效，Windows 走注册表/Linux 走
+        // XDG 自启），第二个参数是开机启动时传给应用的命令行参数，本项目不需要，传 None。
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            None,
+        ))
+        // 托盘没有独立插件：Tauri v2 里托盘是 tauri 自身的 core 功能，上面
+        // Cargo.toml 里 features = ["tray-icon"] 即完成接线；JS 侧用已装的
+        // @tauri-apps/api 的 TrayIcon.new() 创建（权限见 capabilities/default.json
+        // 里的 core:tray:default）。不要加 tauri-plugin-tray-icon——npm/crates.io
+        // 上不存在这个包。
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

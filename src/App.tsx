@@ -2535,8 +2535,6 @@ export default function App() {
                 onSpeaker={setSpeaker}
                 recFolder={recFolder}
                 onRecFolder={setRecFolder}
-                accountName={accountName}
-                onOpenSwitch={openSwitch}
                 onClose={() => setSettingsOpen(false)}
                 showToast={showToast}
               />

@@ -145,8 +145,6 @@ export function SettingsPage({
   onSpeaker,
   recFolder,
   onRecFolder,
-  accountName,
-  onOpenSwitch,
   onClose,
   showToast,
 }: {
@@ -172,8 +170,6 @@ export function SettingsPage({
   onSpeaker: (v: string) => void;
   recFolder: string;
   onRecFolder: (v: string) => void;
-  accountName: string;
-  onOpenSwitch: () => void;
   onClose: () => void;
   showToast: (text: string, ms?: number) => void;
 }) {
@@ -470,15 +466,6 @@ export function SettingsPage({
           )}
           <p className="engine-note">新录音存到这里。</p>
         </SetRow>
-
-        <SetRow
-          icon="avatar-person"
-          title="切换本地账号"
-          sub="换一个本地数据文件夹"
-          value={accountName}
-          expanded={false}
-          onToggle={onOpenSwitch}
-        />
 
         <div className="set-group-title">录音</div>
 

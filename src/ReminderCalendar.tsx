@@ -1,12 +1,8 @@
 import { useState } from "react";
+import { Solar } from "lunar-typescript";
 import { createPortal } from "react-dom";
 import { CAL_MARKS, CAL_TERMS } from "./reminderDates";
 
-const lunarFormat = new Intl.DateTimeFormat("en-US-u-ca-chinese", { day: "numeric", month: "numeric" });
-const lunarDays = ["", "初一", "初二", "初三", "初四", "初五", "初六", "初七", "初八", "初九", "初十",
-  "十一", "十二", "十三", "十四", "十五", "十六", "十七", "十八", "十九", "二十",
-  "廿一", "廿二", "廿三", "廿四", "廿五", "廿六", "廿七", "廿八", "廿九", "三十"];
-const lunarMonths = ["", "正月", "二月", "三月", "四月", "五月", "六月", "七月", "八月", "九月", "十月", "冬月", "腊月"];
 const padded = (value: number) => String(value).padStart(2, "0");
 const dateKey = (d: Date) => `${d.getFullYear()}-${padded(d.getMonth() + 1)}-${padded(d.getDate())}`;
 const weekdays = ["一", "二", "三", "四", "五", "六", "日"];
@@ -25,10 +21,9 @@ function Icon({ name }: { name: keyof typeof icons }) {
 }
 
 function lunarLabel(date: Date) {
-  const parts = lunarFormat.formatToParts(date);
-  const day = Number(parts.find((part) => part.type === "day")?.value);
-  const month = parts.find((part) => part.type === "month")?.value ?? "";
-  return day === 1 ? (month.includes("bis") ? "闰" : "") + (lunarMonths[parseInt(month, 10)] ?? "") : lunarDays[day];
+  // ICU's astronomical calendar can differ from China's published civil dates.
+  const lunar = Solar.fromYmd(date.getFullYear(), date.getMonth() + 1, date.getDate()).getLunar();
+  return lunar.getDay() === 1 ? `${lunar.getMonthInChinese()}月` : lunar.getDayInChinese();
 }
 
 export function ReminderCalendar({ timestamp, close, save }: {

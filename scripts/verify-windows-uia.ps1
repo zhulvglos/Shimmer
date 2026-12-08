@@ -113,10 +113,12 @@ function Save-DragFrame($Window, $Rail, $Area, $Number) {
   $draw = [System.Drawing.Graphics]::FromImage($bitmap)
   try {
     $draw.Clear([System.Drawing.Color]::FromArgb(28, 23, 38))
-    $width = $mainFrame.Right - $mainFrame.Left
-    $height = $mainFrame.Bottom - $mainFrame.Top
-    $draw.CopyFromScreen(($mainFrame.Left + 6), ($mainFrame.Top + 6), ($mainFrame.Left - $Area.Left + 6),
-      ($mainFrame.Top - $Area.Top + 6), [System.Drawing.Size]::new(($width - 12), ($height - 12)))
+    $mainX = [Math]::Max($Area.Left, $mainFrame.Left + 6)
+    $mainY = [Math]::Max($Area.Top, $mainFrame.Top + 6)
+    $width = [Math]::Min($Area.Right, $mainFrame.Right - 6) - $mainX
+    $height = [Math]::Min($Area.Bottom, $mainFrame.Bottom - 6) - $mainY
+    $draw.CopyFromScreen($mainX, $mainY, ($mainX - $Area.Left), ($mainY - $Area.Top),
+      [System.Drawing.Size]::new($width, $height))
     $stripRight = $railFrame.Left -ge $mainFrame.Right
     $stripX = if ($stripRight) { $railFrame.Left } else { $railFrame.Right - 43 }
     $draw.CopyFromScreen($stripX, ($railFrame.Top + 5), ($stripX - $Area.Left), ($railFrame.Top - $Area.Top + 5),
@@ -143,9 +145,7 @@ function Verify-DesktopDrag($Window, $Rail) {
       $gap = [Math]::Min([Math]::Abs($box.Left - $strip.Right), [Math]::Abs($box.Right - $strip.Left))
       if ($gap -gt 1) { throw "Edge strip detached by $gap pixels during a held drag" }
       if ([Math]::Abs($box.Left - $original.Left) -ge $i * 8) { $samples++ }
-      if ($box.Left -ge $area.Left -and $box.Right -le $area.Right -and $box.Top -ge $area.Top -and $box.Bottom -le $area.Bottom) {
-        Save-DragFrame $Window $Rail $area $i
-      }
+      Save-DragFrame $Window $Rail $area $i
     }
     if ($samples -lt 8) { throw "Main window did not follow at enough drag samples: $samples / 10" }
   } finally { [ShimmerMouse]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero) }

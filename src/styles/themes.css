@@ -553,8 +553,9 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .boot-login-result-icon svg { width: 21px; height: 21px; }
 .boot-login-result .confirm-title { font-size: var(--font-title); line-height: 1.4; }
 .boot-login-result .confirm-text { line-height: 1.5; }
-.boot-login-result .modal-actions { margin-top: 14px; }
+.boot-login-result .modal-actions { flex-direction: column; gap: 6px; margin-top: 14px; }
 .boot-login-result .btn-primary { width: 100%; border-radius: 7px; font-size: var(--font-sm); font-weight: 700; }
+.boot-login-result .btn-ghost { border-radius: 7px; font-size: var(--font-sm); font-weight: 700; }
 .boot-local { padding-inline: 22px; }
 .boot-local .boot-topbar { height: 59px; margin-inline: -22px; }
 .boot-local .boot-title { margin-top: -3px; margin-left: -4px; font-size: var(--font-nav); font-weight: 700; }
@@ -688,9 +689,12 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .avatar-preview { width: 96px; height: 96px; border-radius: 50%; object-fit: cover; }
 .avatar-preview.empty { display: grid; place-items: center; background: var(--seed); color: var(--accent); }
 .avatar-preview.empty svg { width: 48px; height: 48px; }
-.sync-progress { height: 6px; margin-top: 14px; overflow: hidden; border-radius: 999px; background: var(--panel-soft); }
-.sync-progress-bar { height: 100%; width: 40%; border-radius: 999px; background: var(--btn-bg, var(--accent-bg, var(--accent))); animation: syncslide 1.2s ease-in-out infinite alternate; }
-@keyframes syncslide { from { margin-left: 0; } to { margin-left: 60%; } }
+.sync-progress { display: block; appearance: none; width: 100%; height: 7px; margin: 12px 0 4px; overflow: hidden; border: 0; border-radius: 99px; background: var(--panel-soft); }
+.sync-progress::-webkit-progress-bar { background: var(--panel-soft); }
+.sync-progress::-webkit-progress-value { border-radius: 99px; background: var(--accent); transition: width .35s ease; }
+.sync-progress::-moz-progress-bar { border-radius: 99px; background: var(--accent); }
+.sync-progress-count { color: var(--muted); font-size: var(--font-xs); font-variant-numeric: tabular-nums; }
+.demo-memos { display: grid; gap: 6px; }
 
 /* P1：模拟控件（开发调试用，虚线框 + 模拟字样；正式版接真实文件系统后删掉，见 stage1-breakdown.md P1 记录） */
 .sim-box { margin-top: 12px; padding: 10px 12px; border: 1px dashed var(--border); border-radius: 10px; background: var(--panel-soft); }

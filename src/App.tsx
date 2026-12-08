@@ -11,6 +11,17 @@ import { FIG_ICONS } from "./icons";
 import { SettingsPage } from "./SettingsPage";
 
 type TabId = "memos" | "notes" | "recording" | "news";
+type LoginStage = "pending" | "empty" | "found" | "syncing";
+
+const DEMO_SYNC_ACCOUNT = "demo-with-data@shimmer.test";
+const DEMO_SYNC_MEMOS = [
+  { title: "提醒SD", date: "11月17日" },
+  { title: "下午买菜", date: "今天" },
+  { title: "练车记得带身份证", date: "11月25日" },
+  { title: "给妈妈打电话", date: "11月24日" },
+  { title: "记录安排", date: "11月25日" },
+  { title: "周末把衣柜整理一下", date: "11月22日" },
+];
 
 /* ---------- localStorage 小工具 ---------- */
 function useStored<T>(key: string, initial: T): [T, (v: T) => void] {
@@ -1518,6 +1529,7 @@ function TabContent({
   showToast,
   mic,
   onMic,
+  demoMemos = false,
 }: {
   tab: TabId;
   sub: string;
@@ -1526,6 +1538,7 @@ function TabContent({
   showToast: (text: string, ms?: number) => void;
   mic: string;
   onMic: (v: string) => void;
+  demoMemos?: boolean;
 }) {
   const [memoTitle, setMemoTitle] = useState("");
   const [memoLines, setMemoLines] = useState<{ done: boolean; text: string }[]>([{ done: false, text: "" }]);
@@ -1965,6 +1978,20 @@ function TabContent({
           onHotRetry={runHotFetch}
           showToast={showToast}
         />
+      ) : tab === "memos" && sub === "" && demoMemos ? (
+        <>
+          <CountBar label={`便签 · ${DEMO_SYNC_MEMOS.length} 条`} />
+          <div className="demo-memos">
+            {DEMO_SYNC_MEMOS.map((memo) => (
+              <article className="tcard" key={memo.title}>
+                <div className="tcard-head">
+                  <div className="tcard-main tcard-title">{memo.title}</div>
+                  <time className="tcard-date">{memo.date}</time>
+                </div>
+              </article>
+            ))}
+          </div>
+        </>
       ) : (
         <>
           {countLabel ? (
@@ -2147,8 +2174,9 @@ export default function App() {
   const [renameName, setRenameName] = useState("");
   const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
   const avatarFileRef = useRef<HTMLInputElement>(null);
-  const [syncing, setSyncing] = useState(false);
-  const [noCloud, setNoCloud] = useState(false);
+  const [loginStage, setLoginStage] = useState<LoginStage | null>(null);
+  const [syncProgress, setSyncProgress] = useState(0);
+  const [demoMemos, setDemoMemos] = useStored("shimmer.demoMemos", false);
 
   /* 进入主界面即显示欢迎语（滑入、停 15 秒、滑走；P0 每打开一次都显示，P9 接真实消息队列） */
   useEffect(() => {
@@ -2358,12 +2386,45 @@ export default function App() {
       return;
     }
     setPendingNutstore(account);
-    setSyncing(true);
-    window.setTimeout(() => {
-      setSyncing(false);
-      setNoCloud(true);
-    }, 1200);
+    setLoginStage("pending");
   };
+
+  const finishLogin = useCallback((synced: boolean) => {
+    setLoginStage(null);
+    setLoggedIn(true);
+    setNutstoreAccount(pendingNutstore);
+    if (activeFolder && folders[activeFolder]) {
+      setFolders({
+        ...folders,
+        [activeFolder]: { ...folders[activeFolder], nutstoreAccount: pendingNutstore },
+      });
+    }
+    if (boot?.page === "login" && boot.from === "welcome") {
+      setTab("memos");
+      setSubByTab({ ...subByTab, memos: synced ? "" : "new" });
+    }
+    if (synced) {
+      setDemoMemos(true);
+      showToast("演示同步完成，已显示示例便签");
+    }
+    enterMain();
+  }, [activeFolder, boot, enterMain, folders, pendingNutstore, setDemoMemos, setFolders, setLoggedIn, setNutstoreAccount, setSubByTab, setTab, showToast, subByTab]);
+
+  useEffect(() => {
+    if (loginStage === "pending") {
+      const timer = window.setTimeout(() => {
+        setLoginStage(pendingNutstore.toLowerCase() === DEMO_SYNC_ACCOUNT ? "found" : "empty");
+      }, 1000);
+      return () => window.clearTimeout(timer);
+    }
+    if (loginStage === "syncing") {
+      const timer = window.setTimeout(() => {
+        if (syncProgress === 4) finishLogin(true);
+        else setSyncProgress(syncProgress + 1);
+      }, syncProgress === 4 ? 300 : 320);
+      return () => window.clearTimeout(timer);
+    }
+  }, [finishLogin, loginStage, pendingNutstore, syncProgress]);
 
   /* P1-5：退出登录只解绑坚果云账号（数据还在本地），回到欢迎页；P0 导航行为不变 */
   const exitNutstoreLogin = () => {
@@ -2415,11 +2476,14 @@ export default function App() {
     reader.readAsDataURL(file);
   };
 
-  const sub = subByTab[tab] ?? (tab === "news" ? "interest" : "");
+  const showingLoginResult = loginStage !== null && loginStage !== "pending";
+  const onboardingLoginResult = showingLoginResult && boot?.page === "login" && boot.from === "welcome";
+  const visibleTab = onboardingLoginResult ? "memos" : tab;
+  const sub = onboardingLoginResult ? "new" : subByTab[tab] ?? (tab === "news" ? "interest" : "");
 
   return (
     <div className="app-shell" data-theme={theme} data-font-size={fontSize}>
-      {boot === null && !settingsOpen && (
+      {(boot === null || showingLoginResult) && !settingsOpen && (
       <header
         className="titlebar"
         onMouseDown={beginManualDrag}
@@ -2429,7 +2493,7 @@ export default function App() {
           <span className="brand-text">闪念</span>
         </div>
         <div className="title-actions">
-          {boot === null && (
+          {(boot === null || showingLoginResult) && (
             <>
               <button
                 type="button"
@@ -2479,10 +2543,8 @@ export default function App() {
             onClick={async () => {
               if (!isTauri()) return;
               const w = getCurrentWindow();
-              const next = !(await w.isMaximized());
-              if (next) await w.maximize();
-              else await w.unmaximize();
-              setMaximized(next);
+              await w.toggleMaximize();
+              setMaximized(await w.isMaximized());
             }}
             title={maximized ? "还原" : "最大化"}
             aria-label={maximized ? "还原" : "最大化"}
@@ -2514,7 +2576,7 @@ export default function App() {
         />
       )}
 
-      {boot !== null ? (
+      {boot !== null && !showingLoginResult ? (
         <main
           className="content-stage boot-stage"
           onMouseDown={beginManualDrag}
@@ -2533,7 +2595,7 @@ export default function App() {
             onFolderReady={handleFolderReady}
             onRegisterFolder={registerFolder}
             onLoginAttempt={handleLoginAttempt}
-            loginPending={syncing}
+            loginPending={loginStage === "pending"}
             showToast={showToast}
           />
         </main>
@@ -2545,11 +2607,11 @@ export default function App() {
               <button
                 key={t.id}
                 type="button"
-                className={tab === t.id ? "active" : ""}
+                className={visibleTab === t.id ? "active" : ""}
                 onClick={() => switchTab(t.id)}
                 title={t.label}
                 aria-label={t.label}
-                aria-pressed={tab === t.id}
+                aria-pressed={visibleTab === t.id}
               >
                 <NavIcon paths={t.paths} />
               </button>
@@ -2586,13 +2648,14 @@ export default function App() {
               />
             ) : (
               <TabContent
-                tab={tab}
+                tab={visibleTab}
                 sub={sub}
                 onSub={onSub}
                 onExport={() => showToast("没有内容可以导出")}
                 showToast={showToast}
                 mic={mic}
                 onMic={setMic}
+                demoMemos={demoMemos && nutstoreAccount?.toLowerCase() === DEMO_SYNC_ACCOUNT}
               />
             )}
           </main>
@@ -2839,35 +2902,38 @@ export default function App() {
         />
       )}
 
-      {noCloud && (
+      {showingLoginResult && (
         <Modal onClose={() => undefined} className="boot-login-result">
           <div className="boot-login-result-icon">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9ZM5.5 5.5l13 13" />
+              <path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" />
+              {loginStage === "empty" ? <path d="M5.5 5.5l13 13" /> : loginStage === "found" ? <path d="m9.3 14.6 1.9 1.9 3.6-3.9" /> : <path d="M12 11v6m-2.5-2.5L12 17l2.5-2.5" />}
             </svg>
           </div>
-          <div className="confirm-title">云端暂无数据</div>
-          <p className="confirm-text">这个账号还没同步过闪念。先进闪念，从空的开始写。</p>
-          <div className="modal-actions">
-            <button
-              type="button"
-              className="btn-primary"
-              onClick={() => {
-                setNoCloud(false);
-                setLoggedIn(true);
-                setNutstoreAccount(pendingNutstore || null);
-                if (activeFolder && folders[activeFolder]) {
-                  setFolders({
-                    ...folders,
-                    [activeFolder]: { ...folders[activeFolder], nutstoreAccount: pendingNutstore || null },
-                  });
-                }
-                enterMain();
-              }}
-            >
-              进入闪念
-            </button>
-          </div>
+          {loginStage === "empty" && <>
+            <div className="confirm-title">云端暂无数据</div>
+            <p className="confirm-text">这个账号还没同步过闪念。先进闪念，从空的开始写。</p>
+            <div className="modal-actions">
+              <button type="button" className="btn-primary" onClick={() => finishLogin(false)}>进入闪念</button>
+            </div>
+          </>}
+          {loginStage === "found" && <>
+            <div className="confirm-title">发现云端记录</div>
+            <p className="confirm-text">坚果云里有 <b>{DEMO_SYNC_MEMOS.length} 条便签</b>，同步到这台设备吗？</p>
+            <div className="modal-actions">
+              <button type="button" className="btn-primary" onClick={() => {
+                setSyncProgress(0);
+                setLoginStage("syncing");
+              }}>同步到这台设备</button>
+              <button type="button" className="btn-ghost" onClick={() => finishLogin(false)}>先不用</button>
+            </div>
+          </>}
+          {loginStage === "syncing" && <>
+            <div className="confirm-title">正在同步</div>
+            <p className="confirm-text">从坚果云下载到这台设备</p>
+            <progress className="sync-progress" max={4} value={syncProgress} aria-label="同步进度" />
+            <div className="sync-progress-count">{Math.round(DEMO_SYNC_MEMOS.length * syncProgress / 4)} / {DEMO_SYNC_MEMOS.length} 条</div>
+          </>}
         </Modal>
       )}
     </div>

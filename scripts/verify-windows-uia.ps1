@@ -150,10 +150,16 @@ try {
   $float = Window-Of $process '闪念浮贴'
   $null = Element $float "Shimmer Windows note"
   $null = Element $float "A note survives a restart"
+  Click $main "便签"
+  Click $main "展开 Shimmer Windows memo"
+  Click $main "贴边"
+  $null = Element $edge "打开贴边卡片 Shimmer Windows memo"
+  $null = Element $edge "打开贴边卡片 Shimmer Windows note"
+  $null = Element $float "Shimmer Windows note"
+  $null = Element $float "A note survives a restart"
+  Write-Host "The edge strip showed both saved cards while the floating window kept the selected note."
   Click $float "收回浮贴"
   Click $main "取消贴边"
-  Click $main "便签"
-  $null = Element $main "展开 Shimmer Windows memo"
   Write-Host "The installed app opened independent edge and floating windows and recovered saved cards after restart."
 } finally {
   if (!$process.HasExited) {

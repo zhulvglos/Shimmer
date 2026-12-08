@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { isTauri } from "@tauri-apps/api/core";
-import { emitTo, listen, TauriEvent } from "@tauri-apps/api/event";
+import { emitTo, TauriEvent } from "@tauri-apps/api/event";
 import { WebviewWindow, getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { currentMonitor, getCurrentWindow, LogicalPosition, PhysicalPosition } from "@tauri-apps/api/window";
 import type { UnlistenFn } from "@tauri-apps/api/event";
@@ -101,12 +101,13 @@ export function useCardWindows(key: string, cards: LocalCard[], enabled: boolean
   onJump.current = jump;
   useEffect(() => {
     if (!isTauri()) return;
+    const main = getCurrentWebviewWindow();
     const handlers: Promise<UnlistenFn>[] = [
-      listen<OverlayAction>("shimmer-overlay-request", ({ payload }) => {
+      main.listen<OverlayAction>("shimmer-overlay-request", ({ payload }) => {
         const overlay = windows.current.get(payload.label);
         if (enabled && overlay) void renderSnapshot(overlay, latest.current).catch(() => {});
       }),
-      listen<OverlayAction>("shimmer-overlay-painted", ({ payload }) => {
+      main.listen<OverlayAction>("shimmer-overlay-painted", ({ payload }) => {
         const overlay = windows.current.get(payload.label);
         if (!enabled || !overlay || overlay.painted) return;
         overlay.painted = true;
@@ -116,13 +117,12 @@ export function useCardWindows(key: string, cards: LocalCard[], enabled: boolean
           showError("无法显示浮贴");
         });
       }),
-      listen<OverlayAction>("shimmer-card-jump", ({ payload }) => {
+      main.listen<OverlayAction>("shimmer-card-jump", ({ payload }) => {
         if (!windows.current.has(payload.label) || !enabled || !payload.id) return;
         onJump.current(payload.id);
-        const main = getCurrentWindow();
         void main.unminimize().then(() => main.show()).then(() => main.setFocus()).catch(() => {});
       }),
-      listen<OverlayAction>("shimmer-card-close", ({ payload }) => {
+      main.listen<OverlayAction>("shimmer-card-close", ({ payload }) => {
         const overlay = windows.current.get(payload.label);
         if (overlay?.id) closeFloat(overlay.id);
       }),
@@ -272,11 +272,12 @@ export function CardWindow({ kind }: { kind: "edge" | "float" }) {
   const [left, setLeft] = useState(false);
   const label = getCurrentWebviewWindow().label;
   useEffect(() => {
+    const child = getCurrentWebviewWindow();
     let alive = true;
     let timer: number | undefined;
     let unlisten: UnlistenFn | undefined;
     const request = () => { void emitTo("main", "shimmer-overlay-request", { label }).catch(() => {}); };
-    void listen<Snapshot>("shimmer-overlay-content", ({ payload }) => {
+    void child.listen<Snapshot>("shimmer-overlay-content", ({ payload }) => {
       if (!payload.cards.length || !alive) return;
       window.clearInterval(timer);
       const root = document.documentElement;
@@ -289,7 +290,7 @@ export function CardWindow({ kind }: { kind: "edge" | "float" }) {
       request();
       timer = window.setInterval(request, 250);
     }).catch(() => {});
-    const side = kind === "edge" ? listen<boolean>("shimmer-edge-side", ({ payload }) => setLeft(payload)) : undefined;
+    const side = kind === "edge" ? child.listen<boolean>("shimmer-edge-side", ({ payload }) => setLeft(payload)) : undefined;
     return () => {
       alive = false;
       window.clearInterval(timer);

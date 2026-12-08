@@ -3,7 +3,8 @@ import "./styles/themes.css";
 import { getCurrentWindow, LogicalPosition } from "@tauri-apps/api/window";
 import { TrayIcon } from "@tauri-apps/api/tray";
 import { Menu } from "@tauri-apps/api/menu";
-import { defaultWindowIcon } from "@tauri-apps/api/app";
+import { Image as TauriImage } from "@tauri-apps/api/image";
+import { resolveResource } from "@tauri-apps/api/path";
 import { FIG_ICONS } from "./icons";
 import { SettingsPage } from "./SettingsPage";
 
@@ -80,6 +81,30 @@ export function FigIcon({ name, className }: { name: string; className?: string 
           />
         ),
       )}
+    </svg>
+  );
+}
+
+/* 恢复窗口图标（两个重叠方块；Figma 41 图标里没有，这里手画细线，与 window-maximize 同 viewBox、同描边） */
+function RestoreIcon() {
+  return (
+    <svg viewBox="0 0 15 15" aria-hidden="true" className="window-sys-icon">
+      <path
+        d="M5.625 5.625V3.125C5.625 2.43464 6.18464 1.875 6.875 1.875H11.875C12.5654 1.875 13.125 2.43464 13.125 3.125V9.375H9.375"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={1.15625}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M3.125 5.625H8.125C8.81536 5.625 9.375 6.18464 9.375 6.875V11.875C9.375 12.5654 8.81536 13.125 8.125 13.125H3.125C2.43464 13.125 1.875 12.5654 1.875 11.875V6.875C1.875 6.18464 2.43464 5.625 3.125 5.625Z"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={1.15625}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
     </svg>
   );
 }
@@ -2001,7 +2026,21 @@ export default function App() {
             { id: "quit", text: "退出", action: () => { void win.close().catch(() => {}); } },
           ],
         });
-        const icon = await defaultWindowIcon().catch(() => null);
+        /* 托盘图标：明确用打包进安装包的 32x32 图标文件。之前用 defaultWindowIcon()
+           一直是空白，因为它要 core:app:allow-default-window-icon 权限，capabilities
+           里没有，调用被拦、拿不到图。resolveResource 要 core:path:allow-resolve-resource，
+           Image.fromPath 要 core:image:allow-from-path，见 capabilities/default.json；
+           图标文件要进 bundle.resources，见 tauri.conf.json。 */
+        let icon: TauriImage | null = null;
+        try {
+          icon = await TauriImage.fromPath(await resolveResource("icons/32x32.png"));
+        } catch {
+          try {
+            icon = await TauriImage.fromPath(await resolveResource("icons/icon.png"));
+          } catch {
+            icon = null;
+          }
+        }
         if (cancelled) return;
         const tray = await TrayIcon.new({
           ...(icon ? { icon } : {}),
@@ -2080,7 +2119,21 @@ export default function App() {
   }, [boot]);
 
   useEffect(() => {
-    getCurrentWindow().isMaximized().then(setMaximized).catch(() => undefined);
+    const win = getCurrentWindow();
+    win.isMaximized().then(setMaximized).catch(() => undefined);
+    /* 双击标题栏 / Windows 贴靠也会改最大化状态，监听尺寸变化保持图标同步 */
+    let unlisten: (() => void) | undefined;
+    win
+      .onResized(() => {
+        win.isMaximized().then(setMaximized).catch(() => undefined);
+      })
+      .then((fn) => {
+        unlisten = fn;
+      })
+      .catch(() => undefined);
+    return () => {
+      unlisten?.();
+    };
   }, []);
 
   const enterMain = useCallback(() => {
@@ -2350,7 +2403,7 @@ export default function App() {
                 aria-label="置顶窗口"
                 aria-pressed={pinned}
               >
-                <span className={`window-pin-icon${pinned ? " is-pinned" : ""}`}>
+                <span className="window-pin-icon">
                   <FigIcon name="window-pin" />
                 </span>
               </button>
@@ -2388,7 +2441,7 @@ export default function App() {
             title={maximized ? "还原" : "最大化"}
             aria-label={maximized ? "还原" : "最大化"}
           >
-            <FigIcon name="window-maximize" className="window-sys-icon" />
+            {maximized ? <RestoreIcon /> : <FigIcon name="window-maximize" className="window-sys-icon" />}
           </button>
           <button
             type="button"
@@ -2440,6 +2493,7 @@ export default function App() {
         </main>
       ) : (
         <>
+          {!settingsOpen && (
           <nav className="primary-nav">
             {TABS.map((t) => (
               <button
@@ -2455,6 +2509,7 @@ export default function App() {
               </button>
             ))}
           </nav>
+          )}
           <main className="content-stage">
             {settingsOpen ? (
               <SettingsPage

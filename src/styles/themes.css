@@ -213,10 +213,9 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .window-sys-icon { width: 15px; height: 15px; }
 .window-btn:hover { background: var(--panel-soft); }
 .window-btn[aria-pressed="true"] { background: var(--tint); color: var(--accent); }
-/* 置顶选中态（Demo .iconbtn.pin-on）：底色 + 强调色，点没点一眼能分清 */
+/* 置顶选中态（Demo .iconbtn.pin-on）：只留按钮背后淡淡的底色，图钉图标本身保持描边、不填色（图钉竖线那条路径没有封闭面积，一旦填色并去掉描边，竖线就隐形了） */
 .window-btn.pin-on { background: var(--tint); color: var(--accent); }
 .window-pin-icon { display: grid; place-items: center; }
-.window-pin-icon.is-pinned svg path { fill: var(--accent); stroke: none; }
 
 /* 全局搜索条（顶栏与一级导航之间） */
 .search-wrap { position: relative; z-index: 30; flex: none; padding: 6px 10px 2px; }

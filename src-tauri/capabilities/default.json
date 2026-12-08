@@ -18,6 +18,8 @@
     "core:window:allow-show",
     "core:window:allow-unminimize",
     "core:tray:default",
+    "core:image:allow-from-path",
+    "core:path:allow-resolve-resource",
     "autostart:default",
     "sql:default"
   ],

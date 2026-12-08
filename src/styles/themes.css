@@ -115,6 +115,7 @@
 }
 
 :root[data-font-size="small"] { --font-xs: 10px; --font-sm: 11px; --font-base: 12px; --font-nav: 14px; --font-title: 18px; --control-height: 30px; }
+:root { --danger: #a84238; --danger-bg: #b94d43; }
 :root, :root[data-font-size="standard"] { --font-xs: 11px; --font-sm: 12px; --font-base: 13px; --font-nav: 15px; --font-title: 20px; --control-height: 32px; }
 :root[data-font-size="large"] { --font-xs: 12px; --font-sm: 13px; --font-base: 15px; --font-nav: 17px; --font-title: 22px; --control-height: 36px; }
 
@@ -763,6 +764,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .stable-card:not(.open) .stable-card-head { user-select: none; }
 .stable-card-head .collapse-btn { width: 28px; height: 28px; padding: 0; }
 .card-star:disabled { visibility: hidden; }
+.card-star { color: var(--faint); }
 .card-star.starred { color: var(--accent); }
 .card-star.starred path { fill: color-mix(in srgb, currentColor 32%, transparent); }
 .stable-card-meta { min-height: 25px; padding: 0 8px 8px; margin-top: -2px; gap: 6px; }
@@ -772,17 +774,20 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .local-card-actions button { color: var(--accent); }
 .local-card-actions button[aria-pressed="true"] { background: var(--seed); color: var(--accent-hover); }
 .card-count-actions { display: flex; gap: 5px; margin-left: auto; }
-.card-bell { display: inline-grid; place-items: center; border: 0; background: transparent; color: var(--accent); width: 24px; height: 22px; padding: 0; }
+.card-bell { display: inline-grid; place-items: center; border: 0; background: transparent; color: var(--faint); width: 22px; height: 22px; padding: 0; }
+.card-bell.on { color: var(--accent); }
+.card-bell.on svg path:last-child { fill: var(--seed); }
 .card-bell svg { width: 14px; height: 14px; }
-.memo-progress { color: var(--accent-hover); font-weight: 700; font-size: var(--font-sm); }
-.trash-countdown { color: var(--danger); font-weight: 700; }
+.memo-progress { display: inline-flex; align-items: center; gap: 2px; color: var(--accent-hover); min-height: 24px; padding: 2px 3px; font-weight: 700; font-size: var(--font-xs); font-variant-numeric: tabular-nums; }
+.memo-progress svg { width: 10px; height: 10px; }
+.trash-countdown { color: var(--danger); font-weight: 600; }
 .card-swipe { position: relative; border-radius: 8px; overflow: hidden; }
 .stable-card { position: relative; touch-action: pan-y; transition: transform .18s ease; }
 .stable-card.revealing { transform: translateX(-76px); }
 .card-swipe-delete { position: absolute; inset: 0 0 0 auto; width: 76px; display: grid; place-content: center; justify-items: center; gap: 3px; border: 0; background: var(--danger-bg); color: white; font-weight: 700; }
 .card-swipe-delete svg { width: 17px; height: 17px; }
 .card-save-status { margin-top: 8px; font-size: var(--font-xs); color: var(--muted); }
-.card-restore { margin-top: 10px; }
+.card-restore { margin-top: 10px; min-height: 28px; padding: 0 10px; border-radius: 7px; font-size: var(--font-xs); font-weight: 700; }
 .card-reminder { margin-bottom: 8px; display: flex; align-items: flex-end; flex-wrap: wrap; gap: 5px; font-size: var(--font-xs); }
 .card-reminder label { display: grid; gap: 3px; }
 .card-reminder input { width: 100%; min-height: 27px; }
@@ -833,7 +838,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .news-story-head small { margin-bottom: 4px; }
 .news-story-head small b, .news-story-detail a { color: var(--accent); }
 .news-story-head strong { font-size: var(--font-base); line-height: 1.5; }
-.news-story-head svg { width: 12px; height: 12px; flex: none; color: var(--muted); }
+.news-story-head svg { width: 9px; height: 12px; flex: none; color: var(--muted); }
 .news-story-head:hover strong { color: var(--accent-hover); }
 .news-story-detail { padding: 2px 8px 10px; font-size: var(--font-sm); line-height: 1.7; }
 .news-story-detail p { margin: 0 0 8px; }

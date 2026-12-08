@@ -182,7 +182,7 @@ function CardRow({ card, kind, open, onToggle, save, pin, unpin, float, floats, 
           aria-label={favorite ? "取消收藏" : "收藏笔记"} onClick={() => card && save({ ...card, favorite: !favorite })}>
           <FigIcon name="secondary-star-outline" />
         </button>}
-        {fresh && memo ? <button type="button" className="card-bell" aria-label="设置提醒" aria-expanded={reminderOpen}
+        {fresh && memo ? <button type="button" className={`card-bell${row.reminderAt ? " on" : ""}`} aria-label="设置提醒" aria-expanded={reminderOpen}
           onClick={() => setReminderOpen((value) => !value)}><FigIcon name="bell-unset" /></button> :
           <time className="tcard-date">{fresh ? "新笔记" : cardDate.format(row.createdAt ?? row.updatedAt)}</time>}
         <button type="button" className="collapse-btn" aria-label={open ? "收起卡片" : `展开 ${cardTitle(row)}`} aria-expanded={open}
@@ -192,9 +192,11 @@ function CardRow({ card, kind, open, onToggle, save, pin, unpin, float, floats, 
       </div>
       {hasMeta && <div className="local-card-meta stable-card-meta">
         {memo ? <>
-          {total > 0 && <span className="memo-progress">☑ {completed}/{total}</span>}
-          {row.reminderAt && !trashed && <span className="memo-progress">{modifiedDate.format(row.reminderAt)}</span>}
-          {!trashed && !fresh && (row.reminderAt || open) && <button type="button" className="card-bell" aria-label="设置提醒" onClick={() => { if (!open) onToggle(); setReminderOpen((value) => !value); }}><FigIcon name="bell-unset" /></button>}
+          {total > 0 && <span className="memo-progress"><svg viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
+            <path d="M2 2h10v10H2zM4 7l2 2 4-5" />
+          </svg>{completed}/{total}</span>}
+          {row.reminderAt && <span className="memo-progress">{modifiedDate.format(row.reminderAt)}</span>}
+          {!fresh && (row.reminderAt || (open && !trashed)) && <button type="button" className={`card-bell${row.reminderAt ? " on" : ""}`} aria-label="设置提醒" disabled={trashed} onClick={() => { if (!open) onToggle(); setReminderOpen((value) => !value); }}><FigIcon name="bell-unset" /></button>}
         </> : <>
           {row.tags.map((tag) => <button type="button" className="tag" key={tag} disabled={trashed} onClick={() => setTag(tag)}>{tag}</button>)}
           <span>约 {words} 字</span>

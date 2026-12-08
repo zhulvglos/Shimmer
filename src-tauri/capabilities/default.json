@@ -19,7 +19,7 @@
     "core:window:allow-unminimize",
     "core:tray:default",
     "core:image:allow-from-path",
-    "core:path:allow-resolve-resource",
+    "core:path:allow-resolve",
     "autostart:default",
     "sql:default"
   ],

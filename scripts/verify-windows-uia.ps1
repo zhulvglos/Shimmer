@@ -7,6 +7,19 @@ public static class ShimmerMouse {
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint x, uint y, uint data, System.UIntPtr extraInfo);
+  [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
+  [StructLayout(LayoutKind.Sequential)] private struct Point { public int X, Y; }
+  [DllImport("user32.dll")] private static extern bool GetClientRect(System.IntPtr window, out Rect rect);
+  [DllImport("user32.dll")] private static extern bool ClientToScreen(System.IntPtr window, ref Point point);
+  public static Rect ClientBounds(System.IntPtr window) {
+    Rect rect;
+    var point = new Point();
+    if (!GetClientRect(window, out rect) || !ClientToScreen(window, ref point))
+      throw new System.InvalidOperationException("Unable to read client rectangle");
+    rect.Left += point.X; rect.Right += point.X;
+    rect.Top += point.Y; rect.Bottom += point.Y;
+    return rect;
+  }
 }
 '@
 $null = [ShimmerMouse]::SetProcessDPIAware()
@@ -78,6 +91,116 @@ function Save-Screenshot($Window, $Name) {
       $bmp.Save((Join-Path $env:RUNNER_TEMP "$Name.png"), [System.Drawing.Imaging.ImageFormat]::Png)
     } finally { $graphics.Dispose() }
   } finally { $bmp.Dispose() }
+}
+
+function Client-Bounds($Window) {
+  [ShimmerMouse]::ClientBounds([IntPtr]$Window.Current.NativeWindowHandle)
+}
+
+function Start-TitleDrag($Window) {
+  $rect = Client-Bounds $Window
+  $grab = @{ X = $rect.Left + [int](($rect.Right - $rect.Left) * 0.40); Y = $rect.Top + 22 }
+  $null = [ShimmerMouse]::SetCursorPos($grab.X, $grab.Y)
+  [ShimmerMouse]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+  Start-Sleep -Milliseconds 180
+  return $grab
+}
+
+function Save-DragFrame($Window, $Rail, $Area, $Number) {
+  $mainFrame = Client-Bounds $Window
+  $railFrame = Client-Bounds $Rail
+  $bitmap = New-Object System.Drawing.Bitmap $Area.Width,$Area.Height
+  $draw = [System.Drawing.Graphics]::FromImage($bitmap)
+  try {
+    $draw.Clear([System.Drawing.Color]::FromArgb(28, 23, 38))
+    $width = $mainFrame.Right - $mainFrame.Left
+    $height = $mainFrame.Bottom - $mainFrame.Top
+    $draw.CopyFromScreen(($mainFrame.Left + 6), ($mainFrame.Top + 6), ($mainFrame.Left - $Area.Left + 6),
+      ($mainFrame.Top - $Area.Top + 6), [System.Drawing.Size]::new(($width - 12), ($height - 12)))
+    $stripRight = $railFrame.Left -ge $mainFrame.Right
+    $stripX = if ($stripRight) { $railFrame.Left } else { $railFrame.Right - 43 }
+    $draw.CopyFromScreen($stripX, ($railFrame.Top + 5), ($stripX - $Area.Left), ($railFrame.Top - $Area.Top + 5),
+      [System.Drawing.Size]::new(43, 25))
+    $bitmap.Save((Join-Path $env:RUNNER_TEMP ("windows-drag-{0:00}.png" -f $Number)), [System.Drawing.Imaging.ImageFormat]::Png)
+  } finally {
+    $draw.Dispose()
+    $bitmap.Dispose()
+  }
+}
+
+function Verify-DesktopDrag($Window, $Rail) {
+  $area = [System.Windows.Forms.Screen]::FromHandle([IntPtr]$Window.Current.NativeWindowHandle).WorkingArea
+  $original = Client-Bounds $Window
+  $direction = if ($area.Right - $original.Right -gt 170) { 1 } else { -1 }
+  $grab = Start-TitleDrag $Window
+  try {
+    $samples = 0
+    for ($i = 1; $i -le 10; $i++) {
+      $null = [ShimmerMouse]::SetCursorPos(($grab.X + $direction * $i * 11), ($grab.Y + $i))
+      Start-Sleep -Milliseconds 48
+      $box = Client-Bounds $Window
+      $strip = Client-Bounds $Rail
+      $gap = [Math]::Min([Math]::Abs($box.Left - $strip.Right), [Math]::Abs($box.Right - $strip.Left))
+      if ($gap -gt 1) { throw "Edge strip detached by $gap pixels during a held drag" }
+      if ([Math]::Abs($box.Left - $original.Left) -ge $i * 8) { $samples++ }
+      if ($box.Left -ge $area.Left -and $box.Right -le $area.Right -and $box.Top -ge $area.Top -and $box.Bottom -le $area.Bottom) {
+        Save-DragFrame $Window $Rail $area $i
+      }
+    }
+    if ($samples -lt 8) { throw "Main window did not follow at enough drag samples: $samples / 10" }
+  } finally { [ShimmerMouse]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero) }
+  Write-Host "The title strip shared the edge at every sampled drag position before releasing the mouse."
+}
+
+function Verify-ScreenDock($Window, $Side) {
+  $area = [System.Windows.Forms.Screen]::FromHandle([IntPtr]$Window.Current.NativeWindowHandle).WorkingArea
+  $start = Client-Bounds $Window
+  $grab = Start-TitleDrag $Window
+  $targetX = $grab.X
+  $targetY = $grab.Y
+  switch ($Side) {
+    'left' { $targetX += $area.Left - $start.Left }
+    'right' { $targetX += $area.Right - $start.Right }
+    'top' { $targetY += $area.Top - $start.Top }
+  }
+  try {
+    for ($i = 1; $i -le 12; $i++) {
+      $null = [ShimmerMouse]::SetCursorPos([int]($grab.X + ($targetX - $grab.X) * $i / 12),
+        [int]($grab.Y + ($targetY - $grab.Y) * $i / 12))
+      Start-Sleep -Milliseconds 45
+    }
+  } finally { [ShimmerMouse]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero) }
+  Start-Sleep -Milliseconds 150
+  $arrived = Client-Bounds $Window
+  $onScreen = switch ($Side) {
+    'left' { $arrived.Right - $area.Left }
+    'right' { $area.Right - $arrived.Left }
+    'top' { $arrived.Bottom - $area.Top }
+  }
+  if ($onScreen -lt 100) { throw "$Side hid immediately, before the dwell timer" }
+  $null = Wait-For "$Side dock" {
+    $bounds = Client-Bounds $Window
+    $remaining = switch ($Side) {
+      'left' { $bounds.Right - $area.Left }
+      'right' { $area.Right - $bounds.Left }
+      'top' { $bounds.Bottom - $area.Top }
+    }
+    $remaining -ge 7 -and $remaining -le 20
+  }
+  $peek = Client-Bounds $Window
+  $peekX = [int](($peek.Left + $peek.Right) / 2)
+  $peekY = [int](($peek.Top + $peek.Bottom) / 2)
+  if ($Side -eq 'left') { $peekX = $area.Left + 5 }
+  if ($Side -eq 'right') { $peekX = $area.Right - 5 }
+  if ($Side -eq 'top') { $peekY = $area.Top + 5 }
+  $null = [ShimmerMouse]::SetCursorPos($peekX, $peekY)
+  Start-Sleep -Milliseconds 80
+  $null = [ShimmerMouse]::SetCursorPos(($peekX + [int]($Side -eq 'top')), ($peekY + [int]($Side -ne 'top')))
+  $null = Wait-For "$Side hover recovery" {
+    $bounds = Client-Bounds $Window
+    [Math]::Abs($bounds.Left - $arrived.Left) -le 16 -and [Math]::Abs($bounds.Top - $arrived.Top) -le 16
+  }
+  Write-Host "The $Side edge preserved a dwell period, left a visible handle, and restored on hover."
 }
 
 $app = Join-Path $env:ProgramFiles '闪念\shimmer.exe'
@@ -159,7 +282,17 @@ try {
   $null = Element $float "A note survives a restart"
   Write-Host "The edge strip showed both saved cards while the floating window kept the selected note."
   Click $float "收回浮贴"
-  Click $main "取消贴边"
+  Verify-DesktopDrag $main $edge
+  Verify-ScreenDock $main 'left'
+  Verify-ScreenDock $main 'right'
+  Verify-ScreenDock $main 'top'
+  $open = Element $edge "打开贴边卡片 Shimmer Windows memo"
+  $rect = $open.Current.BoundingRectangle
+  $null = [ShimmerMouse]::SetCursorPos([int]($rect.Left + $rect.Width / 2), [int]($rect.Top + $rect.Height / 2))
+  Start-Sleep -Milliseconds 370
+  Click $edge "取消贴边：Shimmer Windows memo"
+  $null = Element $main "贴边"
+  Write-Host "The edge strip removed a pin through its hover close control."
   Write-Host "The installed app opened independent edge and floating windows and recovered saved cards after restart."
 } finally {
   if (!$process.HasExited) {

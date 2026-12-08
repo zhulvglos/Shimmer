@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { ReminderCalendar } from "./ReminderCalendar";
 import { Chevron, FigIcon } from "./App";
 import { cardTitle, type CardKind, type LocalCard, type MemoLine } from "./cardStore";
 
@@ -111,7 +112,7 @@ function CardRow({ card, kind, open, onToggle, save, pin, unpin, float, floats, 
   const stored = useRef(!!card);
   const [reveal, setReveal] = useState(false);
   const [reminderOpen, setReminderOpen] = useState(false);
-  const start = useRef<{ x: number; y: number } | null>(null);
+  const start = useRef<{ x: number; y: number; id: number; dragging: boolean } | null>(null);
   const suppressClick = useRef(false);
   const trashed = !!card?.deletedAt;
   const memo = kind === "memos";
@@ -131,7 +132,7 @@ function CardRow({ card, kind, open, onToggle, save, pin, unpin, float, floats, 
     const next = { ...current, ...changes, updatedAt: edit ? Date.now() : current.updatedAt };
     working.current = next;
     setDraft(next);
-    if (!stored.current && !next.title.trim() && !next.body && !next.lines.some((line) => line.text.trim())) return false;
+    if (!stored.current && !next.title.trim() && !next.body && !next.reminderAt && !next.lines.some((line) => line.text.trim())) return false;
     const success = save({ ...next, favorite: card?.favorite ?? next.favorite });
     stored.current ||= success;
     setResult(success ? "saved" : "error");
@@ -143,6 +144,19 @@ function CardRow({ card, kind, open, onToggle, save, pin, unpin, float, floats, 
     if (reveal) { setReveal(false); return; }
     if (result !== "error" || write({}, false)) onToggle();
   };
+  const finishSwipe = (event: React.PointerEvent<HTMLElement>, canceled = false) => {
+    const gesture = start.current;
+    if (!gesture || gesture.id !== event.pointerId) return;
+    start.current = null;
+    if (!gesture.dragging) return;
+    const distance = (reveal ? -76 : 0) + event.clientX - gesture.x;
+    event.currentTarget.classList.remove("is-swiping");
+    event.currentTarget.style.removeProperty("--swipe-offset");
+    if (!canceled) {
+      suppressClick.current = true;
+      setReveal(distance < -38);
+    }
+  };
   const hasMeta = !memo || total > 0 || row.reminderAt || trashed || (open && !fresh);
   return <div className="card-swipe">
     {remove && !open && <button type="button" tabIndex={reveal ? 0 : -1} aria-hidden={!reveal} className="card-swipe-delete" onClick={() => { setReveal(false); remove(); }}>
@@ -151,16 +165,32 @@ function CardRow({ card, kind, open, onToggle, save, pin, unpin, float, floats, 
     <article className={`tcard local-card-editor stable-card${open ? " open" : ""}${reveal && !open ? " revealing" : ""}`}
       onPointerDown={(event) => {
         suppressClick.current = false;
-        if (!open && remove && event.button === 0) start.current = { x: event.clientX, y: event.clientY };
-      }} onPointerUp={(event) => {
-        if (!start.current) return;
-        const dx = event.clientX - start.current.x;
-        const dy = event.clientY - start.current.y;
-        start.current = null;
-        if (Math.abs(dx) < 26 || Math.abs(dx) < Math.abs(dy)) return;
-        suppressClick.current = true;
-        setReveal(dx < 0);
-      }} onPointerCancel={() => { start.current = null; }}
+        if (!open && remove && event.button === 0 && event.isPrimary) {
+          start.current = { x: event.clientX, y: event.clientY, id: event.pointerId, dragging: false };
+        }
+      }} onPointerMove={(event) => {
+        const gesture = start.current;
+        if (!gesture || gesture.id !== event.pointerId) return;
+        const dx = event.clientX - gesture.x;
+        const dy = event.clientY - gesture.y;
+        if (!gesture.dragging) {
+          if (Math.abs(dy) >= 7 && Math.abs(dy) > Math.abs(dx)) { start.current = null; return; }
+          if (Math.abs(dx) < 6 || Math.abs(dx) <= Math.abs(dy) || (!reveal && dx > 0)) return;
+          gesture.dragging = true;
+          event.currentTarget.setPointerCapture(event.pointerId);
+          event.currentTarget.classList.add("is-swiping");
+        }
+        const offset = Math.max(-76, Math.min(0, (reveal ? -76 : 0) + dx));
+        event.currentTarget.style.setProperty("--swipe-offset", `${offset}px`);
+      }} onPointerUp={finishSwipe} onPointerCancel={(event) => finishSwipe(event, true)}
+      onLostPointerCapture={(event) => finishSwipe(event, true)}
+      onClickCapture={(event) => {
+        if (event.detail > 0 && suppressClick.current) {
+          suppressClick.current = false;
+          event.preventDefault();
+          event.stopPropagation();
+        }
+      }}
       onKeyDown={(event) => {
         if (open && !trashed && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
           event.preventDefault();
@@ -211,16 +241,8 @@ function CardRow({ card, kind, open, onToggle, save, pin, unpin, float, floats, 
       {open && <div className="tcard-detail">
         {memo && <div className="edmeta">{trashed ? "回收站 · " : ""}{fresh ? "新建便签 · 写完自动保存" : `上次修改 ${modifiedDate.format(row.updatedAt)}`}
           {row.reminderAt && !trashed && ` · 提醒 ${modifiedDate.format(row.reminderAt)}`}</div>}
-        {reminderOpen && !trashed && <form className="card-reminder" onSubmit={(event) => {
-          event.preventDefault();
-          const value = new FormData(event.currentTarget).get("reminder");
-          const timestamp = typeof value === "string" ? new Date(value).getTime() : NaN;
-          if (Number.isFinite(timestamp)) { write({ reminderAt: timestamp }); setReminderOpen(false); }
-        }}>
-          <label>提醒时间 <input type="datetime-local" name="reminder" required defaultValue={row.reminderAt ? new Date(row.reminderAt - new Date(row.reminderAt).getTimezoneOffset() * 60000).toISOString().slice(0, 16) : ""} /></label>
-          <button type="submit" className="btn-primary">保存时间</button>
-          {row.reminderAt && <button type="button" className="btn-ghost" onClick={() => { write({ reminderAt: undefined }); setReminderOpen(false); }}>取消提醒</button>}
-        </form>}
+        {reminderOpen && !trashed && <ReminderCalendar timestamp={row.reminderAt} close={() => setReminderOpen(false)}
+          save={(timestamp) => { if (write({ reminderAt: timestamp })) setReminderOpen(false); }} />}
         {memo ? <CardLines lines={row.lines} update={(lines) => write({ lines })} readOnly={trashed} /> : trashed ?
           <div className="innercard docarea trashed-note">{noteText(row.body)}</div> : <>
           <Suspense fallback={<p className="empty-card">正在打开笔记…</p>}><NoteBody initial={row.body} update={(body) => write({ body })} /></Suspense>

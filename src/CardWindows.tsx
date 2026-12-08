@@ -2,11 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import { emitTo, TauriEvent } from "@tauri-apps/api/event";
 import { WebviewWindow, getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
-import { currentMonitor, getCurrentWindow, LogicalPosition, PhysicalPosition } from "@tauri-apps/api/window";
+import { currentMonitor, getCurrentWindow, LogicalPosition } from "@tauri-apps/api/window";
 import type { UnlistenFn } from "@tauri-apps/api/event";
+import { clearAttachedStrip, isMovingWindow, positionAttachedWindows, revealDockedWindow, setAttachedStrip, widthOfStrip } from "./DesktopDock";
 import { cardTitle, type LocalCard } from "./cardStore";
 
-const edgeWidth = 154;
+const edgeWidth = widthOfStrip;
 const edgeHeight = 296;
 type OverlayAction = { label: string; id?: string };
 type Snapshot = { cards: LocalCard[]; theme: string | null; fontSize: string | null };
@@ -31,7 +32,7 @@ async function windowOrigin() {
   return { position, size, scale, area, left, visible: await win.isVisible() && !await win.isMinimized() };
 }
 
-export function useCardWindows(key: string, cards: LocalCard[], enabled: boolean, jump: (id: string) => void, showError: (message: string) => void) {
+export function useCardWindows(key: string, cards: LocalCard[], enabled: boolean, jump: (id: string) => void, unpin: (id: string) => void, showError: (message: string) => void) {
   const [floats, setFloats] = useState<string[]>([]);
   const windows = useRef(new Map<string, Overlay>());
   const latest = useRef(cards);
@@ -45,6 +46,7 @@ export function useCardWindows(key: string, cards: LocalCard[], enabled: boolean
     if (!item) return;
     window.clearTimeout(item.timer);
     windows.current.delete(label);
+    clearAttachedStrip(label);
     void item.win.close().catch(() => {});
   };
   const closeFloat = (id: string) => {
@@ -99,6 +101,8 @@ export function useCardWindows(key: string, cards: LocalCard[], enabled: boolean
 
   const onJump = useRef(jump);
   onJump.current = jump;
+  const onUnpin = useRef(unpin);
+  onUnpin.current = unpin;
   useEffect(() => {
     if (!isTauri()) return;
     const main = getCurrentWebviewWindow();
@@ -112,6 +116,7 @@ export function useCardWindows(key: string, cards: LocalCard[], enabled: boolean
         if (!enabled || !overlay || overlay.painted) return;
         overlay.painted = true;
         window.clearTimeout(overlay.timer);
+        if (overlay.kind === "edge") window.dispatchEvent(new Event("shimmer-edge-ready"));
         if (overlay.kind === "float") void overlay.win.show().catch(() => {
           if (overlay.id) closeFloat(overlay.id);
           showError("无法显示浮贴");
@@ -120,7 +125,13 @@ export function useCardWindows(key: string, cards: LocalCard[], enabled: boolean
       main.listen<OverlayAction>("shimmer-card-jump", ({ payload }) => {
         if (!windows.current.has(payload.label) || !enabled || !payload.id) return;
         onJump.current(payload.id);
-        void main.unminimize().then(() => main.show()).then(() => main.setFocus()).catch(() => {});
+        void revealDockedWindow().then(() => main.unminimize()).then(() => main.show()).then(() => main.setFocus()).catch(() => {});
+      }),
+      main.listen<OverlayAction>("shimmer-edge-unpin", ({ payload }) => {
+        if (enabled && windows.current.get(payload.label)?.kind === "edge" && payload.id &&
+            latest.current.some((card) => card.id === payload.id && card.pinned && !card.deletedAt)) {
+          onUnpin.current(payload.id);
+        }
       }),
       main.listen<OverlayAction>("shimmer-card-close", ({ payload }) => {
         const overlay = windows.current.get(payload.label);
@@ -135,39 +146,64 @@ export function useCardWindows(key: string, cards: LocalCard[], enabled: boolean
     if (!enabled || !hasPins || !isTauri()) return;
     let live = true;
     let busy = false;
-    let edge: WebviewWindow | undefined;
-    let timer: number | undefined;
-    const follow = async () => {
-      if (!edge || !windows.current.get(edge.label)?.painted || busy) return;
-      busy = true;
-      try {
-        const { position, size, scale, area, left, visible } = await windowOrigin();
-        if (!live || !edge) return;
-        if (!visible) { await edge.hide(); return; }
-        const idealX = left ? position.x - edgeWidth * scale : position.x + size.width;
-        const minX = area?.position.x ?? idealX;
-        const maxX = area ? minX + area.size.width - edgeWidth * scale : idealX;
-        const x = Math.max(minX, Math.min(idealX, maxX));
-        const minY = area?.position.y ?? position.y;
-        const maxY = area ? minY + area.size.height - edgeHeight * scale : position.y + 130 * scale;
-        const y = Math.max(minY, Math.min(position.y + 112 * scale, maxY));
-        await edge.setPosition(new PhysicalPosition(x, y));
-        await emitTo(edge.label, "shimmer-edge-side", left);
-        await edge.show();
-      } catch {
-        // The user can still open the saved card from the main list.
-      } finally { busy = false; }
-    };
-    edge = new WebviewWindow(`shimmer-edge-${crypto.randomUUID()}`, {
+    let pending = false;
+    let showing = false;
+    let orientation: boolean | undefined;
+    let visibilityCheck = 0;
+    const edge = new WebviewWindow(`shimmer-edge-${crypto.randomUUID()}`, {
       url: "index.html?cardWindow=edge", title: "闪念贴边条", width: edgeWidth, height: edgeHeight,
       decorations: false, transparent: true, shadow: false, alwaysOnTop: true, skipTaskbar: true, visible: false, focus: false, resizable: false,
     });
     register(edge, "edge");
-    timer = window.setInterval(follow, 200);
+    const follow = async () => {
+      if (!live || !windows.current.get(edge.label)?.painted) return;
+      if (busy) { pending = true; return; }
+      const hidden = !!document.documentElement.dataset.dockedEdge;
+      if (isMovingWindow() && !hidden) return;
+      busy = true;
+      try {
+        const { left, visible } = await windowOrigin();
+        if (!live) return;
+        if (!visible || hidden || document.documentElement.dataset.dockedEdge) {
+          clearAttachedStrip(edge.label);
+          if (showing) await edge.hide();
+          showing = false;
+          return;
+        }
+        if (isMovingWindow()) return;
+        setAttachedStrip(edge.label, left);
+        if (orientation !== left) {
+          await emitTo(edge.label, "shimmer-edge-side", left);
+          orientation = left;
+        }
+        await positionAttachedWindows();
+        if (live && !showing) { await edge.show(); showing = true; }
+      } catch {
+        // Keep the saved pinned cards available in the main list if the native window is unavailable.
+      } finally {
+        busy = false;
+        if (pending) { pending = false; void follow(); }
+      }
+    };
+    const updateVisibility = () => {
+      void follow();
+      window.clearTimeout(visibilityCheck);
+      visibilityCheck = window.setTimeout(follow, 120);
+    };
+    const main = getCurrentWindow();
+    const listeners = [
+      main.onMoved(follow), main.onResized(follow), main.onScaleChanged(follow), main.onFocusChanged(updateVisibility),
+    ];
+    const events = ["shimmer-edge-ready", "shimmer-drag-end", "shimmer-dock-change"];
+    for (const event of events) window.addEventListener(event, follow);
+    document.addEventListener("visibilitychange", updateVisibility);
     return () => {
       live = false;
-      window.clearInterval(timer);
-      if (edge) dispose(edge.label);
+      window.clearTimeout(visibilityCheck);
+      for (const event of events) window.removeEventListener(event, follow);
+      document.removeEventListener("visibilitychange", updateVisibility);
+      for (const listener of listeners) void listener.then((remove) => remove()).catch(() => {});
+      dispose(edge.label);
     };
   }, [key, hasPins, enabled, showError]);
 
@@ -254,23 +290,27 @@ function CardFloat({ card, close, jump, index = 0 }: { card: LocalCard; close: (
   </article>;
 }
 
-function EdgeCards({ cards, left, jump }: { cards: LocalCard[]; left: boolean; jump: (id: string) => void }) {
+function EdgeCards({ cards, left, jump, unpin }: { cards: LocalCard[]; left: boolean; jump: (id: string) => void; unpin: (id: string) => void }) {
   return <div className={`card-edge-list${left ? " left" : ""}`}>
     {cards.filter((card) => card.pinned && !card.deletedAt).map((card) => {
       const title = cardTitle(card);
       const chars = Array.from(title);
-      return <button type="button" key={card.id} title={title} aria-label={`打开贴边卡片 ${title}`} onClick={() => jump(card.id)}>
-        <span className="edge-short">{chars.length > 3 ? `${chars.slice(0, 3).join("")}…` : title}</span>
-        <span className="edge-full">{title}</span>
-      </button>;
+      return <div className="edge-tab" key={card.id}>
+        <button type="button" className="edge-open" title={`贴边 · ${title}（悬停看全名，点一下在主界面打开这张卡）`}
+          aria-label={`打开贴边卡片 ${title}`} onClick={() => jump(card.id)}>
+          <span className="edge-short">{chars.length > 3 ? `${chars.slice(0, 3).join("")}…` : title}</span>
+          <span className="edge-full">{title}</span>
+        </button>
+        <button type="button" className="edge-unpin" title="取消贴边" aria-label={`取消贴边：${title}`} onClick={() => unpin(card.id)}>×</button>
+      </div>;
     })}
   </div>;
 }
 
-export function BrowserCardWindows({ cards, floats, close, jump }: { cards: LocalCard[]; floats: string[]; close: (id: string) => void; jump: (id: string) => void }) {
+export function BrowserCardWindows({ cards, floats, close, jump, unpin }: { cards: LocalCard[]; floats: string[]; close: (id: string) => void; jump: (id: string) => void; unpin: (id: string) => void }) {
   if (isTauri()) return null;
   return <>
-    <EdgeCards cards={cards} left={false} jump={jump} />
+    <EdgeCards cards={cards} left={true} jump={jump} unpin={unpin} />
     {floats.map((id, index) => {
       const card = cards.find((entry) => entry.id === id && !entry.deletedAt);
       return card && <CardFloat key={id} card={card} close={() => close(id)} jump={() => jump(id)} index={index} />;
@@ -314,7 +354,8 @@ export function CardWindow({ kind }: { kind: "edge" | "float" }) {
   }, [label, snapshot]);
   const jump = (id: string) => { void emitTo("main", "shimmer-card-jump", { label, id }); };
   if (!snapshot) return null;
-  if (kind === "edge") return <EdgeCards cards={snapshot.cards} left={left} jump={jump} />;
+  if (kind === "edge") return <EdgeCards cards={snapshot.cards} left={left} jump={jump}
+    unpin={(id) => { void emitTo("main", "shimmer-edge-unpin", { label, id }); }} />;
   const card = snapshot.cards[0];
   return <CardFloat card={card} close={() => { void emitTo("main", "shimmer-card-close", { label }); }} jump={() => jump(card.id)} />;
 }

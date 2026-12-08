@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import "./styles/themes.css";
-import { getAllWindows, getCurrentWindow, LogicalPosition } from "@tauri-apps/api/window";
+import { getAllWindows, getCurrentWindow } from "@tauri-apps/api/window";
 import { TrayIcon } from "@tauri-apps/api/tray";
 import { Menu } from "@tauri-apps/api/menu";
 import { Image as TauriImage } from "@tauri-apps/api/image";
@@ -12,6 +12,7 @@ import { SettingsPage } from "./SettingsPage";
 import { CardsPane } from "./LocalCards";
 import { INTEREST_NEWS, MODEL_NEWS } from "./demoNews";
 import { RecordingPreview, useRecordingPreview } from "./RecordingPreview";
+import { beginWindowDrag, isMovingWindow, revealDockedWindow } from "./DesktopDock";
 import { BrowserCardWindows, useCardWindows } from "./CardWindows";
 import { cardStorageKey, changeCard, removeTrashedCards, useLocalCards, type LocalCard } from "./cardStore";
 import { AvatarCrop } from "./AvatarCrop";
@@ -1732,36 +1733,6 @@ function TabContent({
 }
 
 /* ---------- 主应用 ---------- */
-/* ---------- 手动拖动窗口 ---------- */
-/* startDragging / data-tauri-drag-region 在用户 Windows 上不生效，
-   改用手动拖动：按下记下窗口位置与鼠标屏坐标，移动时按差值调窗口位置。
-   用 LogicalPosition + scaleFactor 处理高分屏缩放。 */
-async function beginManualDrag(e: React.MouseEvent) {
-  if (!isTauri() || e.button !== 0 || (e.target as HTMLElement).closest("button, input, select, textarea, a")) return;
-  const win = getCurrentWindow();
-  try {
-    const scale = await win.scaleFactor();
-    const pos = await win.outerPosition();
-    const startX = pos.x / scale;
-    const startY = pos.y / scale;
-    const startMouseX = e.screenX;
-    const startMouseY = e.screenY;
-    const onMove = (ev: MouseEvent) => {
-      const nx = startX + (ev.screenX - startMouseX);
-      const ny = startY + (ev.screenY - startMouseY);
-      win.setPosition(new LogicalPosition(nx, ny)).catch(() => {});
-    };
-    const onUp = () => {
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
-    };
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
-  } catch {
-    // 手动拖动也起不来时不做任何事，窗口留在原地。
-  }
-}
-
 export default function App() {
   const [theme, setTheme] = useStored("shimmer.theme", "starlit_purple_blue");
   const [fontSize, setFontSize] = useStored("shimmer.fontSize", "standard");
@@ -1819,6 +1790,7 @@ export default function App() {
       try {
         const win = getCurrentWindow();
         const showWin = async () => {
+          await revealDockedWindow();
           await win.show().catch(() => {});
           await win.setFocus().catch(() => {});
         };
@@ -2131,7 +2103,7 @@ export default function App() {
     setSettingsOpen(false);
     setSelectedCard(id);
   };
-  const { floats, toggleFloat, closeFloat } = useCardWindows(cardsKey, cards, boot === null, jumpToCard, showToast);
+  const { floats, toggleFloat, closeFloat } = useCardWindows(cardsKey, cards, boot === null, jumpToCard, (id) => toggleCardPin(id), showToast);
 
   const saveCard = (card: LocalCard) => {
     try {
@@ -2252,7 +2224,7 @@ export default function App() {
       {(boot === null || showingLoginResult) && (
       <header
         className="titlebar"
-        onMouseDown={beginManualDrag}
+        onPointerDown={beginWindowDrag}
       >
         <div className="brand">
           <BrandLogo size={30} />
@@ -2345,7 +2317,7 @@ export default function App() {
       {boot !== null && !showingLoginResult ? (
         <main
           className="content-stage boot-stage"
-          onMouseDown={beginManualDrag}
+          onPointerDown={beginWindowDrag}
         >
           <BootFlow
             boot={boot}
@@ -2409,7 +2381,6 @@ export default function App() {
                 onSpeaker={setSpeaker}
                 recFolder={recFolder}
                 onRecFolder={setRecFolder}
-                onClose={() => setSettingsOpen(false)}
                 showToast={showToast}
               />
             ) : null}
@@ -2451,9 +2422,13 @@ export default function App() {
             onLogout={() => setDialog("logout")}
             onLogoutAccount={() => setDialog("logoutAccount")}
           />
-          {boot === null && <BrowserCardWindows cards={cards} floats={floats} close={closeFloat} jump={jumpToCard} />}
+          {boot === null && <BrowserCardWindows cards={cards} floats={floats} close={closeFloat} jump={jumpToCard} unpin={toggleCardPin} />}
         </>
       )}
+
+      <button className="dock-peek" type="button" aria-label="展开闪念"
+        onPointerMove={() => { if (!isMovingWindow()) void revealDockedWindow(); }}
+        onClick={() => void revealDockedWindow()} />
 
       {toast && (
         <div key={toast.id} className="toast">

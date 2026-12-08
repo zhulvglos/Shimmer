@@ -48,7 +48,7 @@ function adjacentMonitor(side: Side, monitor: Monitor, monitors: Monitor[], span
   });
 }
 
-async function dockNearEdge(): Promise<Dock | undefined> {
+async function dockNearEdge(preferred: Side): Promise<Dock | undefined> {
   const win = getCurrentWindow();
   const [monitor, monitors, outer, client, size, maximized] = await Promise.all([
     currentMonitor(), availableMonitors(), win.outerPosition(), win.innerPosition(), win.innerSize(), win.isMaximized(),
@@ -66,14 +66,18 @@ async function dockNearEdge(): Promise<Dock | undefined> {
   const homeY = Math.max(position.y, Math.min(client.y, bottom - size.height)) - dy;
   const enoughVisible = client.x + size.width > position.x && client.x < right && client.y + size.height > position.y && client.y < bottom;
 
-  if (enoughVisible && client.x <= position.x + tolerance && !adjacentMonitor("left", monitor, monitors, client.y, client.y + size.height)) {
-    return { side: "left", home: [position.x - dx, homeY], hidden: [position.x + peek - size.width - dx, homeY] };
-  }
-  if (enoughVisible && client.x + size.width >= right - tolerance && !adjacentMonitor("right", monitor, monitors, client.y, client.y + size.height)) {
-    return { side: "right", home: [right - size.width - dx, homeY], hidden: [right - peek - dx, homeY] };
-  }
-  if (enoughVisible && client.y <= position.y + tolerance && !adjacentMonitor("top", monitor, monitors, client.x, client.x + size.width)) {
-    return { side: "top", home: [homeX, position.y - dy], hidden: [homeX, position.y + peek - size.height - dy] };
+  if (!enoughVisible) return;
+  const positions: Record<Side, [boolean, Point, Point]> = {
+    left: [client.x <= position.x + tolerance, [position.x - dx, homeY], [position.x + peek - size.width - dx, homeY]],
+    right: [client.x + size.width >= right - tolerance, [right - size.width - dx, homeY], [right - peek - dx, homeY]],
+    top: [client.y <= position.y + tolerance, [homeX, position.y - dy], [homeX, position.y + peek - size.height - dy]],
+  };
+  const sides: Side[] = ["left", "right", "top"];
+  for (const side of [preferred, ...sides.filter((entry) => entry !== preferred)]) {
+    const [touches, home, hidden] = positions[side];
+    const along = side === "top" ? client.x : client.y;
+    const span = side === "top" ? size.width : size.height;
+    if (touches && !adjacentMonitor(side, monitor, monitors, along, along + span)) return { side, home, hidden };
   }
 }
 
@@ -119,10 +123,10 @@ export async function revealDockedWindow() {
   await transition;
 }
 
-function scheduleDock() {
+function scheduleDock(preferred: Side) {
   window.clearTimeout(timeout);
   timeout = window.setTimeout(() => {
-    void dockNearEdge().then(async (candidate) => {
+    void dockNearEdge(preferred).then(async (candidate) => {
       const win = getCurrentWindow();
       if (!candidate || !await win.isVisible() || await win.isMinimized() || moving) return;
       dock = candidate;
@@ -187,7 +191,11 @@ export function beginWindowDrag(event: ReactPointerEvent<HTMLElement>) {
       if (sent && ev.type === "pointerup") await moveNative();
     }).catch(() => {}).finally(() => {
       moving = false;
-      if (sent && ev.type === "pointerup" && windows()) scheduleDock();
+      if (sent && ev.type === "pointerup" && windows()) {
+        const dx = ev.screenX - screenX;
+        const dy = ev.screenY - screenY;
+        scheduleDock(-dy > Math.abs(dx) ? "top" : dx < 0 ? "left" : "right");
+      }
       window.dispatchEvent(new Event("shimmer-drag-end"));
     });
   };

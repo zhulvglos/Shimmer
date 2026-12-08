@@ -15,12 +15,12 @@ import {
 import type { DeviceOpt, OnlineEngine } from "./App";
 
 const THEMES: { id: string; label: string }[] = [
-  { id: "starlit_purple_blue", label: "星暮紫蓝" },
   { id: "warm_apricot", label: "暖杏色" },
   { id: "mint_morning", label: "薄荷晨露" },
   { id: "new_leaf", label: "青芽" },
   { id: "coral", label: "珊瑚" },
   { id: "lilac_mist", label: "丁香雾" },
+  { id: "starlit_purple_blue", label: "星暮紫蓝" },
 ];
 
 const FONT_SIZES: { id: string; label: string }[] = [
@@ -236,6 +236,7 @@ export function SettingsPage({
               >
                 <span className="theme-swatch" data-theme-swatch={t.id} />
                 <span className="theme-label">{t.label}</span>
+                <span className="theme-code">{t.id === "starlit_purple_blue" ? "star_dusk" : t.id}</span>
                 <span className="theme-check" aria-hidden="true">{theme === t.id ? "✓" : ""}</span>
               </button>
             ))}
@@ -389,7 +390,7 @@ export function SettingsPage({
           panel="recFolder" expanded={expanded.includes("recFolder")}
           onToggle={() => toggle("recFolder")}
         >
-          <div className="recfolder-current">当前路径 {recFolder}</div>
+          <p className="recfolder-current">当前路径<strong>{recFolder}</strong></p>
           {editingFolder ? (
             <div className="recfolder-edit">
               <input
@@ -412,7 +413,7 @@ export function SettingsPage({
               </button>
             </div>
           ) : (
-            <div className="engine-actions">
+            <div className="recfolder-actions">
               <button
                 type="button"
                 className="btn-ghost"
@@ -451,13 +452,14 @@ export function SettingsPage({
           <div className={`engine-card${engineDefault === "online" ? " selected" : ""}`}>
             <div className="engine-head">
               <span className="engine-title">在线语音识别</span>
-              <span className="engine-badge">当前模型：doubao-asr-2.0</span>
+              <span className="engine-badge">当前模型：{onlineAsr.modelId}</span>
             </div>
             <p className="engine-note">选在线会上传录音。</p>
             <label className="engine-field">
               <span>API 地址</span>
               <input
                 type="text"
+                placeholder="在此填入接口地址"
                 value={onlineAsr.apiUrl}
                 onChange={(e) => onOnlineAsr({ ...onlineAsr, apiUrl: e.target.value })}
               />
@@ -541,13 +543,14 @@ export function SettingsPage({
           <div className="engine-card selected">
             <div className="engine-head">
               <span className="engine-title">在线大模型</span>
-              <span className="engine-badge">当前模型：doubao-seed-1.6</span>
+              <span className="engine-badge">当前模型：{summary.modelId}</span>
             </div>
             <p className="engine-note">只用在线，不接本地。</p>
             <label className="engine-field">
               <span>API 地址</span>
               <input
                 type="text"
+                placeholder="在此填入接口地址"
                 value={summary.apiUrl}
                 onChange={(e) => onSummary({ ...summary, apiUrl: e.target.value })}
               />

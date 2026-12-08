@@ -1862,12 +1862,12 @@ export default function App() {
     "local",
   );
   const [onlineAsr, setOnlineAsr] = useStored<OnlineEngine>("shimmer.onlineAsr", {
-    apiUrl: "https://ark.cn-beijing.volces.com/api/v3/audio",
+    apiUrl: "",
     modelId: "doubao-asr-2.0",
     apiKey: "",
   });
   const [summary, setSummary] = useStored<OnlineEngine>("shimmer.summary", {
-    apiUrl: "https://ark.cn-beijing.volces.com/api/v3/chat",
+    apiUrl: "",
     modelId: "doubao-seed-1.6",
     apiKey: "",
   });

@@ -12,6 +12,9 @@ on:
       upgrade_from_run:
         description: Previous successful build run ID for an in-place upgrade check
         type: string
+      verify_artifact_run:
+        description: Existing installer run ID for Windows accessibility verification
+        type: string
 
 permissions:
   contents: read
@@ -19,6 +22,7 @@ permissions:
 
 jobs:
   build-windows:
+    if: ${{ !inputs.verify_artifact_run }}
     runs-on: windows-latest
     steps:
       - name: Checkout
@@ -143,4 +147,31 @@ jobs:
         with:
           name: shimmer-windows-ui
           path: ${{ runner.temp }}/shimmer-ui-check/*.png
+          if-no-files-found: error
+
+  verify-installed-app:
+    if: ${{ inputs.verify_artifact_run }}
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the published MSI
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INSTALLER_RUN: ${{ inputs.verify_artifact_run }}
+        run: |
+          gh run download $env:INSTALLER_RUN --name shimmer-windows-msi --dir $env:RUNNER_TEMP/shimmer-msi
+          if ($LASTEXITCODE -ne 0) { throw "Could not download the Windows installer." }
+          $msi = Get-ChildItem $env:RUNNER_TEMP/shimmer-msi -Filter *.msi -File -Recurse | Select-Object -First 1
+          if (!$msi) { throw "No installer was found." }
+          $install = Start-Process msiexec.exe -ArgumentList "/i `"$($msi.FullName)`" /quiet /norestart" -Wait -PassThru
+          if ($install.ExitCode -notin @(0, 3010)) { throw "MSI installation failed with code $($install.ExitCode)." }
+      - name: Verify the installed app with Windows UI Automation
+        shell: powershell
+        run: ./scripts/verify-windows-uia.ps1
+      - name: Upload native window screenshots
+        uses: actions/upload-artifact@v4
+        with:
+          name: shimmer-windows-uia
+          path: ${{ runner.temp }}/windows-*.png
           if-no-files-found: error

@@ -1,0 +1,112 @@
+﻿$ErrorActionPreference = "Stop"
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms, System.Drawing
+
+function Wait-For($Label, $Probe) {
+  $deadline = (Get-Date).AddSeconds(15)
+  do {
+    try {
+      $value = & $Probe
+      if ($value) { return $value }
+    } catch { $lastError = $_.Exception.Message }
+    Start-Sleep -Milliseconds 250
+  } while ((Get-Date) -lt $deadline)
+  throw "Timed out waiting for $Label. Last error: $lastError"
+}
+
+function Element($Window, $Name) {
+  return Wait-For $Name {
+    if (!$Name.EndsWith('*')) {
+      $condition = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty, $Name)
+      return $Window.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
+    }
+    $condition = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Button)
+    $Window.FindAll([Windows.Automation.TreeScope]::Descendants, $condition) |
+      Where-Object { $_.Current.Name -like $Name } | Select-Object -First 1
+  }
+}
+
+function Click($Window, $Name) {
+  $node = Element $Window $Name
+  $pattern = $node.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)
+  $pattern.Invoke()
+}
+
+function Type-Text($Window, $Name, $Text) {
+  $node = Element $Window $Name
+  $node.SetFocus()
+  [System.Windows.Forms.SendKeys]::SendWait($Text)
+}
+
+function Window-Of($Process, $Title) {
+  return Wait-For $Title {
+    $condition = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ProcessIdProperty, $Process.Id)
+    [Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Children, $condition) |
+      Where-Object { $_.Current.Name -eq $Title } |
+      Select-Object -First 1
+  }
+}
+
+function Save-Screenshot($Window, $Name) {
+  $size = $Window.Current.BoundingRectangle
+  $bmp = New-Object System.Drawing.Bitmap ([int]$size.Width, [int]$size.Height)
+  try {
+    $graphics = [System.Drawing.Graphics]::FromImage($bmp)
+    try {
+      $graphics.CopyFromScreen([int]$size.X, [int]$size.Y, 0, 0, $bmp.Size)
+      $bmp.Save((Join-Path $env:RUNNER_TEMP "$Name.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+    } finally { $graphics.Dispose() }
+  } finally { $bmp.Dispose() }
+}
+
+$app = Join-Path $env:ProgramFiles '闪念\shimmer.exe'
+$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--force-renderer-accessibility'
+$env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $env:RUNNER_TEMP 'shimmer-uia-profile'
+$process = Start-Process -FilePath $app -PassThru
+try {
+  $main = Wait-For "Shimmer main window" {
+    $process.Refresh()
+    if ($process.MainWindowHandle -ne 0) {
+      [Windows.Automation.AutomationElement]::FromHandle($process.MainWindowHandle)
+    }
+  }
+  Click $main "数据存本地*"
+  Click $main "新建数据文件夹*"
+  Click $main "开始使用"
+  Type-Text $main "便签标题" "Shimmer Windows memo"
+  Type-Text $main "清单第 1 行" "Restart proof"
+  Click $main "贴边"
+  $edge = Window-Of $process '闪念贴边条'
+  Save-Screenshot $edge 'windows-edge'
+  Click $main "置顶浮贴"
+  $float = Window-Of $process '闪念浮贴'
+  Save-Screenshot $float 'windows-floating'
+  Click $float "收回浮贴"
+  Click $main "取消贴边"
+  Click $main "收起卡片"
+  Click $main "笔记"
+  Click $main "新建笔记"
+  Type-Text $main "笔记标题" "Shimmer Windows note"
+  Type-Text $main "笔记正文" "A note survives a restart"
+  Click $main "收起卡片"
+} finally {
+  if (!$process.HasExited) {
+    $null = $process.CloseMainWindow()
+    if (!$process.WaitForExit(5000)) { Stop-Process -Id $process.Id -Force }
+  }
+}
+
+$process = Start-Process -FilePath $app -PassThru
+try {
+  $main = Window-Of $process "闪念 Shimmer"
+  $note = Element $main "Shimmer Windows note*"
+  Click $main $note.Current.Name
+  $null = Element $main "笔记正文"
+  Click $main "便签"
+  $null = Element $main "Shimmer Windows memo*"
+  Write-Host "The installed app opened independent edge and floating windows and recovered saved cards after restart."
+} finally {
+  if (!$process.HasExited) {
+    $null = $process.CloseMainWindow()
+    if (!$process.WaitForExit(5000)) { Stop-Process -Id $process.Id -Force }
+  }
+}

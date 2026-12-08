@@ -1,6 +1,16 @@
 ﻿$ErrorActionPreference = "Stop"
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms, System.Drawing
 
+Add-Type @'
+using System.Runtime.InteropServices;
+public static class ShimmerMouse {
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint x, uint y, uint data, System.UIntPtr extraInfo);
+}
+'@
+$null = [ShimmerMouse]::SetProcessDPIAware()
+
 function Wait-For($Label, $Probe) {
   $deadline = (Get-Date).AddSeconds(15)
   do {
@@ -25,16 +35,28 @@ function Element($Window, $Name) {
   }
 }
 
+function Click-Node($Node) {
+  $rect = $Node.Current.BoundingRectangle
+  if ($rect.Width -le 0 -or $rect.Height -le 0) { throw "Control has no visible bounds: $($Node.Current.Name)" }
+  $x = [int]($rect.Left + $rect.Width / 2)
+  $y = [int]($rect.Top + $rect.Height / 2)
+  if (![ShimmerMouse]::SetCursorPos($x, $y)) { throw "Could not reach control at $x, $y" }
+  [ShimmerMouse]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+  Start-Sleep -Milliseconds 60
+  [ShimmerMouse]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+  Start-Sleep -Milliseconds 200
+}
+
 function Click($Window, $Name) {
-  $node = Element $Window $Name
-  $pattern = $node.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)
-  $pattern.Invoke()
+  Write-Host "Click: $Name"
+  Click-Node (Element $Window $Name)
 }
 
 function Type-Text($Window, $Name, $Text) {
-  $node = Element $Window $Name
-  $node.SetFocus()
+  Write-Host "Type: $Name"
+  Click-Node (Element $Window $Name)
   [System.Windows.Forms.SendKeys]::SendWait($Text)
+  Start-Sleep -Milliseconds 200
 }
 
 function Window-Of($Process, $Title) {

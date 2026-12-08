@@ -115,40 +115,6 @@ jobs:
           path: src-tauri/target/release/bundle/msi/*.msi
           if-no-files-found: error
 
-      - name: Verify card persistence and native windows
-        shell: pwsh
-        run: |
-          $app = Join-Path $env:ProgramFiles '闪念\shimmer.exe'
-          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9331'
-          $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $env:RUNNER_TEMP 'shimmer-webview2-check'
-
-          foreach ($phase in @('first-launch', 'after-restart')) {
-            $process = Start-Process -FilePath $app -PassThru
-            try {
-              if ($phase -eq 'after-restart') { node scripts/verify-windows.mjs --after-restart }
-              else { node scripts/verify-windows.mjs }
-              if ($LASTEXITCODE -ne 0) {
-                $flags = Get-CimInstance Win32_Process -Filter "ParentProcessId = $($process.Id)" |
-                  Where-Object { $_.Name -eq 'msedgewebview2.exe' } |
-                  ForEach-Object { $_.CommandLine -match '--remote-debugging-port=9331' }
-                Write-Host "WebView2 debugging arguments present: $flags"
-                throw "Installed app failed the Windows UI checks during $phase."
-              }
-            } finally {
-              if (!$process.HasExited) {
-                $null = $process.CloseMainWindow()
-                if (!$process.WaitForExit(5000)) { Stop-Process -Id $process.Id -Force }
-              }
-            }
-          }
-
-      - name: Upload Windows verification screenshots
-        uses: actions/upload-artifact@v4
-        with:
-          name: shimmer-windows-ui
-          path: ${{ runner.temp }}/shimmer-ui-check/*.png
-          if-no-files-found: error
-
   verify-installed-app:
     if: ${{ inputs.verify_artifact_run }}
     runs-on: windows-latest

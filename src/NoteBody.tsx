@@ -22,4 +22,3 @@ export default function NoteBody({ initial, update }: { initial: string; update:
     <EditorContent editor={editor} />
   </div>;
 }
-

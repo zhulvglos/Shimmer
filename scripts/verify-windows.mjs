@@ -5,6 +5,7 @@ import { setTimeout as delay } from "node:timers/promises";
 const output = process.env.RUNNER_TEMP + "/shimmer-ui-check";
 const tabsUrl = "http://127.0.0.1:9331/json/list";
 const sessions = [];
+let lastTargetStatus = "No response";
 
 async function waitFor(test, message) {
   const deadline = Date.now() + 15000;
@@ -19,16 +20,25 @@ async function waitFor(test, message) {
 async function targets() {
   try {
     const response = await fetch(tabsUrl, { signal: AbortSignal.timeout(1500) });
-    return response.ok ? await response.json() : [];
-  } catch {
+    if (!response.ok) { lastTargetStatus = `HTTP ${response.status}`; return []; }
+    const result = await response.json();
+    lastTargetStatus = JSON.stringify(result.map(({ type, url }) => ({ type, url })));
+    return result;
+  } catch (error) {
+    lastTargetStatus = error.cause?.code ?? error.message;
     return [];
   }
 }
 
 async function connect(marker) {
-  const target = await waitFor(async () => (await targets()).find((entry) =>
-    entry.type === "page" && (marker ? entry.url.includes(marker) : !entry.url.includes("cardWindow="))
-    && !entry.url.startsWith("about:")), `WebView2 target did not appear: ${marker ?? "main"}`);
+  let target;
+  try {
+    target = await waitFor(async () => (await targets()).find((entry) =>
+      entry.webSocketDebuggerUrl && (marker ? entry.url.includes(marker) : !entry.url.includes("cardWindow="))
+      && !entry.url.startsWith("about:")), `WebView2 target did not appear: ${marker ?? "main"}`);
+  } catch (error) {
+    throw new Error(`${error.message}. Last response: ${lastTargetStatus}`);
+  }
   const socket = new WebSocket(target.webSocketDebuggerUrl);
   sessions.push(socket);
   await new Promise((resolve, reject) => {

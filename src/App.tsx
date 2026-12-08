@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import "./styles/themes.css";
 import { getCurrentWindow, LogicalPosition } from "@tauri-apps/api/window";
+import { TrayIcon } from "@tauri-apps/api/tray";
+import { Menu } from "@tauri-apps/api/menu";
+import { defaultWindowIcon } from "@tauri-apps/api/app";
 import { FIG_ICONS } from "./icons";
+import { SettingsPage } from "./SettingsPage";
 
 type TabId = "memos" | "notes" | "recording" | "news";
 
@@ -56,7 +60,7 @@ function folderNameOf(path: string): string {
 }
 
 /* ---------- Figma 图标（描边用 currentColor，filled 路径用 currentColor 填充） ---------- */
-function FigIcon({ name, className }: { name: string; className?: string }) {
+export function FigIcon({ name, className }: { name: string; className?: string }) {
   const icon = FIG_ICONS[name];
   if (!icon) return null;
   return (
@@ -81,7 +85,7 @@ function FigIcon({ name, className }: { name: string; className?: string }) {
 }
 
 /* 通用小 chevron（‹ › ˄ ˅，Figma 41 图标里没有方向箭头，这里手画细线） */
-function Chevron({ dir }: { dir: "left" | "right" | "up" | "down" }) {
+export function Chevron({ dir }: { dir: "left" | "right" | "up" | "down" }) {
   const d =
     dir === "left"
       ? "M15 18l-6-6 6-6"
@@ -103,7 +107,7 @@ function FeatherIcon({
   kind,
   className,
 }: {
-  kind: "login" | "edit" | "image" | "folder" | "logout" | "cloudUp" | "folderPlus" | "folderOpen";
+  kind: "login" | "edit" | "image" | "folder" | "logout" | "cloudUp" | "folderPlus" | "folderOpen" | "ul" | "ol";
   className?: string;
 }) {
   const paths: Record<string, React.ReactNode> = {
@@ -148,6 +152,21 @@ function FeatherIcon({
       <>
         <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
         <path d="M2 13h20l-2.2 6.2a2 2 0 0 1-1.9 1.3H6.1a2 2 0 0 1-1.9-1.3L2 13Z" />
+      </>
+    ),
+    /* 笔记工具栏的无序 / 有序列表图标，照抄 Demo 的 ulSVG / olSVG */
+    ul: (
+      <>
+        <circle cx="4" cy="6" r="1.3" fill="currentColor" stroke="none" />
+        <circle cx="4" cy="12" r="1.3" fill="currentColor" stroke="none" />
+        <circle cx="4" cy="18" r="1.3" fill="currentColor" stroke="none" />
+        <path d="M9 6h11M9 12h11M9 18h11" />
+      </>
+    ),
+    ol: (
+      <>
+        <path d="M10 6h10M10 12h10M10 18h10" />
+        <path d="M4 5.5L6 4.8V8M4 11.3c.6-.9 2-1.1 2 .1 0 1-1.2 1.4-2 2.3h2.2M4 17.2c.5-.6 1.7-.7 1.9.2.1.7-.5 1.1-1.1 1.2.7.1 1.4.5 1.3 1.2-.1.9-1.5 1-2.1.3" />
       </>
     ),
   };
@@ -206,20 +225,6 @@ function NavIcon({ paths }: { paths: string[] }) {
 }
 
 // 6 套主题（变量见 src/styles/themes.css）；星暮紫蓝为默认（没选过时）。
-const THEMES: { id: string; label: string }[] = [
-  { id: "starlit_purple_blue", label: "星暮紫蓝" },
-  { id: "warm_apricot", label: "暖杏色" },
-  { id: "mint_morning", label: "薄荷晨露" },
-  { id: "new_leaf", label: "青芽" },
-  { id: "coral", label: "珊瑚" },
-  { id: "lilac_mist", label: "丁香雾" },
-];
-
-const FONT_SIZES: { id: string; label: string }[] = [
-  { id: "small", label: "小" },
-  { id: "standard", label: "标准" },
-  { id: "large", label: "大" },
-];
 
 // 左上角品牌：Figma「闪念-logo」的渐变 logo（莫比乌斯 N + 圆点，透明底）
 // + “闪念”文字；效果同欢迎页左上角。
@@ -310,33 +315,26 @@ const EMPTY_TEXT: Record<TabId, Record<string, string>> = {
 };
 
 /* ---------- 录音设备（Demo 示例值；P4 改为枚举本机真实设备） ---------- */
-interface DeviceOpt {
+export interface DeviceOpt {
   id: string;
   label: string;
   virtual?: boolean;
 }
-const MIC_OPTIONS: DeviceOpt[] = [
+export const MIC_OPTIONS: DeviceOpt[] = [
   { id: "default", label: "系统默认" },
   { id: "mic-array", label: "麦克风阵列 (Realtek(R) Audio)" },
   { id: "bt-mic", label: "蓝牙耳机麦克风 (AirPods Pro)" },
   { id: "usb-mic", label: "USB 麦克风 (FIFINE K688)" },
   { id: "todesk-mic", label: "麦克风 (ToDesk Virtual Audio)", virtual: true },
 ];
-const SPEAKER_OPTIONS: DeviceOpt[] = [
-  { id: "default", label: "系统默认" },
-  { id: "spk-realtek", label: "扬声器 (Realtek(R) Audio)" },
-  { id: "bt-spk", label: "蓝牙耳机 (AirPods Pro)" },
-  { id: "hdmi-spk", label: "显示器音箱 (HDMI)" },
-  { id: "todesk-spk", label: "扬声器 (ToDesk Virtual Audio)", virtual: true },
-];
-const deviceLabel = (opts: DeviceOpt[], id: string): string => {
+export const deviceLabel = (opts: DeviceOpt[], id: string): string => {
   const o = opts.find((x) => x.id === id);
   if (!o) return "";
   return o.virtual ? `${o.label}（虚拟）` : o.label;
 };
 
 /* ---------- 快捷指令（Demo 默认值；P0 只接通壳子里的几个：切页/搜索/最小化） ---------- */
-const SHORTCUT_DEFAULTS: Record<string, string> = {
+export const SHORTCUT_DEFAULTS: Record<string, string> = {
   "rec-toggle": "Ctrl+Alt+R",
   "rec-stop": "Ctrl+Alt+S",
   "new-memo": "Ctrl+Alt+B",
@@ -353,23 +351,6 @@ const SHORTCUT_DEFAULTS: Record<string, string> = {
   "tab-recording": "Ctrl+3",
   "tab-news": "Ctrl+4",
 };
-const SHORTCUT_ROWS: { group: string; id: string; desc: string }[] = [
-  { group: "全局", id: "rec-toggle", desc: "录音 开始 / 暂停 / 继续（按一下循环切换状态）" },
-  { group: "全局", id: "rec-stop", desc: "录音停止（结束录音并保存）" },
-  { group: "全局", id: "new-memo", desc: "新建便签（在任何界面新建便签）" },
-  { group: "全局", id: "new-note", desc: "新建笔记（在任何界面新建笔记）" },
-  { group: "全局", id: "search", desc: "全局搜索（搜索便签与笔记全文）" },
-  { group: "全局", id: "popup", desc: "界面弹出 / 收回（靠边隐藏时弹出固定，再按收回）" },
-  { group: "全局", id: "minimize", desc: "最小化（把窗口最小化）" },
-  { group: "应用内", id: "undo", desc: "撤销（撤销上一步操作）" },
-  { group: "应用内", id: "redo", desc: "重做（或 Ctrl+Shift+Z）" },
-  { group: "应用内", id: "newline", desc: "换行（便签与笔记里换行）" },
-  { group: "应用内", id: "save-note", desc: "保存笔记（保存当前笔记）" },
-  { group: "应用内", id: "tab-memos", desc: "切换顶栏 · 便签（切换到便签页）" },
-  { group: "应用内", id: "tab-notes", desc: "切换顶栏 · 笔记（切换到笔记页）" },
-  { group: "应用内", id: "tab-recording", desc: "切换顶栏 · 录音（切换到录音页）" },
-  { group: "应用内", id: "tab-news", desc: "切换顶栏 · 新闻（切换到新闻页）" },
-];
 
 /* ---------- 兴趣资讯五个方向（总览卡片名 / 列表标题名） ---------- */
 const NEWS_DIRS = [
@@ -380,8 +361,133 @@ const NEWS_DIRS = [
   { id: "design", card: "海外设计", list: "海外设计" },
 ];
 
+/* ---------- 热点榜（Demo 原文照抄） ----------
+ * 顶部三个下拉（地区 / 需求 / 榜单）的组合决定下面唯一的列表，显示前 10 名：
+ * 应用需求 10 条；购物需求筛后有几条显示几条、上限 10 条，不硬凑。
+ * 榜单只对应用需求有效，选购物需求时榜单下拉变灰、旁边小字「购物需求无榜单切换」。
+ * 数据是 Demo 里的演示数据（免费榜亚洲前 5 是 2026-11-30 实测日本免费榜，其余演示补足）；
+ * 真实 RSS 拉取在后续阶段接入，这里先用这份数据当缓存展示。 */
+type HotRegion = "asia" | "europe";
+type HotKind = "app" | "shop";
+type HotChart = "grossing" | "free";
+interface HotItem {
+  n: string;
+  w: string;
+  demo?: boolean;
+}
+const HOT_DATA: Record<HotRegion, Record<"grossing" | "free" | "shop", HotItem[]>> = {
+  asia: {
+    grossing: [
+      { n: "Monster Strike モンスト", w: "限定联动活动上线，老玩家回流付费集中" },
+      { n: "原神 Genshin Impact", w: "新区域与角色池开放，抽卡支出集中" },
+      { n: "Lineage M 리니지M", w: "公会战赛季开启，头部 MMO 内购走高" },
+      { n: "プロジェクトセカイ Project SEKAI", w: "音乐活动与限定服装上线，粉丝付费高" },
+      { n: "ウマ娘 Uma Musume", w: "新育成剧本上线，抽卡热度再起" },
+      { n: "Blue Archive 블루아카이브", w: "新学生招募开启，二次元付费集中" },
+      { n: "Fate/Grand Order", w: "周年活动开启，圣晶石充值高峰" },
+      { n: "Pokémon GO", w: "社区日活动带动付费道具销量" },
+      { n: "Roblox", w: "青少年用户增长，Robux 充值上升" },
+      { n: "TikTok", w: "直播打赏与电商带货分成增长" },
+    ],
+    free: [
+      { n: "Muse from Meta", w: "Meta 新推的 AI 助手应用，上线即冲到日本免费榜第一" },
+      { n: "setlog", w: "2025 年 12 月才上架的小众社交应用，靠口碑冲进免费榜前列" },
+      { n: "ChatGPT", w: "AI 助手类常青款，免费榜长期靠前" },
+      { n: "Claude", w: "Anthropic 的 AI 助手，下载热度跟着话题上升" },
+      { n: "Google Gemini", w: "Google 的 AI 助手，新功能上线带动下载" },
+      { n: "LINE", w: "日本国民级通讯应用，免费榜长期在前列", demo: true },
+      { n: "Instagram", w: "图片社交常青款，下载量稳定", demo: true },
+      { n: "TikTok", w: "短视频在日本下载量稳定靠前", demo: true },
+      { n: "X", w: "社交平台话题带动下载回升", demo: true },
+      { n: "YouTube", w: "视频应用常驻免费榜前十", demo: true },
+    ],
+    shop: [
+      { n: "加湿器", w: "冬季干燥，办公室小型加湿器搜索飙升" },
+      { n: "무선 청소기 无线吸尘器", w: "年末促销季，家电换新搜索上涨" },
+      { n: "電気毛布 电热毯", w: "降温后取暖用品搜索集中上升" },
+      { n: "スキンケアセット 护肤套装", w: "年末礼盒与福袋预售带动搜索" },
+      { n: "캠핑 랜턴 露营灯", w: "秋冬露营装备补货搜索上涨" },
+      { n: "ワイヤレスイヤホン 无线耳机", w: "新机发布后配件搜索跟着涨" },
+    ],
+  },
+  europe: {
+    grossing: [
+      { n: "TikTok", w: "直播购物与打赏收入持续居前" },
+      { n: "Roblox", w: "假日季玩家活跃，Robux 充值高峰" },
+      { n: "Royal Match", w: "活动与买量双推，付费稳定居前" },
+      { n: "MONOPOLY GO!", w: "社交掷骰活动带动付费走高" },
+      { n: "Candy Crush Saga", w: "节日活动关卡带动内购" },
+      { n: "Tinder", w: "年末社交季，订阅与增值服务上升" },
+      { n: "Duolingo", w: "新年学习计划预热，订阅转化上升" },
+      { n: "YouTube", w: "Premium 订阅与打赏计入畅销" },
+      { n: "Bumble", w: "约会应用假日季付费走高" },
+      { n: "Pokémon GO", w: "线下活动带动道具付费" },
+    ],
+    free: [
+      { n: "ChatGPT", w: "AI 助手常驻免费榜前列，下载量稳定" },
+      { n: "Temu", w: "购物应用靠低价与投放保持高下载" },
+      { n: "TikTok", w: "短视频常青款，下载量稳定靠前" },
+      { n: "CapCut", w: "剪辑工具跟着短视频创作需求保持热度" },
+      { n: "Google Gemini", w: "Google 的 AI 助手，新功能带动下载上升" },
+      { n: "Instagram", w: "图片社交常青款，下载量稳定靠前", demo: true },
+      { n: "WhatsApp Messenger", w: "通讯应用在欧美下载稳定", demo: true },
+      { n: "Threads", w: "Meta 社交应用靠话题带动下载", demo: true },
+      { n: "Spotify", w: "音乐订阅应用下载稳定", demo: true },
+      { n: "Netflix", w: "年末追剧季带动下载回升", demo: true },
+    ],
+    shop: [
+      { n: "air fryer 空气炸锅", w: "黑五促销搜索提前升温" },
+      { n: "heated blanket 电热毯", w: "寒潮来临，取暖用品搜索飙升" },
+      { n: "LED face mask 美容面罩", w: "节日礼物清单带动美妆仪器搜索" },
+      { n: "walking pad 走步机", w: "居家办公健身小设备搜索上涨" },
+      { n: "espresso machine 意式咖啡机", w: "黑五家电折扣搜索集中" },
+      { n: "weighted blanket 重力毯", w: "睡眠改善话题带动搜索" },
+      { n: "smart ring 智能戒指", w: "健康监测新品发布后搜索跟涨" },
+    ],
+  },
+};
+function hotRegionLabel(region: HotRegion): string {
+  return region === "asia" ? "亚洲（日本 + 韩国拼榜）" : "欧美（美国 + 英国拼榜）";
+}
+/* 免费榜亚洲用的是日本单国榜实测，不写拼榜 */
+function hotCardRegionLabel(region: HotRegion, kind: HotKind, chart: HotChart): string {
+  return kind === "app" && chart === "free" && region === "asia"
+    ? "亚洲（日本榜）"
+    : hotRegionLabel(region);
+}
+function hotIsReal(region: HotRegion, kind: HotKind, chart: HotChart): boolean {
+  return kind === "app" && chart === "free" && region === "asia";
+}
+function hotDataMark(item: HotItem, region: HotRegion, kind: HotKind, chart: HotChart): string {
+  if (item.demo) return "演示数据（补足前 10 名），非实时";
+  return hotIsReal(region, kind, chart)
+    ? "实测数据 · 2026-11-30（App Store 日本免费榜）"
+    : "演示数据，非实时";
+}
+function hotEvText(kind: HotKind, chart: HotChart): string {
+  if (kind === "shop") return "Google Trends · 搜索热度证据";
+  return chart === "free" ? "iOS 免费榜 · 下载热度证据" : "iOS 畅销榜 · 付费证据";
+}
+function hotEvDesc(kind: HotKind, chart: HotChart): string {
+  if (kind === "shop") return "来自 Google Trends 飙升搜索，不是销量榜。";
+  if (chart === "free") return "来自 App Store 免费榜，按下载量排。";
+  return "来自 App Store 畅销榜，按收入排。";
+}
+function hotSrcText(region: HotRegion, kind: HotKind, chart: HotChart): string {
+  if (kind === "shop") return "Google Trends RSS，官方免费。";
+  if (chart === "free")
+    return region === "asia"
+      ? "App Store 日本免费榜 · 2026-11-30 实测前 5。"
+      : "App Store 免费榜 RSS，官方免费。";
+  return "App Store 畅销榜 RSS，官方免费。";
+}
+function hotItems(region: HotRegion, kind: HotKind, chart: HotChart): HotItem[] {
+  if (kind === "shop") return HOT_DATA[region].shop;
+  return chart === "free" ? HOT_DATA[region].free : HOT_DATA[region].grossing;
+}
+
 /* 组合键字符串（Ctrl+Alt+R / Enter 这类），供快捷指令改键与全局按键匹配用 */
-function comboOf(e: KeyboardEvent | React.KeyboardEvent): string | null {
+export function comboOf(e: KeyboardEvent | React.KeyboardEvent): string | null {
   const parts: string[] = [];
   if (e.ctrlKey) parts.push("Ctrl");
   if (e.altKey) parts.push("Alt");
@@ -1135,596 +1241,10 @@ function BootFlow({
 }
 
 /* ---------- 设置 ---------- */
-function CloseIcon() {
-  return <FigIcon name="window-close" />;
-}
-
-function SetRow({
-  icon,
-  title,
-  sub,
-  value,
-  expanded,
-  onToggle,
-  children,
-}: {
-  icon: string;
-  title: string;
-  sub: string;
-  value?: string;
-  expanded: boolean;
-  onToggle: () => void;
-  children?: React.ReactNode;
-}) {
-  return (
-    <div className="set-row-wrap">
-      <button type="button" className="set-row" onClick={onToggle}>
-        <span className="set-icon">
-          <FigIcon name={icon} />
-        </span>
-        <span className="set-texts">
-          <span className="set-title">{title}</span>
-          <span className="set-sub">{sub}</span>
-        </span>
-        {value ? <span className="set-value">{value}</span> : null}
-        <span className={`set-chevron${expanded ? " open" : ""}`}>
-          <Chevron dir="down" />
-        </span>
-      </button>
-      {expanded && children ? <div className="set-detail">{children}</div> : null}
-    </div>
-  );
-}
-
-function SetOption({
-  label,
-  hint,
-  selected,
-  onClick,
-}: {
-  label: string;
-  hint?: string;
-  selected: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <button type="button" className={`set-option${selected ? " selected" : ""}`} onClick={onClick}>
-      <span className="set-option-label">{label}</span>
-      {hint ? <span className="set-option-hint">{hint}</span> : null}
-      {selected ? <span className="set-option-check">✓</span> : null}
-    </button>
-  );
-}
-
-const REVIEW_OPTIONS = [
-  { id: "weekly", label: "每周" },
-  { id: "monthly", label: "每月" },
-  { id: "quarterly", label: "每季度" },
-];
-
-interface OnlineEngine {
+export interface OnlineEngine {
   apiUrl: string;
   modelId: string;
   apiKey: string;
-}
-
-function SettingsPage({
-  theme,
-  onTheme,
-  fontSize,
-  onFontSize,
-  reviewFreq,
-  onReviewFreq,
-  shortcuts,
-  onShortcut,
-  engineDefault,
-  onEngineDefault,
-  onlineAsr,
-  onOnlineAsr,
-  summary,
-  onSummary,
-  summaryDefault,
-  onSummaryDefault,
-  mic,
-  onMic,
-  speaker,
-  onSpeaker,
-  recFolder,
-  onRecFolder,
-  accountName,
-  onOpenSwitch,
-  onClose,
-  showToast,
-}: {
-  theme: string;
-  onTheme: (id: string) => void;
-  fontSize: string;
-  onFontSize: (id: string) => void;
-  reviewFreq: string;
-  onReviewFreq: (v: string) => void;
-  shortcuts: Record<string, string>;
-  onShortcut: (id: string, combo: string) => void;
-  engineDefault: "online" | "local";
-  onEngineDefault: (v: "online" | "local") => void;
-  onlineAsr: OnlineEngine;
-  onOnlineAsr: (v: OnlineEngine) => void;
-  summary: OnlineEngine;
-  onSummary: (v: OnlineEngine) => void;
-  summaryDefault: boolean;
-  onSummaryDefault: (v: boolean) => void;
-  mic: string;
-  onMic: (v: string) => void;
-  speaker: string;
-  onSpeaker: (v: string) => void;
-  recFolder: string;
-  onRecFolder: (v: string) => void;
-  accountName: string;
-  onOpenSwitch: () => void;
-  onClose: () => void;
-  showToast: (text: string, ms?: number) => void;
-}) {
-  const [expanded, setExpanded] = useState<string | null>(null);
-  const [capturing, setCapturing] = useState<string | null>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const [chosenFile, setChosenFile] = useState("");
-  const [importTarget, setImportTarget] = useState<"memos" | "notes">("memos");
-  const [editingFolder, setEditingFolder] = useState(false);
-  const [folderDraft, setFolderDraft] = useState(recFolder);
-
-  const toggle = (id: string) => setExpanded((cur) => (cur === id ? null : id));
-
-  /* 改键：点按键后捕获下一次按键组合，Esc 取消 */
-  useEffect(() => {
-    if (!capturing) return;
-    const onKey = (e: KeyboardEvent) => {
-      e.preventDefault();
-      e.stopPropagation();
-      if (e.key === "Escape") {
-        setCapturing(null);
-        return;
-      }
-      const combo = comboOf(e);
-      if (combo) {
-        onShortcut(capturing, combo);
-        setCapturing(null);
-      }
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [capturing, onShortcut]);
-
-  const reviewLabel = REVIEW_OPTIONS.find((o) => o.id === reviewFreq)?.label ?? "每周";
-  const themeLabel = THEMES.find((t) => t.id === theme)?.label ?? "";
-  const fontLabel = FONT_SIZES.find((f) => f.id === fontSize)?.label ?? "";
-
-  return (
-    <div className="settings-page">
-      <div className="settings-header">
-        <h1 style={{ margin: "0 auto" }}>设置</h1>
-        <button type="button" className="settings-close" aria-label="关闭设置" onClick={onClose}>
-          <CloseIcon />
-        </button>
-      </div>
-      <div className="settings-body">
-        <div className="set-group-title">通用</div>
-
-        <SetRow
-          icon="settings-review"
-          title="回顾推送频率"
-          sub="定期回看旧便签"
-          value={reviewLabel}
-          expanded={expanded === "review"}
-          onToggle={() => toggle("review")}
-        >
-          {REVIEW_OPTIONS.map((o) => (
-            <SetOption
-              key={o.id}
-              label={o.label}
-              selected={reviewFreq === o.id}
-              onClick={() => onReviewFreq(o.id)}
-            />
-          ))}
-        </SetRow>
-
-        <SetRow
-          icon="settings-theme"
-          title="外观主题"
-          sub="6 套配色 · 点开切换"
-          value={themeLabel}
-          expanded={expanded === "theme"}
-          onToggle={() => toggle("theme")}
-        >
-          <div className="theme-list">
-            {THEMES.map((t) => (
-              <button
-                type="button"
-                key={t.id}
-                className={`theme-option${theme === t.id ? " selected" : ""}`}
-                onClick={() => onTheme(t.id)}
-              >
-                <span className="theme-swatch" data-theme-swatch={t.id} />
-                <span>{t.label}</span>
-              </button>
-            ))}
-          </div>
-        </SetRow>
-
-        <SetRow
-          icon="settings-fontsize"
-          title="字号"
-          sub="小 / 标准 / 大 三档"
-          value={fontLabel}
-          expanded={expanded === "fontsize"}
-          onToggle={() => toggle("fontsize")}
-        >
-          <div className="font-options">
-            {FONT_SIZES.map((f) => (
-              <button
-                key={f.id}
-                type="button"
-                className={fontSize === f.id ? "active" : ""}
-                onClick={() => onFontSize(f.id)}
-              >
-                {f.label}
-              </button>
-            ))}
-          </div>
-        </SetRow>
-
-        <SetRow
-          icon="settings-shortcuts"
-          title="快捷指令"
-          sub="全局 + 应用内 · 点开可改键"
-          expanded={expanded === "shortcuts"}
-          onToggle={() => toggle("shortcuts")}
-        >
-          {(["全局", "应用内"] as const).map((g) => (
-            <div key={g} className="shortcut-group">
-              <div className="shortcut-group-title">
-                {g === "全局" ? "全局 · 闪念在后台 / 靠边隐藏时也能用" : "应用内 · 闪念打开时用"}
-              </div>
-              {SHORTCUT_ROWS.filter((r) => r.group === g).map((r) => (
-                <div className="shortcut-row" key={r.id}>
-                  <span className="shortcut-desc">{r.desc}</span>
-                  <button
-                    type="button"
-                    className={`key-chip${capturing === r.id ? " capturing" : ""}`}
-                    onClick={() => setCapturing(r.id)}
-                  >
-                    {capturing === r.id ? "按新按键…" : (shortcuts[r.id] ?? SHORTCUT_DEFAULTS[r.id])}
-                  </button>
-                </div>
-              ))}
-            </div>
-          ))}
-          <p className="engine-note">点按键改键，Esc 取消。</p>
-        </SetRow>
-
-        <div className="set-group-title">文件</div>
-
-        <SetRow
-          icon="settings-export"
-          title="导出数据"
-          sub="选范围 · 导出为 Markdown"
-          expanded={expanded === "export"}
-          onToggle={() => toggle("export")}
-        >
-          <SetOption label="全部内容" selected={false} onClick={() => showToast("没有内容可以导出")} />
-          <SetOption label="仅便签" selected={false} onClick={() => showToast("没有内容可以导出")} />
-          <SetOption label="仅笔记" selected={false} onClick={() => showToast("没有内容可以导出")} />
-          <p className="engine-note">一起导出合成一个文件。</p>
-        </SetRow>
-
-        <SetRow
-          icon="settings-import"
-          title="导入数据"
-          sub="选文件 · 选导入到便签或笔记"
-          expanded={expanded === "import"}
-          onToggle={() => toggle("import")}
-        >
-          <input
-            type="file"
-            ref={fileInputRef}
-            hidden
-            accept=".md,.txt,.docx"
-            onChange={(e) => setChosenFile(e.target.files?.[0]?.name ?? "")}
-          />
-          <button type="button" className="btn-ghost" onClick={() => fileInputRef.current?.click()}>
-            选择文件
-          </button>
-          {chosenFile ? <div className="import-file-name">{chosenFile}</div> : null}
-          <div className="import-target">
-            <span>导入到</span>
-            <button
-              type="button"
-              className={importTarget === "memos" ? "active" : ""}
-              onClick={() => setImportTarget("memos")}
-            >
-              便签
-            </button>
-            <button
-              type="button"
-              className={importTarget === "notes" ? "active" : ""}
-              onClick={() => setImportTarget("notes")}
-            >
-              笔记
-            </button>
-          </div>
-          <button
-            type="button"
-            className="btn-primary import-confirm"
-            onClick={() => {
-              if (!chosenFile) {
-                showToast("请先选择文件");
-                return;
-              }
-              showToast("导入功能在 P6 接入");
-            }}
-          >
-            确认合并导入
-          </button>
-        </SetRow>
-
-        <SetRow
-          icon="settings-recording-folder"
-          title="录音文件位置"
-          sub={recFolder}
-          expanded={expanded === "recFolder"}
-          onToggle={() => toggle("recFolder")}
-        >
-          <div className="recfolder-current">当前路径 {recFolder}</div>
-          {editingFolder ? (
-            <div className="recfolder-edit">
-              <input
-                className="boot-input"
-                type="text"
-                value={folderDraft}
-                onChange={(e) => setFolderDraft(e.target.value)}
-              />
-              <button
-                type="button"
-                className="btn-primary"
-                onClick={() => {
-                  const v = folderDraft.trim() || "数据文件夹 / recordings";
-                  onRecFolder(v);
-                  setEditingFolder(false);
-                  showToast(`录音文件位置已改为${v}`);
-                }}
-              >
-                确定
-              </button>
-            </div>
-          ) : (
-            <div className="engine-actions">
-              <button
-                type="button"
-                className="btn-ghost"
-                onClick={() => {
-                  setFolderDraft(recFolder);
-                  setEditingFolder(true);
-                }}
-              >
-                更改文件夹
-              </button>
-              <button
-                type="button"
-                className="btn-ghost"
-                onClick={() => {
-                  onRecFolder("数据文件夹 / recordings");
-                  showToast("录音文件位置已改为数据文件夹 / recordings");
-                }}
-              >
-                恢复默认
-              </button>
-            </div>
-          )}
-          <p className="engine-note">新录音存到这里。</p>
-        </SetRow>
-
-        <SetRow
-          icon="avatar-person"
-          title="切换本地账号"
-          sub="换一个本地数据文件夹"
-          value={accountName}
-          expanded={false}
-          onToggle={onOpenSwitch}
-        />
-
-        <div className="set-group-title">录音</div>
-
-        <SetRow
-          icon="settings-transcription"
-          title="转写引擎"
-          sub="在线 / 本地二选一 · 点开配置和测试"
-          value={engineDefault === "local" ? "本地模型" : "在线模型"}
-          expanded={expanded === "transcription"}
-          onToggle={() => toggle("transcription")}
-        >
-          <div className={`engine-card${engineDefault === "online" ? " selected" : ""}`}>
-            <div className="engine-head">
-              <span className="engine-title">在线语音识别</span>
-              <span className="engine-badge">当前模型：doubao-asr-2.0</span>
-            </div>
-            <p className="engine-note">选在线会上传录音。</p>
-            <label className="engine-field">
-              <span>API 地址</span>
-              <input
-                type="text"
-                value={onlineAsr.apiUrl}
-                onChange={(e) => onOnlineAsr({ ...onlineAsr, apiUrl: e.target.value })}
-              />
-            </label>
-            <label className="engine-field">
-              <span>模型 ID</span>
-              <input
-                type="text"
-                value={onlineAsr.modelId}
-                onChange={(e) => onOnlineAsr({ ...onlineAsr, modelId: e.target.value })}
-              />
-            </label>
-            <label className="engine-field">
-              <span>API Key</span>
-              <input
-                type="password"
-                value={onlineAsr.apiKey}
-                onChange={(e) => onOnlineAsr({ ...onlineAsr, apiKey: e.target.value })}
-              />
-            </label>
-            <div className="engine-actions">
-              <button type="button" className="btn-ghost" onClick={() => showToast("测试功能在 P4 接入")}>
-                测试连接
-              </button>
-              {engineDefault === "online" ? (
-                <button type="button" className="btn-ghost" disabled>
-                  已是默认引擎
-                </button>
-              ) : (
-                <button type="button" className="btn-primary" onClick={() => onEngineDefault("online")}>
-                  设为默认引擎
-                </button>
-              )}
-            </div>
-            <p className="engine-note">测试用内置 3 秒语音。</p>
-          </div>
-          <div className={`engine-card${engineDefault === "local" ? " selected" : ""}`}>
-            <div className="engine-head">
-              <span className="engine-title">本地语音识别</span>
-              <button
-                type="button"
-                className="engine-badge as-button"
-                onClick={() => showToast("已重新扫描：Whisper large-v3")}
-              >
-                已识别：Whisper large-v3
-              </button>
-            </div>
-            <p className="engine-note">只扫固定文件夹，不联网。</p>
-            <div className="engine-path">安装目录 / models</div>
-            <p className="engine-note">模型请放到这个文件夹。</p>
-            <div className="model-row">
-              <span className="model-name">Whisper large-v3</span>
-              <span className="model-meta">已在模型文件夹中 · 约 3.1 GB</span>
-              <span className="model-badge">已下载</span>
-            </div>
-            <div className="engine-actions">
-              <button type="button" className="btn-ghost" onClick={() => showToast("测试功能在 P4 接入")}>
-                测试（试转一小段）
-              </button>
-              {engineDefault === "local" ? (
-                <button type="button" className="btn-ghost" disabled>
-                  已是默认引擎
-                </button>
-              ) : (
-                <button type="button" className="btn-primary" onClick={() => onEngineDefault("local")}>
-                  设为默认引擎
-                </button>
-              )}
-            </div>
-          </div>
-        </SetRow>
-
-        <SetRow
-          icon="settings-summary"
-          title="摘要引擎"
-          sub="在线大模型生成摘要"
-          value="在线大模型"
-          expanded={expanded === "summary"}
-          onToggle={() => toggle("summary")}
-        >
-          <div className="engine-card selected">
-            <div className="engine-head">
-              <span className="engine-title">在线大模型</span>
-              <span className="engine-badge">当前模型：doubao-seed-1.6</span>
-            </div>
-            <p className="engine-note">只用在线，不接本地。</p>
-            <label className="engine-field">
-              <span>API 地址</span>
-              <input
-                type="text"
-                value={summary.apiUrl}
-                onChange={(e) => onSummary({ ...summary, apiUrl: e.target.value })}
-              />
-            </label>
-            <label className="engine-field">
-              <span>模型 ID</span>
-              <input
-                type="text"
-                value={summary.modelId}
-                onChange={(e) => onSummary({ ...summary, modelId: e.target.value })}
-              />
-            </label>
-            <label className="engine-field">
-              <span>API Key</span>
-              <input
-                type="password"
-                value={summary.apiKey}
-                onChange={(e) => onSummary({ ...summary, apiKey: e.target.value })}
-              />
-            </label>
-            <div className="engine-actions">
-              <button type="button" className="btn-ghost" onClick={() => showToast("测试功能在 P4 接入")}>
-                测试连接
-              </button>
-              {summaryDefault ? (
-                <button type="button" className="btn-ghost" disabled>
-                  已是默认引擎
-                </button>
-              ) : (
-                <button type="button" className="btn-primary" onClick={() => onSummaryDefault(true)}>
-                  设为默认引擎
-                </button>
-              )}
-            </div>
-            <p className="engine-note">测试用内置一段文字做摘要。</p>
-          </div>
-        </SetRow>
-
-        <SetRow
-          icon="settings-mic"
-          title="麦克风"
-          sub="录音用哪个"
-          value={deviceLabel(MIC_OPTIONS, mic)}
-          expanded={expanded === "mic"}
-          onToggle={() => toggle("mic")}
-        >
-          <select
-            className="device-select"
-            value={mic}
-            onChange={(e) => {
-              onMic(e.target.value);
-              showToast(`麦克风：${deviceLabel(MIC_OPTIONS, e.target.value)}`);
-            }}
-          >
-            {MIC_OPTIONS.map((o) => (
-              <option key={o.id} value={o.id}>
-                {o.virtual ? `${o.label}（虚拟）` : o.label}
-              </option>
-            ))}
-          </select>
-        </SetRow>
-
-        <SetRow
-          icon="settings-speaker"
-          title="播放设备"
-          sub="扬声器 / 耳机"
-          value={deviceLabel(SPEAKER_OPTIONS, speaker)}
-          expanded={expanded === "speaker"}
-          onToggle={() => toggle("speaker")}
-        >
-          <select
-            className="device-select"
-            value={speaker}
-            onChange={(e) => onSpeaker(e.target.value)}
-          >
-            {SPEAKER_OPTIONS.map((o) => (
-              <option key={o.id} value={o.id}>
-                {o.virtual ? `${o.label}（虚拟）` : o.label}
-              </option>
-            ))}
-          </select>
-        </SetRow>
-      </div>
-    </div>
-  );
 }
 
 /* ---------- 各页内容区（P0：全部为空态，不编造内容） ---------- */
@@ -1751,37 +1271,138 @@ function NewsContent({
   onDomain,
   region,
   onRegion,
+  hotKind,
+  onHotKind,
+  hotChart,
+  onHotChart,
+  hotOpen,
+  onHotToggle,
+  onHotRetry,
   showToast,
 }: {
   sub: string;
   domain: string | null;
   onDomain: (id: string | null) => void;
-  region: "asia" | "europe";
-  onRegion: (v: "asia" | "europe") => void;
+  region: HotRegion;
+  onRegion: (v: HotRegion) => void;
+  hotKind: HotKind;
+  onHotKind: (v: HotKind) => void;
+  hotChart: HotChart;
+  onHotChart: (v: HotChart) => void;
+  hotOpen: number[];
+  onHotToggle: (idx: number) => void;
+  onHotRetry: () => void;
   showToast: (text: string, ms?: number) => void;
 }) {
   if (sub === "hot") {
+    /* Demo：三个下拉的组合决定下面唯一的列表，显示前 10 名（购物需求筛后有几条
+       显示几条、上限 10 条，不硬凑）；榜单只对应用需求有效，选购物需求时变灰，
+       旁边小字「购物需求无榜单切换」。下拉上方没有标签行，框里选中值居中。
+       热点榜不加计数横条。拉取失败不占页面（红点在热点榜胶囊右上角，见 TabContent），
+       列表完全没内容又没缓存时才在这里显示错误 + 重试。 */
+    const items = hotItems(region, hotKind, hotChart).slice(0, 10);
+    const isShop = hotKind === "shop";
     return (
       <div className="news-page">
-        <div className="news-hot-bar">
-          <select
-            className="device-select news-region"
-            value={region}
-            onChange={(e) => onRegion(e.target.value as "asia" | "europe")}
-            aria-label="地区"
-          >
-            <option value="asia">亚洲</option>
-            <option value="europe">欧美</option>
-          </select>
+        <div className="hot-filters">
+          <label className="hotf">
+            <select value={region} onChange={(e) => onRegion(e.target.value as HotRegion)} aria-label="热点榜地区">
+              <option value="asia">亚洲</option>
+              <option value="europe">欧美</option>
+            </select>
+          </label>
+          <label className="hotf">
+            <select value={hotKind} onChange={(e) => onHotKind(e.target.value as HotKind)} aria-label="热点榜需求">
+              <option value="app">应用需求</option>
+              <option value="shop">购物需求</option>
+            </select>
+          </label>
+          <label className={`hotf${isShop ? " off" : ""}`}>
+            <select
+              value={hotChart}
+              disabled={isShop}
+              onChange={(e) => onHotChart(e.target.value as HotChart)}
+              aria-label="热点榜榜单"
+            >
+              <option value="grossing">畅销榜</option>
+              <option value="free">免费榜</option>
+            </select>
+            <small hidden={!isShop}>购物需求无榜单切换</small>
+          </label>
         </div>
-        <div className="news-group-title">应用需求</div>
-        <div className="news-group-title">购物需求</div>
-        <div className="news-error">
-          <p>没拉到榜单，也没有缓存可显示。</p>
-          <button type="button" className="btn-ghost" onClick={() => showToast("来源暂不可用")}>
-            重试
-          </button>
-        </div>
+        {items.length === 0 ? (
+          <div className="empty listerr">
+            <div>没拉到榜单，也没有缓存可显示。</div>
+            <button type="button" className="le-retry" onClick={onHotRetry}>
+              重试
+            </button>
+          </div>
+        ) : (
+          <div>
+            {items.map((item, i) => {
+              const rank = i + 1;
+              const open = hotOpen.includes(i);
+              return (
+                <div key={`${region}-${hotKind}-${hotChart}-${i}`} className={`hotitem${open ? " open" : ""}${i < 3 ? " top3" : ""}`}>
+                  <button
+                    type="button"
+                    className="hothead"
+                    aria-expanded={open}
+                    onClick={() => onHotToggle(i)}
+                  >
+                    <span className="hotrank">{rank}</span>
+                    <span className="hotmain">
+                      <span className="hotname">{item.n}</span>
+                      <span className="hotwhy">{item.w}</span>
+                    </span>
+                    <span className="hotchev" aria-hidden="true">›</span>
+                  </button>
+                  {open ? (
+                    <div className="hotexpand">
+                      <div className="hx-dm">
+                        {isShop ? "购物需求" : "应用需求"} · 第 {rank} 名 · {hotCardRegionLabel(region, hotKind, hotChart)} · {hotDataMark(item, region, hotKind, hotChart)}
+                      </div>
+                      <div className="hx-lab">为什么热</div>
+                      <p>{item.w}。</p>
+                      <div className="hx-lab">证据类型</div>
+                      <p>{hotEvText(hotKind, hotChart)}。{hotEvDesc(hotKind, hotChart)}</p>
+                      <div className="hx-lab">数据来源（正式版）</div>
+                      <p>{hotSrcText(region, hotKind, hotChart)}</p>
+                      <div className="hx-lab">原文依据</div>
+                      <p>
+                        <a
+                          className="dplink"
+                          href={isShop ? "https://trends.google.com/trending" : "https://apps.apple.com/us/charts/iphone"}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          {isShop ? "Google Trends 飙升榜来源页 ↗" : "App Store 榜单来源页 ↗"}
+                        </a>
+                      </p>
+                      <div className="hx-note">{isShop ? "正式版链接到搜索页。" : "正式版链接到应用页面。"}</div>
+                      <div className="pillrow">
+                        <button
+                          type="button"
+                          className="pill"
+                          onClick={() => showToast("存为便签在后续阶段接入")}
+                        >
+                          存为便签
+                        </button>
+                        <button
+                          type="button"
+                          className="pill"
+                          onClick={() => showToast("存为笔记在后续阶段接入")}
+                        >
+                          存为笔记
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
     );
   }
@@ -1845,25 +1466,104 @@ function TabContent({
 }) {
   const [memoTitle, setMemoTitle] = useState("");
   const [memoLines, setMemoLines] = useState<{ done: boolean; text: string }[]>([{ done: false, text: "" }]);
-  const [noteTitle, setNoteTitle] = useState("");
+  const [noteTitle, setNoteTitle] = useState("无标题笔记");
+  const [noteTags, setNoteTags] = useState<string[]>([]);
+  const [savedFlash, setSavedFlash] = useState(false);
+  const savedTimer = useRef<number | undefined>(undefined);
   const noteBodyRef = useRef<HTMLDivElement>(null);
   const [recPaused, setRecPaused] = useState(false);
   const [newsDomain, setNewsDomain] = useState<string | null>(null);
-  const [hotRegion, setHotRegion] = useState<"asia" | "europe">("asia");
+  const [hotRegion, setHotRegion] = useState<HotRegion>("asia");
+  const [hotKind, setHotKind] = useState<HotKind>("app");
+  const [hotChart, setHotChart] = useState<HotChart>("grossing");
+  const [hotOpen, setHotOpen] = useState<number[]>([]);
+  /* 热点榜拉取失败态（Demo：平时没有红点，失败才在热点榜胶囊右上角出现，
+     悬停看气泡、点红点在浮层里点「重新获取」重试，列表仍显示上次结果）。
+     外壳没有真实 RSS 拉取，静态演示数据即缓存，默认成功；真实拉取接入后
+     由拉取结果驱动 hotFail。调试失败态可临时把初始值改成 true 验证。 */
+  const [hotFail, setHotFail] = useState(false);
+  const [hotFetching, setHotFetching] = useState(false);
+  const [hotPopOpen, setHotPopOpen] = useState(false);
+  const [hotTipOpen, setHotTipOpen] = useState(false);
+  const hotTipTimer = useRef<number | undefined>(undefined);
+  const [focusLine, setFocusLine] = useState<number | null>(null);
+  const lineInputRefs = useRef<(HTMLInputElement | null)[]>([]);
+  const memoListRef = useRef<HTMLDivElement>(null);
+  const memoTitleRef = useRef<HTMLDivElement>(null);
+  const noteTitleRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setNewsDomain(null);
   }, [sub]);
 
+  /* 新建卡片的标题是 contentEditable div（Demo 同款）：初始文案只在切进新建页时
+     写一次，之后用户打字只走 onInput 进内存草稿，React 不再回写 DOM，避免光标跳动。
+     便签标题初始为空（只显示占位文案），笔记标题初始是「无标题笔记」。 */
+  useEffect(() => {
+    const memoEl = memoTitleRef.current;
+    if (memoEl && memoEl.textContent !== memoTitle) memoEl.textContent = memoTitle;
+    const noteEl = noteTitleRef.current;
+    if (noteEl && noteEl.textContent !== noteTitle) noteEl.textContent = noteTitle;
+  }, [sub]);
+
+  /* 新加一行待办后把焦点移到那一行的输入框（Demo：回车加行 / 点 + 加行后直接能打字） */
+  useEffect(() => {
+    if (focusLine === null) return;
+    lineInputRefs.current[focusLine]?.focus();
+    setFocusLine(null);
+  }, [focusLine]);
+
+  const runHotFetch = () => {
+    if (hotFetching) return;
+    setHotFetching(true);
+    setHotPopOpen(false);
+    window.setTimeout(() => {
+      setHotFetching(false);
+      /* 外壳无真实拉取：模拟拉取默认成功，红点消失、列表仍是缓存的演示数据。
+         失败分支在真实拉取接入后接在这里：setHotFail(true) + Toast「拉取失败，已显示上次结果」。 */
+      setHotFail(false);
+    }, 800);
+  };
+  const onHotRegion = (v: HotRegion) => {
+    setHotRegion(v);
+    setHotOpen([]);
+  };
+  const onHotKind = (v: HotKind) => {
+    setHotKind(v);
+    setHotOpen([]);
+  };
+  const onHotChart = (v: HotChart) => {
+    setHotChart(v);
+    setHotOpen([]);
+  };
+  const onHotToggle = (idx: number) => {
+    setHotOpen((cur) => (cur.includes(idx) ? cur.filter((x) => x !== idx) : [...cur, idx]));
+  };
+
   const exec = (cmd: string, value?: string) => {
     noteBodyRef.current?.focus();
     document.execCommand(cmd, false, value);
   };
+  /* Demo：新建笔记按 Ctrl+S 保存，卡片底部「✓ 已保存」短暂出现 2 秒，
+     再动手改任何一处提示立刻收起；平时不显示、不弹 Toast。 */
   const onNoteKeyDown = (e: React.KeyboardEvent) => {
     if (e.ctrlKey && (e.key === "s" || e.key === "S")) {
       e.preventDefault();
-      showToast("已保存");
+      setSavedFlash(true);
+      window.clearTimeout(savedTimer.current);
+      savedTimer.current = window.setTimeout(() => setSavedFlash(false), 2000);
     }
+  };
+  /* Demo：标题可编辑 div 粘贴只贴纯文本；清空后把浏览器塞的 <br> 清掉，
+     占位文案（data-ph）才能正常显示。 */
+  const pastePlain = (e: React.ClipboardEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const text = e.clipboardData.getData("text/plain");
+    document.execCommand("insertText", false, text);
+  };
+  const clearIfEmpty = (e: React.FormEvent<HTMLDivElement>) => {
+    const el = e.currentTarget;
+    if (!el.textContent) el.innerHTML = "";
   };
 
   const subnav = SUBNAV[tab];
@@ -1873,108 +1573,275 @@ function TabContent({
   return (
     <div className="tab-content">
       <div className={tab === "notes" || tab === "news" ? "subnav subnav--3" : "subnav"}>
-        {subnav.map((s) => (
-          <button
-            key={s.id}
-            type="button"
-            className={`sub-capsule${sub === s.id ? " selected" : ""}${s.muted ? " muted" : ""}`}
-            title={s.title}
-            aria-label={s.title}
-            aria-pressed={sub === s.id}
-            onClick={() => onSub(s.id)}
-          >
-            <FigIcon name={s.icon} />
-          </button>
-        ))}
+        {subnav.map((s) => {
+          const btn = (
+            <button
+              key={s.id}
+              type="button"
+              className={`sub-capsule${sub === s.id ? " selected" : ""}${s.muted ? " muted" : ""}`}
+              title={s.title}
+              aria-label={s.title}
+              aria-pressed={sub === s.id}
+              onClick={() => onSub(s.id)}
+            >
+              <FigIcon name={s.icon} />
+            </button>
+          );
+          /* Demo：热点榜拉取失败时，胶囊右上角出现红点（平时没有）；
+             悬停约 150ms 浮出气泡（哪里异常 + 怎么刷新），点红点弹出小浮层，
+             一句话原因 + 「重新获取」按钮。 */
+          if (tab === "news" && s.id === "hot") {
+            return (
+              <span key={s.id} className="capwrap">
+                {btn}
+                {hotFail ? (
+                  <button
+                    type="button"
+                    className="sdot err"
+                    aria-label="拉取失败：网络请求超时。点击红点重新获取。"
+                    onMouseEnter={() => {
+                      window.clearTimeout(hotTipTimer.current);
+                      hotTipTimer.current = window.setTimeout(() => {
+                        if (!hotPopOpen) setHotTipOpen(true);
+                      }, 150);
+                    }}
+                    onMouseLeave={() => {
+                      window.clearTimeout(hotTipTimer.current);
+                      setHotTipOpen(false);
+                    }}
+                    onClick={() => {
+                      window.clearTimeout(hotTipTimer.current);
+                      setHotTipOpen(false);
+                      setHotPopOpen((v) => !v);
+                    }}
+                  />
+                ) : null}
+                {hotFail && hotTipOpen ? (
+                  <span className="dottip">拉取失败：网络请求超时。点击红点重新获取。</span>
+                ) : null}
+                {hotFail && hotPopOpen ? (
+                  <span className="pop">
+                    <span className="pop-msg">拉取失败：网络超时，已显示上次结果。</span>
+                    <span className="pop-acts">
+                      <button type="button" className="primary" onClick={runHotFetch}>
+                        重新获取
+                      </button>
+                    </span>
+                  </span>
+                ) : null}
+              </span>
+            );
+          }
+          return btn;
+        })}
       </div>
 
       {tab === "memos" && sub === "new" ? (
-        <div className="new-panel">
-          <div className="new-panel-head">
-            <input
-              className="new-panel-title"
-              type="text"
-              value={memoTitle}
-              placeholder="标题"
-              onChange={(e) => setMemoTitle(e.target.value)}
-            />
-            <button type="button" className="collapse-btn" aria-label="收起" onClick={() => onSub("new")}>
-              <Chevron dir="up" />
+        /* Demo 新建便签卡（buildNewStickyCard）：卡头是可编辑标题（占位「写个主题，比如『下午买菜』」）
+           + 铃铛 + 占位收起箭头；详情里先是「新建便签 · 写完自动保存」，下面是清单卡片，
+           每行待办带删除 ×，最后是虚线 + 加行。草稿只在内存里，不落盘。 */
+        <div className="tcard open">
+          <div className="tcard-head">
+            <div className="tcard-main">
+              <div
+                ref={memoTitleRef}
+                className="tcard-title"
+                contentEditable
+                suppressContentEditableWarning
+                spellCheck={false}
+                data-ph="写个主题，比如「下午买菜」"
+                aria-label="新便签主题"
+                onInput={(e) => {
+                  clearIfEmpty(e);
+                  setMemoTitle(e.currentTarget.textContent.replace(/[\r\n]/g, ""));
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    memoListRef.current?.querySelector<HTMLInputElement>(".cktxt")?.focus();
+                  }
+                }}
+                onPaste={pastePlain}
+              />
+            </div>
+            <button
+              type="button"
+              className="bell-btn"
+              title="提醒"
+              aria-label="设置提醒"
+              onClick={() => showToast("提醒在后续阶段接入")}
+            >
+              <FigIcon name="bell-unset" />
             </button>
+            <span className="collapse-btn slot-off" aria-hidden="true">
+              <Chevron dir="up" />
+            </span>
           </div>
-          <div className="memo-lines">
-            {memoLines.map((line, i) => (
-              <div className="memo-line" key={i}>
+          <div className="tcard-detail">
+            <div className="edmeta">新建便签 · 写完自动保存</div>
+            <div className="innercard checkwrap">
+              <div className="checklist" ref={memoListRef} aria-label="便签清单">
+                {memoLines.map((line, i) => (
+                  <div className={`ckrow${line.done ? " done" : ""}`} key={i}>
+                    <input
+                      type="checkbox"
+                      checked={line.done}
+                      aria-label="打勾"
+                      onChange={() =>
+                        setMemoLines((ls) => ls.map((l, j) => (j === i ? { ...l, done: !l.done } : l)))
+                      }
+                    />
+                    <input
+                      ref={(el) => {
+                        lineInputRefs.current[i] = el;
+                      }}
+                      className="cktxt"
+                      type="text"
+                      value={line.text}
+                      onChange={(e) =>
+                        setMemoLines((ls) => ls.map((l, j) => (j === i ? { ...l, text: e.target.value } : l)))
+                      }
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          setMemoLines((ls) => {
+                            const next = [...ls];
+                            next.splice(i + 1, 0, { done: false, text: "" });
+                            return next;
+                          });
+                          setFocusLine(i + 1);
+                        }
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="ckdel"
+                      title="删掉这行"
+                      aria-label="删掉这行"
+                      onClick={() => setMemoLines((ls) => ls.filter((_, j) => j !== i))}
+                    >
+                      ✕
+                    </button>
+                  </div>
+                ))}
                 <button
                   type="button"
-                  className={`memo-check${line.done ? " done" : ""}`}
-                  aria-label={line.done ? "取消完成" : "完成"}
-                  onClick={() =>
-                    setMemoLines((ls) => ls.map((l, j) => (j === i ? { ...l, done: !l.done } : l)))
-                  }
-                >
-                  {line.done ? "✓" : ""}
-                </button>
-                <input
-                  type="text"
-                  value={line.text}
-                  placeholder="待办事项"
-                  className={line.done ? "done" : ""}
-                  onChange={(e) =>
-                    setMemoLines((ls) => ls.map((l, j) => (j === i ? { ...l, text: e.target.value } : l)))
-                  }
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      setMemoLines((ls) => {
-                        const next = [...ls];
-                        next.splice(i + 1, 0, { done: false, text: "" });
-                        return next;
-                      });
-                    }
+                  className="ckadd"
+                  title="加一行"
+                  aria-label="加一行"
+                  onClick={() => {
+                    setMemoLines((ls) => [...ls, { done: false, text: "" }]);
+                    setFocusLine(memoLines.length);
                   }}
-                />
+                >
+                  +
+                </button>
               </div>
-            ))}
+            </div>
           </div>
         </div>
       ) : tab === "notes" && sub === "new" ? (
-        <div className="new-panel">
-          <div className="new-panel-head">
-            <input
-              className="new-panel-title"
-              type="text"
-              value={noteTitle}
-              placeholder="标题"
-              onChange={(e) => setNoteTitle(e.target.value)}
-              onKeyDown={onNoteKeyDown}
-            />
-            <button type="button" className="collapse-btn" aria-label="收起" onClick={() => onSub("new")}>
+        /* Demo 新建笔记卡（buildNewDocCard + buildDocDetail）：卡头是可编辑标题
+           （预填「无标题笔记」，删空后占位仍是「无标题笔记」）+「新笔记」角标 + 占位收起箭头；
+           详情里是工具栏（H / B / I / 无序 / 有序）+ 正文（初始一段占位文案）+ 标签行 + AI 推荐
+           （+ 产品 / + 备忘 / + API，取自推荐池前 3 个未用的）+ 底部「✓ 已保存」。
+           草稿只在内存里，不落盘。 */
+        <div className="tcard open">
+          <div className="tcard-head">
+            <div className="tcard-main">
+              <div
+                ref={noteTitleRef}
+                className="tcard-title"
+                contentEditable
+                suppressContentEditableWarning
+                spellCheck={false}
+                data-ph="无标题笔记"
+                aria-label="新笔记标题"
+                onInput={(e) => {
+                  clearIfEmpty(e);
+                  setNoteTitle(e.currentTarget.textContent.replace(/[\r\n]/g, ""));
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    noteBodyRef.current?.focus();
+                  } else {
+                    onNoteKeyDown(e);
+                  }
+                }}
+                onPaste={pastePlain}
+              />
+            </div>
+            <span className="tcard-date">新笔记</span>
+            <span className="collapse-btn slot-off" aria-hidden="true">
               <Chevron dir="up" />
-            </button>
+            </span>
           </div>
-          <div className="note-toolbar">
-            <button type="button" title="标题" onClick={() => exec("formatBlock", "h2")}>
-              H
-            </button>
-            <button type="button" title="加粗" onClick={() => exec("bold")}>
-              <b>B</b>
-            </button>
-            <button type="button" title="斜体" onClick={() => exec("italic")}>
-              <i>I</i>
-            </button>
-            <button type="button" title="列表" onClick={() => exec("insertUnorderedList")}>
-              •
-            </button>
+          <div className="tcard-detail">
+            <div className="innercard">
+              <div className="innertools">
+                <button type="button" data-fmt="h" title="标题" onClick={() => exec("formatBlock", "h3")}>
+                  <span className="hletter">H</span>
+                </button>
+                <button type="button" data-fmt="b" title="加粗" onClick={() => exec("bold")}>
+                  <span className="bletter">B</span>
+                </button>
+                <button type="button" data-fmt="i" title="斜体" onClick={() => exec("italic")}>
+                  <span style={{ fontStyle: "italic", fontWeight: 700, fontSize: 14 }}>I</span>
+                </button>
+                <button type="button" data-fmt="ul" title="无序列表" onClick={() => exec("insertUnorderedList")}>
+                  <FeatherIcon kind="ul" />
+                </button>
+                <button type="button" data-fmt="ol" title="序号列表" onClick={() => exec("insertOrderedList")}>
+                  <FeatherIcon kind="ol" />
+                </button>
+              </div>
+              <div
+                ref={noteBodyRef}
+                className="docarea"
+                contentEditable
+                suppressContentEditableWarning
+                aria-label="笔记正文"
+                onKeyDown={onNoteKeyDown}
+                dangerouslySetInnerHTML={{ __html: "<p>在这里开始写…先起个标题，再慢慢排结构。</p>" }}
+              />
+            </div>
+            <div className="tagrow">
+              <span className="lbl">标签：</span>
+              {noteTags.length === 0 ? (
+                <span className="hint">还没有标签</span>
+              ) : (
+                noteTags.map((t) => (
+                  <span key={t} className="tag">
+                    {t}
+                  </span>
+                ))
+              )}
+            </div>
+            <div className="tagrow">
+              <span className="lbl">AI 推荐：</span>
+              {["产品", "备忘", "API", "生活", "计划", "同步"]
+                .filter((t) => !noteTags.includes(t))
+                .slice(0, 3)
+                .map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    className="aitag"
+                    onClick={() => setNoteTags((cur) => [...cur, t])}
+                  >
+                    + {t}
+                  </button>
+                ))}
+              {["产品", "备忘", "API", "生活", "计划", "同步"].filter((t) => !noteTags.includes(t)).length ===
+                0 ? (
+                <span className="hint">暂无推荐</span>
+              ) : null}
+            </div>
+            <div className="detailfoot">
+              <span className={`savedtip${savedFlash ? " show" : ""}`}>✓ 已保存</span>
+            </div>
           </div>
-          <div
-            ref={noteBodyRef}
-            className="note-body"
-            contentEditable
-            suppressContentEditableWarning
-            onKeyDown={onNoteKeyDown}
-            data-placeholder="输入正文"
-          />
         </div>
       ) : tab === "recording" && sub === "mic" ? (
         <div className="rec-panel">
@@ -2022,7 +1889,14 @@ function TabContent({
           domain={newsDomain}
           onDomain={setNewsDomain}
           region={hotRegion}
-          onRegion={setHotRegion}
+          onRegion={onHotRegion}
+          hotKind={hotKind}
+          onHotKind={onHotKind}
+          hotChart={hotChart}
+          onHotChart={onHotChart}
+          hotOpen={hotOpen}
+          onHotToggle={onHotToggle}
+          onHotRetry={runHotFetch}
           showToast={showToast}
         />
       ) : (
@@ -2107,6 +1981,47 @@ export default function App() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const searchInputRef = useRef<HTMLInputElement>(null);
+
+  /* 托盘：启动时建一个托盘图标，点一下显示窗口；托盘菜单「显示 / 退出」。
+     托盘是 Tauri core 功能（Cargo 里开 tray-icon feature），不用另装插件包。
+     建不起来不影响主界面，失败就静默跳过。 */
+  const trayRef = useRef<TrayIcon | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const win = getCurrentWindow();
+        const showWin = async () => {
+          await win.show().catch(() => {});
+          await win.setFocus().catch(() => {});
+        };
+        const menu = await Menu.new({
+          items: [
+            { id: "show", text: "显示", action: () => { void showWin(); } },
+            { id: "quit", text: "退出", action: () => { void win.close().catch(() => {}); } },
+          ],
+        });
+        const icon = await defaultWindowIcon().catch(() => null);
+        if (cancelled) return;
+        const tray = await TrayIcon.new({
+          ...(icon ? { icon } : {}),
+          menu,
+          tooltip: "闪念",
+          action: (event) => {
+            if (event.type === "Click" && event.button === "Left") void showWin();
+          },
+        });
+        trayRef.current = tray;
+      } catch {
+        // 托盘建不起来不影响主界面
+      }
+    })();
+    return () => {
+      cancelled = true;
+      void trayRef.current?.close().catch(() => {});
+      trayRef.current = null;
+    };
+  }, []);
 
   const [toast, setToast] = useState<{ id: number; text: string } | null>(null);
   const toastTimer = useRef<number | undefined>(undefined);
@@ -2478,9 +2393,9 @@ export default function App() {
           <button
             type="button"
             className="window-btn close"
-            onClick={() => getCurrentWindow().close()}
-            title="关闭"
-            aria-label="关闭"
+            onClick={() => getCurrentWindow().hide()}
+            title="最小化到托盘"
+            aria-label="最小化到托盘"
           >
             <FigIcon name="window-close" className="window-sys-icon" />
           </button>

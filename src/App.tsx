@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import "./styles/themes.css";
 import { getCurrentWindow, LogicalPosition } from "@tauri-apps/api/window";
 import { TrayIcon } from "@tauri-apps/api/tray";
@@ -2034,6 +2034,12 @@ async function beginManualDrag(e: React.MouseEvent) {
 export default function App() {
   const [theme, setTheme] = useStored("shimmer.theme", "starlit_purple_blue");
   const [fontSize, setFontSize] = useStored("shimmer.fontSize", "standard");
+  useLayoutEffect(() => {
+    const { dataset } = document.documentElement;
+    dataset.theme = theme;
+    dataset.fontSize = fontSize;
+  }, [theme, fontSize]);
+
   const [, setBooted] = useStored("shimmer.booted", false);
   /* P1-6 / P1-4：启动时决定去向——没完成过启动进欢迎页；绑定的文件夹丢了或数据坏了进恢复页；否则回主界面（读 shimmer.lastTab） */
   const [boot, setBoot] = useState<BootState | null>(() => {

@@ -6,7 +6,7 @@
  * 3 档字号同样照抄 QingJian style.css。
  */
 
-:root,
+:root:not([data-theme]),
 :root[data-theme="starlit_purple_blue"] {
   --seed: #e8c5ff;
   --canvas: #fbf9ff;
@@ -544,6 +544,8 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .login-field input::placeholder { color: var(--faint); }
 .login-tip { min-height: 65px; margin-top: 16px; padding: 12px; border-radius: 12px; background: var(--note); color: var(--muted); font-size: 11px; line-height: 18px; }
 .boot-login .boot-primary, .boot-new .boot-primary { min-height: 42px; border-radius: 11px; padding: 0; font-size: 14px; font-weight: 700; }
+:root[data-theme="warm_apricot"] :is(.boot-login, .boot-new) .boot-primary { background: #8c542f; }
+:root[data-theme="warm_apricot"] :is(.boot-login, .boot-new) .boot-primary:hover { background: #7c4a26; }
 .boot-login .boot-primary { margin-top: 23px; }
 .login-skip { display: block; width: 100%; min-height: 36px; margin-top: 20px; padding: 6px; border: 0; background: transparent; color: var(--boot-note-text); font-size: 12px; font-weight: 500; line-height: 20px; }
 .login-skip:hover { color: var(--text); }

@@ -596,7 +596,6 @@ function BottomBar({
   loggedIn,
   message,
   onMessageDone,
-  onBell,
   onOpenLogin,
   onOpenRename,
   onOpenAvatar,
@@ -609,7 +608,6 @@ function BottomBar({
   loggedIn: boolean;
   message: BbMessage | null;
   onMessageDone: () => void;
-  onBell: () => void;
   onOpenLogin: () => void;
   onOpenRename: () => void;
   onOpenAvatar: () => void;
@@ -645,15 +643,7 @@ function BottomBar({
           </span>
         ) : null}
       </div>
-      <div className="bb-emoji-slot">
-        {message ? (
-          <span className="bb-emoji">{message.emoji}</span>
-        ) : (
-          <button type="button" className="bb-bell" title="提醒" aria-label="提醒" onClick={onBell}>
-            <FigIcon name="bell-unset" className="bb-bell-icon" />
-          </button>
-        )}
-      </div>
+      {message && <div className="bb-emoji-slot"><span className="bb-emoji">{message.emoji}</span></div>}
       {menuOpen ? (
         <>
           <div
@@ -1322,13 +1312,15 @@ export interface OnlineEngine {
 }
 
 /* ---------- 各页内容区（P0：全部为空态，不编造内容） ---------- */
-function CountBar({ label, onExport }: { label: string; onExport?: () => void }) {
+function CountBar({ label, onExport, onClearTrash }: { label: string; onExport?: () => void; onClearTrash?: () => void }) {
+  const labelForAction = onClearTrash ? "清空回收站" : "导出";
+  const action = onClearTrash ?? onExport;
   return (
     <div className="count-bar">
       <span>{label}</span>
-      {onExport ? (
-        <button type="button" className="count-export" title="导出" aria-label="导出" onClick={onExport}>
-          <FigIcon name="export" />
+      {action ? (
+        <button type="button" className="count-export" title={labelForAction} aria-label={labelForAction} onClick={action}>
+          <FigIcon name={onClearTrash ? "secondary-recycle" : "export"} />
         </button>
       ) : null}
     </div>
@@ -1377,7 +1369,7 @@ function NewsContent({
     const items = hotItems(region, hotKind, hotChart).slice(0, 10);
     const isShop = hotKind === "shop";
     return (
-      <div className="news-page">
+      <div className="news-page news-page--hot">
         <div className="hot-filters">
           <label className="hotf">
             <select value={region} onChange={(e) => onRegion(e.target.value as HotRegion)} aria-label="热点榜地区">
@@ -1647,7 +1639,7 @@ function TabContent({
   const emptyText = EMPTY_TEXT[tab][sub] ?? "";
 
   return (
-    <div className="tab-content">
+    <div className="tab-content" data-tab={tab}>
       <div className={tab === "notes" || tab === "news" ? "subnav subnav--3" : "subnav"}>
         {subnav.map((s) => {
           const btn = (
@@ -1998,6 +1990,7 @@ function TabContent({
             <CountBar
               label={countLabel}
               onExport={tab === "memos" || tab === "notes" ? onExport : undefined}
+              onClearTrash={sub === "recycle" ? () => showToast("回收站是空的") : undefined}
             />
           ) : null}
           {emptyText ? <EmptyCard text={emptyText} /> : null}
@@ -2665,7 +2658,6 @@ export default function App() {
             loggedIn={loggedIn}
             message={bbMessage}
             onMessageDone={() => setBbMessage(null)}
-            onBell={() => showToast("暂无提醒")}
             onOpenLogin={() => setBoot({ page: "login", from: "menu" })}
             onOpenRename={() => {
               setRenameName(accountName);

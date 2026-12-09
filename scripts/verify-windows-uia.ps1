@@ -286,7 +286,7 @@ function Verify-ScreenDock($Window, $Side) {
 }
 
 $app = Join-Path $env:ProgramFiles '闪念\shimmer.exe'
-$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--force-renderer-accessibility'
+$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--force-renderer-accessibility --remote-debugging-port=9227'
 $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $env:RUNNER_TEMP 'shimmer-uia-profile'
 $interfaceError = $null
 try {
@@ -533,6 +533,27 @@ function Read-Notifications($Mode) {
   $json | ConvertFrom-Json
 }
 
+@'
+const targets = await (await fetch("http://127.0.0.1:9227/json/list")).json();
+const target = targets.find((entry) => entry.type === "page" && !entry.url.includes("cardWindow"));
+const page = new WebSocket(target.webSocketDebuggerUrl);
+await new Promise((resolve, reject) => { page.onopen = resolve; page.onerror = reject; });
+const result = await new Promise((resolve) => {
+  page.onmessage = ({data}) => { const message=JSON.parse(data); if (message.id===1) resolve(message); };
+  page.send(JSON.stringify({id:1,method:"Runtime.evaluate",params:{awaitPromise:true,returnByValue:true,expression:`(async () => {
+    const state = { url: location.href, text: document.body.innerText.slice(0, 240), agent: navigator.userAgent };
+    try {
+      await window.__TAURI_INTERNALS__.invoke("sync_windows_reminders", {
+        scope: "diagnostic",
+        reminders: [{ id: "diagnostic", title: "Shimmer diagnostic", at: Date.now()+60000 }]
+      });
+      return {...state, result: "registered"};
+    } catch(error) { return {...state, error: String(error)}; }
+  })()`}}));
+});
+console.log(JSON.stringify(result));
+page.close();
+'@ | Set-Content (Join-Path $probeRoot 'Diagnose.mjs')
 function Wait-ForToast($Title, $TimeoutSeconds) {
   $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
   do {
@@ -571,8 +592,13 @@ try {
   Get-Service '*Wpn*' | Select-Object Name,Status | Format-Table -AutoSize | Out-String | Write-Host
   $baseline = Read-Notifications 'scheduled'
   Write-Host "Native queue contains $(@($baseline.entries).Count) entries."
-  $null = Wait-For "Windows native reminder registration" {
-    @((Read-Notifications 'scheduled').entries | Where-Object { $_.Contains($prefix) }).Count -eq 3
+  try {
+    $null = Wait-For "Windows native reminder registration" {
+      @((Read-Notifications 'scheduled').entries | Where-Object { $_.Contains($prefix) }).Count -eq 3
+    }
+  } catch {
+    node (Join-Path $probeRoot 'Diagnose.mjs')
+    throw
   }
   $null = Wait-ForToast "$prefix foreground" 30
   Write-Host "Windows delivered a scheduled toast with Shimmer in the foreground."

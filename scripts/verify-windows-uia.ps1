@@ -462,6 +462,8 @@ try {
   Type-Text $main "便签标题" "Shimmer Windows memo"
   Type-Text $main "清单第 1 行" "Restart proof"
   if ($env:SHIMMER_VERIFY_TRANSITIONS_ONLY -eq '1') {
+    Click $main "收起卡片"
+    Click $main "展开 Shimmer Windows memo"
     Click $main "贴边"
     $null = Element $main "打开贴边卡片 Shimmer Windows memo"
     Verify-WorkspaceTransitions $main $process "Shimmer Windows memo"

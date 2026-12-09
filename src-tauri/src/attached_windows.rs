@@ -195,3 +195,39 @@ pub fn set_workspace_visibility(
     }
     Ok(())
 }
+
+#[tauri::command]
+pub fn set_workspace_shape(window: tauri::WebviewWindow, rects: Vec<[i32; 4]>) -> Result<(), String> {
+    crate::folder_data::check_main(&window)?;
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::{POINT, RECT};
+        use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, CombineRgn, CreateRectRgn, DeleteObject, SetWindowRgn, RGN_OR};
+        use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowRect;
+        let handle = window.hwnd().map_err(|err| err.to_string())?.0;
+        if rects.is_empty() || rects.len() > 512 { return Err("窗口区域无效".into()); }
+        unsafe {
+            let mut bounds: RECT = std::mem::zeroed();
+            let mut client = POINT { x: 0, y: 0 };
+            if GetWindowRect(handle, &mut bounds) == 0 || ClientToScreen(handle, &mut client) == 0 {
+                return Err(std::io::Error::last_os_error().to_string());
+            }
+            let (x, y) = (client.x - bounds.left, client.y - bounds.top);
+            let region = CreateRectRgn(0, 0, 0, 0);
+            if region.is_null() { return Err("无法创建窗口区域".into()); }
+            for [left, top, right, bottom] in rects {
+                let part = CreateRectRgn(x + left, y + top, x + right, y + bottom);
+                if part.is_null() { continue; }
+                CombineRgn(region, region, part, RGN_OR);
+                DeleteObject(part);
+            }
+            if SetWindowRgn(handle, region, 1) == 0 {
+                DeleteObject(region);
+                return Err("无法应用窗口区域".into());
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = rects;
+    Ok(())
+}

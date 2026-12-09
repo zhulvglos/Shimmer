@@ -4,7 +4,7 @@ import { emitTo, TauriEvent } from "@tauri-apps/api/event";
 import { WebviewWindow, getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { currentMonitor, getCurrentWindow, LogicalPosition } from "@tauri-apps/api/window";
 import type { UnlistenFn } from "@tauri-apps/api/event";
-import { clearAttachedStrip, isMovingWindow, positionAttachedWindows, revealDockedWindow, setAttachedStrip, setStripHover, widthOfStrip } from "./DesktopDock";
+import { clearAttachedStrip, isUnifiedWorkspace, isMovingWindow, positionAttachedWindows, revealDockedWindow, setAttachedStrip, setStripHover, widthOfStrip } from "./DesktopDock";
 import { cardTitle, type LocalCard } from "./cardStore";
 
 import { CardLines } from "./LocalCards";
@@ -169,7 +169,7 @@ export function useCardWindows(key: string, cards: LocalCard[], enabled: boolean
 
   const hasPins = cards.some((card) => card.pinned && !card.deletedAt);
   useEffect(() => {
-    if (!enabled || !hasPins || !isTauri()) return;
+    if (!enabled || !hasPins || !isTauri() || isUnifiedWorkspace()) return;
     let live = true;
     let busy = false;
     let pending = false;
@@ -356,7 +356,7 @@ function CardFloat({ card, close, jump, save, index = 0 }: { card: LocalCard; cl
   </article>;
 }
 
-function EdgeCards({ cards, left, jump, unpin, hover }: { cards: LocalCard[]; left: boolean; jump: (id: string) => void; unpin: (id: string) => void; hover?: (inside: boolean) => void }) {
+export function EdgeCards({ cards, left, jump, unpin, hover }: { cards: LocalCard[]; left: boolean; jump: (id: string) => void; unpin: (id: string) => void; hover?: (inside: boolean) => void }) {
   return <div className={`card-edge-list${left ? " left" : ""}`}>
     {cards.filter((card) => card.pinned && !card.deletedAt).map((card) => {
       const title = cardTitle(card);

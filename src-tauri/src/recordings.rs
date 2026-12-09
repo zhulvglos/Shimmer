@@ -1,0 +1,146 @@
+use crate::folder_data::{absolute, atomic_write, check_main};
+use base64::{engine::general_purpose::STANDARD, Engine};
+use serde::{Deserialize, Serialize};
+use std::{fs, path::{Path, PathBuf}};
+
+type Result<T> = std::result::Result<T, String>;
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Recording {
+    id: String,
+    created_at: u64,
+    duration: u64,
+    path: PathBuf,
+    #[serde(default)]
+    deleted: bool,
+    #[serde(default)]
+    transcript: Option<String>,
+    #[serde(default)]
+    summary: Option<String>,
+    #[serde(default)]
+    transcribe_failed: bool,
+}
+
+fn metadata(folder: &Path, id: &str) -> Result<PathBuf> {
+    if id.len() != 36 || !id.chars().all(|ch| ch.is_ascii_hexdigit() || ch == '-') {
+        return Err("录音 ID 无效".into());
+    }
+    Ok(folder.join("recordings-index").join(format!("{id}.json")))
+}
+
+fn read(folder: &Path, id: &str) -> Result<Recording> {
+    let bytes = fs::read(metadata(folder, id)?).map_err(|_| "找不到这条录音记录")?;
+    serde_json::from_slice(&bytes).map_err(|_| "录音记录无法读取".into())
+}
+
+fn write(folder: &Path, recording: &Recording, replace: bool) -> Result<()> {
+    let path = metadata(folder, &recording.id)?;
+    let bytes = serde_json::to_vec(recording).map_err(|err| err.to_string())?;
+    atomic_write(&path, &bytes, replace)
+}
+
+pub async fn load_audio(folder: String, id: String) -> Result<Vec<u8>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let recording = read(&absolute(folder)?, &id)?;
+        if recording.deleted { return Err("录音已移到回收站".into()); }
+        if fs::metadata(&recording.path).map_err(|_| "原录音文件已移动或无法读取")?.len() > 96 * 1024 * 1024 {
+            return Err("录音文件超过 96 MB".into());
+        }
+        fs::read(&recording.path).map_err(|_| "原录音文件已移动或无法读取".into())
+    }).await.map_err(|err| err.to_string())?
+}
+
+#[tauri::command]
+pub async fn save_recording(window: tauri::WebviewWindow, folder: String, output: Option<String>, id: String,
+    created_at: u64, duration: u64, audio: String) -> Result<Recording> {
+    check_main(&window)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let folder = absolute(folder)?;
+        if !folder.join("shimmer.json").is_file() { return Err("请先打开本地数据目录".into()); }
+        let index = metadata(&folder, &id)?;
+        if index.exists() { return read(&folder, &id); }
+        let output = match output {
+            None => folder.join("recordings"),
+            Some(path) => absolute(path)?,
+        };
+        fs::create_dir_all(&output).map_err(|err| err.to_string())?;
+        fs::create_dir_all(folder.join("recordings-index")).map_err(|err| err.to_string())?;
+        if audio.len() > 128 * 1024 * 1024 { return Err("录音文件超过 96 MB".into()); }
+        let audio = STANDARD.decode(audio).map_err(|_| "音频编码无效")?;
+        if !audio.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) { return Err("没有收到有效的录音数据".into()); }
+        let path = output.join(format!("闪念-{created_at}-{id}.webm"));
+        atomic_write(&path, &audio, false)?;
+        let recording = Recording {
+            id, created_at, duration, path, deleted: false, transcript: None, summary: None, transcribe_failed: false,
+        };
+        if let Err(error) = write(&folder, &recording, false) {
+            let _ = fs::remove_file(&recording.path);
+            return Err(error);
+        }
+        Ok(recording)
+    }).await.map_err(|err| err.to_string())?
+}
+
+#[tauri::command]
+pub async fn list_recordings(window: tauri::WebviewWindow, folder: String) -> Result<Vec<Recording>> {
+    check_main(&window)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let folder = absolute(folder)?;
+        let mut recordings = Vec::new();
+        let entries = match fs::read_dir(folder.join("recordings-index")) {
+            Ok(entries) => entries,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(recordings),
+            Err(err) => return Err(err.to_string()),
+        };
+        for entry in entries {
+            let entry = entry.map_err(|err| err.to_string())?;
+            let path = entry.path();
+            if path.extension().and_then(|ext| ext.to_str()) != Some("json") { continue; }
+            if let Some(id) = path.file_stem().and_then(|stem| stem.to_str()) { recordings.push(read(&folder, id)?); }
+        }
+        recordings.sort_by_key(|recording| std::cmp::Reverse(recording.created_at));
+        Ok(recordings)
+    }).await.map_err(|err| err.to_string())?
+}
+
+#[tauri::command]
+pub async fn read_recording_audio(window: tauri::WebviewWindow, folder: String, id: String) -> Result<tauri::ipc::Response> {
+    check_main(&window)?;
+    Ok(tauri::ipc::Response::new(load_audio(folder, id).await?))
+}
+
+pub async fn transcript(folder: &str, id: &str) -> Result<String> {
+    let folder = absolute(folder.to_owned())?;
+    let id = id.to_owned();
+    tauri::async_runtime::spawn_blocking(move || {
+        let recording = read(&folder, &id)?;
+        if recording.deleted { return Err("录音已移到回收站".into()); }
+        recording.transcript.ok_or_else(|| "请先完成转写".into())
+    }).await.map_err(|err| err.to_string())?
+}
+
+pub async fn update(folder: String, id: String, action: &'static str, content: Option<String>) -> Result<Recording> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let folder = absolute(folder)?;
+        let mut recording = read(&folder, &id)?;
+        match action {
+            "trash" => recording.deleted = true,
+            "restore" => recording.deleted = false,
+            "transcription" if !recording.deleted => {
+                recording.transcribe_failed = content.is_none();
+                if content.is_some() { recording.transcript = content; recording.summary = None; }
+            }
+            "summary" if !recording.deleted => recording.summary = content,
+            _ => return Err("录音状态已变更".into()),
+        }
+        write(&folder, &recording, true)?;
+        Ok(recording)
+    }).await.map_err(|err| err.to_string())?
+}
+
+#[tauri::command]
+pub async fn move_recording_to_trash(window: tauri::WebviewWindow, folder: String, id: String, restore: bool) -> Result<Recording> {
+    check_main(&window)?;
+    update(folder, id, if restore { "restore" } else { "trash" }, None).await
+}

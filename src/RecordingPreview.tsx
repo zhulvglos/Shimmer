@@ -1,40 +1,12 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import type { useRecording } from "./recordings";
 
 type Device = { id: string; label: string; virtual?: boolean };
-type Session = { startedAt: number | null; elapsed: number };
 
 const wave = [6, 13, 25, 20, 14, 34, 9, 28, 16, 32, 11, 29, 45, 35, 43, 22, 34, 17, 28, 12, 24, 10, 15, 6, 14, 9, 10, 12, 21, 12, 19, 10, 15, 7];
 
-export function useRecordingPreview() {
-  const [session, setSession] = useState<Session | null>(null);
-  const [now, setNow] = useState(0);
-  const startedAt = session?.startedAt;
-  useEffect(() => {
-    if (startedAt == null) return;
-    const timer = window.setInterval(() => setNow(Date.now()), 125);
-    return () => window.clearInterval(timer);
-  }, [startedAt]);
-  const elapsed = session ? session.elapsed + (startedAt == null ? 0 : Math.max(0, now - startedAt)) : 0;
-  const seconds = Math.floor(elapsed / 1000);
-  return {
-    active: session !== null,
-    paused: session !== null && startedAt === null,
-    time: `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`,
-    toggle: () => {
-      const timestamp = Date.now();
-      setNow(timestamp);
-      setSession((current) => {
-        if (!current) return { startedAt: timestamp, elapsed: 0 };
-        if (current.startedAt === null) return { ...current, startedAt: timestamp };
-        return { startedAt: null, elapsed: current.elapsed + timestamp - current.startedAt };
-      });
-    },
-    end: () => setSession(null),
-  };
-}
-
 export function RecordingPreview({ recording, mic, devices, onMic, icon, compact, onEnd }: {
-  recording: ReturnType<typeof useRecordingPreview>;
+  recording: ReturnType<typeof useRecording>;
   mic: string;
   devices: Device[];
   onMic: (id: string) => void;
@@ -68,7 +40,7 @@ export function RecordingPreview({ recording, mic, devices, onMic, icon, compact
   if (compact) return <div className={`rec-compact${paused ? " paused" : ""}`}>{status}<strong>{time}</strong>{actions}{confirmation}</div>;
   const label = (device: Device) => device.virtual ? `${device.label}（虚拟）` : device.label;
   const selectedDevice = devices.find((device) => device.id === mic) ?? devices[0];
-  return <section className={`rec-hero${paused ? " paused" : " recording"}`} aria-label="录音演示面板">
+  return <section className={`rec-hero${paused ? " paused" : " recording"}`} aria-label="录音面板">
     {status}
     <div className="rec-timer">{time}</div>
     <div className="rec-bars" aria-hidden="true">

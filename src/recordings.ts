@@ -1,0 +1,188 @@
+import { useEffect, useRef, useState } from "react";
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import type { DeviceOpt, OnlineEngine } from "./App";
+
+export const DEFAULT_RECORDINGS = "数据文件夹 / recordings";
+
+export interface SavedRecording {
+  id: string;
+  createdAt: number;
+  duration: number;
+  path: string;
+  transcript?: string;
+  summary?: string;
+  transcribeFailed: boolean;
+  deleted: boolean;
+}
+
+type Pending = { id: string; createdAt: number; duration: number; blob: Blob };
+type Capture = { recorder: MediaRecorder; stream: MediaStream; chunks: Blob[]; createdAt: number; runningAt: number; elapsed: number };
+
+export function recordingDuration(milliseconds: number) {
+  const seconds = Math.floor(Math.max(0, milliseconds) / 1000);
+  return [Math.floor(seconds / 60), seconds % 60].map((n) => String(n).padStart(2, "0")).join(":");
+}
+
+export function modelRequest(engine: OnlineEngine) {
+  return { apiUrl: engine.apiUrl.trim(), modelId: engine.modelId.trim() };
+}
+
+export function audioError(error: unknown, fallback: string) {
+  return typeof error === "string" ? error : fallback;
+}
+
+export function useMicrophones() {
+  const [devices, setDevices] = useState<DeviceOpt[]>([{ id: "default", label: "系统默认麦克风" }]);
+  useEffect(() => {
+    let mounted = true;
+    const media = navigator.mediaDevices;
+    if (!media) return;
+    const update = () => void media.enumerateDevices().then((items) => {
+      if (!mounted) return;
+      setDevices([{ id: "default", label: "系统默认麦克风" }, ...items.filter((item) =>
+        item.kind === "audioinput" && item.deviceId && item.deviceId !== "default" && item.deviceId !== "communications")
+        .map((item, index) => ({ id: item.deviceId, label: item.label || `麦克风 ${index + 1}` }))]);
+    }).catch(() => {});
+    update();
+    media.addEventListener("devicechange", update);
+    window.addEventListener("shimmer-microphones", update);
+    return () => {
+      mounted = false;
+      media.removeEventListener("devicechange", update);
+      window.removeEventListener("shimmer-microphones", update);
+    };
+  }, []);
+  return devices;
+}
+
+function asBase64(blob: Blob) {
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(",", 2)[1]);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+}
+
+export function useRecording(folder: string | null, output: string, mic: string, notice: (message: string) => void) {
+  const capture = useRef<Capture | null>(null);
+  const pending = useRef<Pending | null>(null);
+  const busy = useRef(false);
+  const alive = useRef(true);
+  const [phase, setPhase] = useState<"idle" | "recording" | "paused" | "saving" | "failed">("idle");
+  const [elapsed, setElapsed] = useState(0);
+  const [recordings, setRecordings] = useState<SavedRecording[]>([]);
+  const [loadError, setLoadError] = useState("");
+  const reload = async () => {
+    if (!isTauri() || !folder) return;
+    try {
+      const entries = await invoke<SavedRecording[]>("list_recordings", { folder });
+      if (alive.current) { setRecordings(entries); setLoadError(""); }
+    } catch (error) {
+      if (alive.current) setLoadError(audioError(error, "无法读取录音列表，请重试"));
+    }
+  };
+  useEffect(() => {
+    alive.current = true;
+    void reload();
+    return () => {
+      alive.current = false;
+      const current = capture.current;
+      capture.current = null;
+      if (current?.recorder.state !== "inactive") current?.recorder.stop();
+      current?.stream.getTracks().forEach((track) => track.stop());
+    };
+  }, [folder]);
+  useEffect(() => {
+    if (phase !== "recording") return;
+    const timer = window.setInterval(() => {
+      const current = capture.current;
+      if (current) setElapsed(current.elapsed + Date.now() - current.runningAt);
+    }, 125);
+    return () => window.clearInterval(timer);
+  }, [phase]);
+
+  const save = async () => {
+    if (!pending.current || !folder || busy.current) return;
+    busy.current = true;
+    const { blob, ...entry } = pending.current;
+    setPhase("saving");
+    try {
+      const audio = await asBase64(blob);
+      const saved = await invoke<SavedRecording>("save_recording", {
+        ...entry, audio, folder, output: output === DEFAULT_RECORDINGS ? null : output,
+      });
+      setRecordings((items) => [saved, ...items.filter((item) => item.id !== saved.id)]);
+      pending.current = null;
+      setPhase("idle");
+      notice("录音已保存");
+    } catch (error) {
+      setPhase("failed");
+      notice(audioError(error, "保存录音失败，请重试"));
+    } finally { busy.current = false; }
+  };
+
+  const toggle = async () => {
+    const current = capture.current;
+    if (current) {
+      if (current.recorder.state === "paused") {
+        current.recorder.resume();
+        current.runningAt = Date.now();
+        setPhase("recording");
+      } else if (current.recorder.state === "recording") {
+        current.recorder.pause();
+        current.elapsed += Date.now() - current.runningAt;
+        setElapsed(current.elapsed);
+        setPhase("paused");
+      }
+      return;
+    }
+    if (busy.current || pending.current) return;
+    if (!isTauri() || !folder) { notice("请在闪念桌面版打开本地数据目录后录音"); return; }
+    busy.current = true;
+    let stream: MediaStream | undefined;
+    try {
+      const mimeType = "audio/webm;codecs=opus";
+      if (!MediaRecorder.isTypeSupported(mimeType)) { notice("此设备暂不支持 WebM 录音"); return; }
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: !mic || mic === "default" || mic === "mic-array" ? true : { deviceId: { exact: mic } },
+      });
+      if (!alive.current) { stream.getTracks().forEach((track) => track.stop()); return; }
+      const recorder = new MediaRecorder(stream, { mimeType });
+      const now = Date.now();
+      const session = { recorder, stream, chunks: [] as Blob[], createdAt: now, runningAt: now, elapsed: 0 };
+      recorder.ondataavailable = (event) => { if (event.data.size) session.chunks.push(event.data); };
+      recorder.start(1000);
+      capture.current = session;
+      setElapsed(0);
+      setPhase("recording");
+      window.dispatchEvent(new Event("shimmer-microphones"));
+    } catch {
+      stream?.getTracks().forEach((track) => track.stop());
+      notice("无法打开麦克风，请检查设备和 Windows 麦克风权限");
+    } finally { busy.current = false; }
+  };
+
+  const end = (discard: boolean) => {
+    const current = capture.current;
+    if (!current) return;
+    capture.current = null;
+    const duration = current.elapsed + (current.recorder.state === "recording" ? Date.now() - current.runningAt : 0);
+    setPhase("saving");
+    current.recorder.onstop = () => {
+      current.stream.getTracks().forEach((track) => track.stop());
+      if (discard) { setPhase("idle"); return; }
+      const blob = new Blob(current.chunks, { type: "audio/webm" });
+      if (!blob.size) { setPhase("idle"); notice("未采集到音频，请重新录音"); return; }
+      pending.current = { id: crypto.randomUUID(), createdAt: current.createdAt, duration, blob };
+      void save();
+    };
+    current.recorder.stop();
+  };
+  return {
+    active: phase === "recording" || phase === "paused", paused: phase === "paused",
+    time: recordingDuration(elapsed), toggle, end, phase, recordings, reload, loadError, saving: phase === "saving",
+    retry: save,
+    discard: () => { pending.current = null; setPhase("idle"); },
+  };
+}

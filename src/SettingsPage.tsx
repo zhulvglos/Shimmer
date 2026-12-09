@@ -7,12 +7,15 @@ import {
 import {
   Chevron,
   FigIcon,
-  MIC_OPTIONS,
   SHORTCUT_DEFAULTS,
   comboOf,
   deviceLabel,
 } from "./App";
 import type { DeviceOpt, OnlineEngine } from "./App";
+import { invoke } from "@tauri-apps/api/core";
+import { open } from "@tauri-apps/plugin-dialog";
+import { ModelConnection } from "./ModelConnection";
+import { DEFAULT_RECORDINGS } from "./recordings";
 
 const THEMES: { id: string; label: string }[] = [
   { id: "warm_apricot", label: "暖杏色" },
@@ -115,10 +118,9 @@ export function SettingsPage({
   onOnlineAsr,
   summary,
   onSummary,
-  summaryDefault,
-  onSummaryDefault,
   mic,
   onMic,
+  microphones,
   speaker,
   onSpeaker,
   recFolder,
@@ -143,10 +145,9 @@ export function SettingsPage({
   onOnlineAsr: (v: OnlineEngine) => void;
   summary: OnlineEngine;
   onSummary: (v: OnlineEngine) => void;
-  summaryDefault: boolean;
-  onSummaryDefault: (v: boolean) => void;
   mic: string;
   onMic: (v: string) => void;
+  microphones: DeviceOpt[];
   speaker: string;
   onSpeaker: (v: string) => void;
   recFolder: string;
@@ -178,8 +179,7 @@ export function SettingsPage({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [chosenFile, setChosenFile] = useState("");
   const [importTarget, setImportTarget] = useState<"memos" | "notes">("memos");
-  const [editingFolder, setEditingFolder] = useState(false);
-  const [folderDraft, setFolderDraft] = useState(recFolder);
+  const [modelInfo, setModelInfo] = useState("");
 
   const toggle = (id: string) => setExpanded((cur) => cur.includes(id) ? cur.filter((entry) => entry !== id) : [...cur, id]);
 
@@ -401,51 +401,12 @@ export function SettingsPage({
           onToggle={() => toggle("recFolder")}
         >
           <p className="recfolder-current">当前路径<strong>{recFolder}</strong></p>
-          {editingFolder ? (
-            <div className="recfolder-edit">
-              <input
-                className="boot-input"
-                type="text"
-                value={folderDraft}
-                onChange={(e) => setFolderDraft(e.target.value)}
-              />
-              <button
-                type="button"
-                className="btn-primary"
-                onClick={() => {
-                  const v = folderDraft.trim() || "数据文件夹 / recordings";
-                  onRecFolder(v);
-                  setEditingFolder(false);
-                  showToast(`录音文件位置已改为${v}`);
-                }}
-              >
-                确定
-              </button>
-            </div>
-          ) : (
-            <div className="recfolder-actions">
-              <button
-                type="button"
-                className="btn-ghost"
-                onClick={() => {
-                  setFolderDraft(recFolder);
-                  setEditingFolder(true);
-                }}
-              >
-                更改文件夹
-              </button>
-              <button
-                type="button"
-                className="btn-ghost"
-                onClick={() => {
-                  onRecFolder("数据文件夹 / recordings");
-                  showToast("录音文件位置已改为数据文件夹 / recordings");
-                }}
-              >
-                恢复默认
-              </button>
-            </div>
-          )}
+          <div className="recfolder-actions">
+            <button className="btn-ghost" type="button" onClick={() => void open({ directory: true, title: "选择录音文件夹" })
+              .then((path) => { if (typeof path === "string") onRecFolder(path); })
+              .catch(() => showToast("无法打开文件夹选择器"))}>更改文件夹</button>
+            <button className="btn-ghost" type="button" onClick={() => onRecFolder(DEFAULT_RECORDINGS)}>恢复默认</button>
+          </div>
           <p className="engine-note">新录音存到这里。</p>
         </SetRow>
 
@@ -482,63 +443,19 @@ export function SettingsPage({
                 onChange={(e) => onOnlineAsr({ ...onlineAsr, modelId: e.target.value })}
               />
             </label>
-            <label className="engine-field">
-              <span>API Key</span>
-              <input
-                type="password"
-                value={onlineAsr.apiKey}
-                onChange={(e) => onOnlineAsr({ ...onlineAsr, apiKey: e.target.value })}
-              />
-            </label>
-            <div className="engine-actions">
-              <button type="button" className="btn-ghost" onClick={() => showToast("测试功能在 P4 接入")}>
-                测试连接
-              </button>
-              {engineDefault === "online" ? (
-                <button type="button" className="btn-ghost" disabled>
-                  已是默认引擎
-                </button>
-              ) : (
-                <button type="button" className="btn-primary" onClick={() => onEngineDefault("online")}>
-                  设为默认引擎
-                </button>
-              )}
-            </div>
-            <p className="engine-note">测试用内置 3 秒语音。</p>
+            <ModelConnection engine="asr" config={onlineAsr} />
+            {engineDefault !== "online" && <button type="button" className="btn-primary"
+              onClick={() => onEngineDefault("online")}>设为默认引擎</button>}
+            <p className="engine-note">支持兼容 OpenAI 音频转写的接口。测试只使用内置语音。</p>
           </div>
-          <div className={`engine-card${engineDefault === "local" ? " selected" : ""}`}>
-            <div className="engine-head">
-              <span className="engine-title">本地语音识别</span>
-              <button
-                type="button"
-                className="engine-badge as-button"
-                onClick={() => showToast("已重新扫描：Whisper large-v3")}
-              >
-                已识别：Whisper large-v3
-              </button>
-            </div>
-            <p className="engine-note">只扫固定文件夹，不联网。</p>
-            <div className="engine-path">安装目录 / models</div>
-            <p className="engine-note">模型请放到这个文件夹。</p>
-            <div className="model-row">
-              <span className="model-name">Whisper large-v3</span>
-              <span className="model-meta">已在模型文件夹中 · 约 3.1 GB</span>
-              <span className="model-badge">已下载</span>
-            </div>
+          <div className="engine-card">
+            <div className="engine-head"><span className="engine-title">本地语音识别</span></div>
+            <p className="engine-note">Whisper large-v3 · ggml-large-v3.bin · 约 3.1 GB。离线引擎入口已保留。</p>
             <div className="engine-actions">
-              <button type="button" className="btn-ghost" onClick={() => showToast("测试功能在 P4 接入")}>
-                测试（试转一小段）
-              </button>
-              {engineDefault === "local" ? (
-                <button type="button" className="btn-ghost" disabled>
-                  已是默认引擎
-                </button>
-              ) : (
-                <button type="button" className="btn-primary" onClick={() => onEngineDefault("local")}>
-                  设为默认引擎
-                </button>
-              )}
+              <button type="button" className="btn-ghost" onClick={() => void invoke("open_model_download")
+                .catch((error) => setModelInfo(typeof error === "string" ? error : "无法打开阿里云模型下载页"))}>下载离线模型</button>
             </div>
+            {modelInfo && <p className="engine-note" role="status">{modelInfo}</p>}
           </div>
         </SetRow>
 
@@ -573,29 +490,8 @@ export function SettingsPage({
                 onChange={(e) => onSummary({ ...summary, modelId: e.target.value })}
               />
             </label>
-            <label className="engine-field">
-              <span>API Key</span>
-              <input
-                type="password"
-                value={summary.apiKey}
-                onChange={(e) => onSummary({ ...summary, apiKey: e.target.value })}
-              />
-            </label>
-            <div className="engine-actions">
-              <button type="button" className="btn-ghost" onClick={() => showToast("测试功能在 P4 接入")}>
-                测试连接
-              </button>
-              {summaryDefault ? (
-                <button type="button" className="btn-ghost" disabled>
-                  已是默认引擎
-                </button>
-              ) : (
-                <button type="button" className="btn-primary" onClick={() => onSummaryDefault(true)}>
-                  设为默认引擎
-                </button>
-              )}
-            </div>
-            <p className="engine-note">测试用内置一段文字做摘要。</p>
+            <ModelConnection engine="summary" config={summary} />
+            <p className="engine-note">测试使用内置文字。生成实际摘要时会向你配置的模型发送转写正文。</p>
           </div>
         </SetRow>
 
@@ -609,13 +505,13 @@ export function SettingsPage({
             <select
               id="settings-mic"
               className="device-select"
-              value={mic}
+              value={microphones.some((device) => device.id === mic) ? mic : "default"}
               onChange={(e) => {
                 onMic(e.target.value);
-                showToast(`麦克风：${deviceLabel(MIC_OPTIONS, e.target.value)}`);
+                showToast(`麦克风：${deviceLabel(microphones, e.target.value)}`);
               }}
             >
-              {MIC_OPTIONS.map((o) => (
+              {microphones.map((o) => (
                 <option key={o.id} value={o.id}>
                   {o.virtual ? `${o.label}（虚拟）` : o.label}
                 </option>

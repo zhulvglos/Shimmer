@@ -6,7 +6,7 @@ import { availableMonitors, currentMonitor, cursorPosition, getCurrentWindow, ty
 type Point = [number, number];
 type Side = "left" | "right" | "top";
 type Dock = { side: Side; home: Point; hidden: Point };
-const windows = () => isTauri() && /Windows/.test(navigator.userAgent);
+export const isUnifiedWorkspace = () => isTauri() && /Windows/.test(navigator.userAgent);
 const widthOfStrip = 248;
 let attach: { label: string; left: boolean } | undefined;
 let dock: Dock | undefined;
@@ -82,6 +82,9 @@ async function dockNearEdge(preferred: Side): Promise<Dock | undefined> {
   const right = position.x + work.width;
   const tolerance = Math.round(12 * scale);
   const peek = Math.round(10 * scale);
+  const gutter = isUnifiedWorkspace() ? Math.round(110 * scale) : 0;
+  client.x += gutter;
+  size.width -= gutter * 2;
   const dx = client.x - outer.x;
   const dy = client.y - outer.y;
   const homeX = Math.max(position.x, Math.min(client.x, right - size.width)) - dx;
@@ -158,6 +161,13 @@ async function pointerInside() {
   const [cursor, origin, size] = await Promise.all([cursorPosition(), win.innerPosition(), win.innerSize()]);
   const inRect = (x: number, y: number, width: number, height: number) =>
     cursor.x >= x && cursor.x < x + width && cursor.y >= y && cursor.y < y + height;
+  if (isUnifiedWorkspace()) {
+    const scale = window.devicePixelRatio;
+    return Array.from(document.querySelectorAll(".workspace-frame .app-shell, .workspace-rail .edge-tab")).some((element) => {
+      const rect = element.getBoundingClientRect();
+      return inRect(origin.x + rect.left * scale, origin.y + rect.top * scale, rect.width * scale, rect.height * scale);
+    });
+  }
   if (inRect(origin.x, origin.y, size.width, size.height)) return true;
   const strip = attach && stripHovered && await WebviewWindow.getByLabel(attach.label);
   if (!strip || !await strip.isVisible()) return false;
@@ -220,7 +230,7 @@ export function beginWindowDrag(event: ReactPointerEvent<HTMLElement>) {
     await pendingBeforeDrag;
     const [origin, cursor, scale, maximized] = await initial;
     if (maximized) return;
-    if (windows()) {
+    if (isUnifiedWorkspace()) {
       return positionAttachedWindows(undefined, [Math.round(cursor.x - origin.x), Math.round(cursor.y - origin.y)]);
     }
     return positionAttachedWindows([Math.round(origin.x + (screen.x - screenX) * scale), Math.round(origin.y + (screen.y - screenY) * scale)]);
@@ -247,7 +257,7 @@ export function beginWindowDrag(event: ReactPointerEvent<HTMLElement>) {
       if (sent && ev.type === "pointerup") await moveNative();
     }).catch(() => {}).finally(() => {
       moving = false;
-      if (sent && ev.type === "pointerup" && windows()) {
+      if (sent && ev.type === "pointerup" && isUnifiedWorkspace()) {
         const dx = ev.screenX - screenX;
         const dy = ev.screenY - screenY;
         scheduleDock(-dy > Math.abs(dx) ? "top" : dx < 0 ? "left" : "right");

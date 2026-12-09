@@ -9,11 +9,11 @@ const DATA_FILE: &str = "shimmer.json";
 const MAX_BYTES: u64 = 96 * 1024 * 1024;
 type Result<T> = std::result::Result<T, String>;
 
-fn check_main(window: &tauri::WebviewWindow) -> Result<()> {
+pub(crate) fn check_main(window: &tauri::WebviewWindow) -> Result<()> {
     if window.label() == "main" { Ok(()) } else { Err("只能从主窗口管理本地数据".into()) }
 }
 
-fn absolute(path: String) -> Result<PathBuf> {
+pub(crate) fn absolute(path: String) -> Result<PathBuf> {
     let path = PathBuf::from(path);
     if path.is_absolute() { Ok(path) } else { Err("请选择完整的本地路径".into()) }
 }
@@ -27,7 +27,7 @@ fn read_limited(path: &Path) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn atomic_write(path: &Path, bytes: &[u8], replace: bool) -> Result<()> {
+pub(crate) fn atomic_write(path: &Path, bytes: &[u8], replace: bool) -> Result<()> {
     if bytes.len() as u64 > MAX_BYTES { return Err("文件超过 96 MB".into()); }
     let parent = path.parent().ok_or("无法定位目标目录")?;
     let mut pending = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;

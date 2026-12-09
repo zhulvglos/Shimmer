@@ -1,0 +1,18 @@
+{
+  "app": {
+    "windows": [
+      {
+        "decorations": false,
+        "height": 720,
+        "minHeight": 480,
+        "minWidth": 546,
+        "maxWidth": 1320,
+        "maxHeight": 1700,
+        "resizable": true,
+        "title": "闪念 Shimmer",
+        "transparent": true,
+        "width": 547
+      }
+    ]
+  }
+}

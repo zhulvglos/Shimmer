@@ -11,7 +11,10 @@ import { FIG_ICONS } from "./icons";
 import { SettingsPage } from "./SettingsPage";
 import { CardsPane, exportCards, hasUnsavedNotes, noteText } from "./LocalCards";
 import { INTEREST_NEWS, MODEL_NEWS } from "./demoNews";
-import { RecordingPreview, useRecordingPreview } from "./RecordingPreview";
+import { RecordingPreview } from "./RecordingPreview";
+import { RecordingList } from "./RecordingList";
+import { WorkspaceFrame } from "./WorkspaceFrame";
+import { useMicrophones, useRecording, DEFAULT_RECORDINGS } from "./recordings";
 import { beginWindowDrag, isMovingWindow, revealDockedWindow, setWorkspaceVisible } from "./DesktopDock";
 import { BrowserCardWindows, useCardWindows } from "./CardWindows";
 import { cardTitle, cardStorageKey, changeCard, removeTrashedCards, readLegacyCards, useLocalCards, type LocalCard } from "./cardStore";
@@ -1349,7 +1352,6 @@ function BootFlow({
 export interface OnlineEngine {
   apiUrl: string;
   modelId: string;
-  apiKey: string;
 }
 
 /* ---------- 各页内容区（P0：全部为空态，不编造内容） ---------- */
@@ -1583,6 +1585,7 @@ function TabContent({
   onMic,
   demoMemos = false,
   localCards,
+  recording, recordingList, microphones,
 }: {
   tab: TabId;
   sub: string;
@@ -1593,8 +1596,10 @@ function TabContent({
   onMic: (v: string) => void;
   demoMemos?: boolean;
   localCards: React.ReactNode;
+  recording: ReturnType<typeof useRecording>;
+  recordingList: React.ReactNode;
+  microphones: DeviceOpt[];
 }) {
-  const recording = useRecordingPreview();
   const [newsDomain, setNewsDomain] = useState<string | null>(null);
   const [hotRegion, setHotRegion] = useState<HotRegion>("asia");
   const [hotKind, setHotKind] = useState<HotKind>("app");
@@ -1645,12 +1650,9 @@ function TabContent({
   const emptyText = EMPTY_TEXT[tab][sub] ?? "";
 
   const recordingPanel = (compact: boolean) => recording.active && (
-    <RecordingPreview recording={recording} mic={mic} devices={MIC_OPTIONS} onMic={onMic}
+    <RecordingPreview recording={recording} mic={mic} devices={microphones} onMic={onMic}
       icon={<FigIcon name="secondary-recording-mic" />} compact={compact}
-      onEnd={(canceled) => {
-        recording.end();
-        showToast(canceled ? "已取消录音演示" : "录音演示已结束，未采集音频");
-      }}
+      onEnd={recording.end}
     />
   );
 
@@ -1668,7 +1670,7 @@ function TabContent({
               aria-label={s.title}
               aria-pressed={s.id === "mic" ? recording.active : sub === s.id}
               onClick={() => {
-                if (tab === "recording" && s.id === "mic") recording.toggle();
+                if (tab === "recording" && s.id === "mic") void recording.toggle();
                 else onSub(s.id);
               }}
             >
@@ -1742,7 +1744,7 @@ function TabContent({
           onHotRetry={runHotFetch}
           showToast={showToast}
         />
-      ) : tab === "memos" && sub === "" && demoMemos && !localCards ? (
+      ) : tab === "recording" ? recordingList : tab === "memos" && sub === "" && demoMemos && !localCards ? (
         <>
           <CountBar label={`便签 · ${DEMO_SYNC_MEMOS.length} 条`} />
           <div className="demo-memos">
@@ -1906,22 +1908,34 @@ export default function App() {
   );
   const [engineDefault, setEngineDefault] = useStored<"online" | "local">(
     "shimmer.engineDefault",
-    "local",
+    "online",
   );
   const [onlineAsr, setOnlineAsr] = useStored<OnlineEngine>("shimmer.onlineAsr", {
     apiUrl: "",
-    modelId: "doubao-asr-2.0",
-    apiKey: "",
+    modelId: "",
   });
   const [summary, setSummary] = useStored<OnlineEngine>("shimmer.summary", {
     apiUrl: "",
     modelId: "doubao-seed-1.6",
-    apiKey: "",
   });
-  const [summaryDefault, setSummaryDefault] = useStored("shimmer.summaryDefault", false);
+  useEffect(() => {
+    if (!isTauri()) return;
+    for (const [engine, name] of [["asr", "shimmer.onlineAsr"], ["summary", "shimmer.summary"]]) {
+      const previous = readStored<OnlineEngine & { apiKey?: string } | null>(name, null);
+      if (!previous?.apiKey) continue;
+      const config = { apiUrl: previous.apiUrl, modelId: previous.modelId };
+      void invoke("has_model_key", { engine }).then((hasKey) => hasKey ? undefined :
+        invoke("set_model_key", { engine, secret: previous.apiKey }))
+        .then(() => {
+          if (engine === "asr") setOnlineAsr(config);
+          else setSummary(config);
+        }).catch(() => showToast("原密钥无法迁入 Windows 凭据，请在设置中重新保存"));
+    }
+  }, []);
   const [mic, setMic] = useStored("shimmer.mic", "mic-array");
   const [speaker, setSpeaker] = useStored("shimmer.speaker", "spk-realtek");
-  const [recFolder, setRecFolder] = useStored("shimmer.recFolder", "数据文件夹 / recordings");
+  const [recFolder, setRecFolder] = useStored("shimmer.recFolder", DEFAULT_RECORDINGS);
+  const microphones = useMicrophones();
 
   const [dialog, setDialog] = useState<
     null | "login" | "rename" | "avatar" | "switch" | "logout" | "logoutAccount"
@@ -2453,12 +2467,15 @@ export default function App() {
     reader.readAsDataURL(file);
   };
 
+  const recording = useRecording(boot === null && !loadingFolder ? activeFolder : null, recFolder, mic, showToast);
+
   const showingLoginResult = loginStage !== null && loginStage !== "pending";
   const onboardingLoginResult = showingLoginResult && boot?.page === "login" && boot.from === "welcome";
   const visibleTab = onboardingLoginResult ? "memos" : tab;
   const sub = onboardingLoginResult ? "new" : subByTab[tab] ?? (tab === "news" ? "interest" : "");
 
   return (
+    <WorkspaceFrame cards={boot === null ? cards : []} jump={jumpToCard} unpin={toggleCardPin}>
     <div className="app-shell" data-theme={theme} data-font-size={fontSize}>
       {(boot === null || showingLoginResult) && (
       <header
@@ -2614,10 +2631,9 @@ export default function App() {
                 onOnlineAsr={setOnlineAsr}
                 summary={summary}
                 onSummary={setSummary}
-                summaryDefault={summaryDefault}
-                onSummaryDefault={setSummaryDefault}
                 mic={mic}
                 onMic={setMic}
+                microphones={microphones}
                 speaker={speaker}
                 onSpeaker={setSpeaker}
                 recFolder={recFolder}
@@ -2643,6 +2659,10 @@ export default function App() {
                 showToast={showToast}
                 mic={mic}
                 onMic={setMic}
+                microphones={microphones}
+                recording={recording}
+                recordingList={<RecordingList recording={recording} folder={activeFolder} sub={sub}
+                  asr={onlineAsr} summary={summary} engine={engineDefault} notice={showToast} />}
                 demoMemos={demoMemos && nutstoreAccount?.toLowerCase() === DEMO_SYNC_ACCOUNT}
                 localCards={(visibleTab === "memos" || visibleTab === "notes") &&
                   (sub !== "" || visibleTab !== "memos" || !demoMemos || nutstoreAccount?.toLowerCase() !== DEMO_SYNC_ACCOUNT || cards.some((card) => card.kind === "memos") || cardsFailed) ?
@@ -2828,5 +2848,6 @@ export default function App() {
         </Modal>
       )}
     </div>
+    </WorkspaceFrame>
   );
 }

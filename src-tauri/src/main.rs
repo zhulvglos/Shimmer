@@ -4,11 +4,18 @@
 mod attached_windows;
 mod folder_data;
 mod reminders;
+mod recordings;
+mod model_service;
+mod model_download;
 
 fn main() {
+    if std::env::args_os().any(|arg| arg == "--open-model-download") {
+        let _ = model_download::open_download_page();
+    }
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             attached_windows::position_with_edge,
+            attached_windows::set_workspace_shape,
             attached_windows::raise_floating_cards,
             attached_windows::set_workspace_visibility,
             folder_data::read_folder_data,
@@ -17,6 +24,16 @@ fn main() {
             folder_data::read_backup_file,
             folder_data::write_content_export,
             reminders::sync_windows_reminders,
+            recordings::save_recording,
+            recordings::list_recordings,
+            recordings::read_recording_audio,
+            recordings::move_recording_to_trash,
+            model_download::open_model_download,
+            model_service::set_model_key,
+            model_service::has_model_key,
+            model_service::test_model_connection,
+            model_service::transcribe_recording,
+            model_service::summarize_recording,
         ])
         // SQLite：tauri-plugin-sql v2，数据库文件 qingjian-v1.sqlite3。
         // 首次启动由插件在应用数据目录创建；建表（便签 / 笔记 / 录音 /

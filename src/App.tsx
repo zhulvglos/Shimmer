@@ -1936,6 +1936,10 @@ export default function App() {
   const [speaker, setSpeaker] = useStored("shimmer.speaker", "spk-realtek");
   const [recFolder, setRecFolder] = useStored("shimmer.recFolder", DEFAULT_RECORDINGS);
   const microphones = useMicrophones();
+  const recording = useRecording(boot === null && !loadingFolder ? activeFolder : null, recFolder, mic, showToast);
+  const recordingPending = recording.phase !== "idle";
+  const recordingActions = useRef(recording);
+  recordingActions.current = recording;
 
   const [dialog, setDialog] = useState<
     null | "login" | "rename" | "avatar" | "switch" | "logout" | "logoutAccount"
@@ -2149,6 +2153,7 @@ export default function App() {
   });
 
   const restoreAccount = () => void runFolderOperation(async () => {
+    if (recordingPending) { showToast("请先完成当前录音，再切换数据目录"); return; }
     if (!isTauri()) throw new Error("请使用 Windows 版恢复备份");
     const path = await open({ title: "选择闪念备份", filters: [{ name: "闪念备份", extensions: ["zip"] }] });
     if (!path) return;
@@ -2163,6 +2168,7 @@ export default function App() {
 
   /* 打开切换本地账号弹窗：本机已有账号按登记的文件夹列出；旧状态下当前文件夹未登记时先补登记 */
   const openSwitch = useCallback(() => {
+    if (recordingPending) { showToast("请先完成当前录音，再切换账号"); return; }
     if (activeFolder && !folders[activeFolder]) {
       setFolders({
         ...folders,
@@ -2179,7 +2185,7 @@ export default function App() {
     setSwitchPicked(null);
     setSwitchPending(alternative?.path ?? activeFolder);
     setDialog("switch");
-  }, [activeFolder, folders, setFolders, accountName, avatarDataUrl, nutstoreAccount]);
+  }, [activeFolder, folders, setFolders, accountName, avatarDataUrl, nutstoreAccount, recordingPending, showToast]);
 
   const applySwitch = () => {
     const target = switchPending;
@@ -2272,7 +2278,15 @@ export default function App() {
       const combo = comboOf(e);
       if (!combo) return;
       const sc = (id: string) => shortcuts[id] ?? SHORTCUT_DEFAULTS[id];
-      if (combo === sc("tab-memos")) {
+      if (combo === sc("rec-toggle")) {
+        e.preventDefault();
+        setSettingsOpen(false);
+        switchTab("recording");
+        void recordingActions.current.toggle();
+      } else if (combo === sc("rec-stop") && recordingActions.current.active) {
+        e.preventDefault();
+        recordingActions.current.end(false);
+      } else if (combo === sc("tab-memos")) {
         e.preventDefault();
         switchTab("memos");
       } else if (combo === sc("tab-notes")) {
@@ -2311,6 +2325,7 @@ export default function App() {
 
   closeApp.current = async () => {
     if (allowClose.current) return;
+    if (recordingPending) { showToast("请先完成当前录音，再退出闪念"); return; }
     if (hasUnsavedNotes() && !await confirm("有笔记尚未按 Ctrl+S 保存。退出将放弃这些修改。", {
       title: "仍有未保存的笔记", okLabel: "放弃并退出", cancelLabel: "继续编辑",
     })) return;
@@ -2445,6 +2460,7 @@ export default function App() {
 
   /* P1-5：退出账号 = 本地与坚果云一起退出，解绑当前文件夹，回到欢迎页；登记的文件夹记录保留，下次可再选 */
   const exitAccount = () => {
+    if (recordingPending) { setDialog(null); showToast("请先完成当前录音，再退出账号"); return; }
     setLoggedIn(false);
     setNutstoreAccount(null);
     setActiveFolder(null);
@@ -2466,8 +2482,6 @@ export default function App() {
     };
     reader.readAsDataURL(file);
   };
-
-  const recording = useRecording(boot === null && !loadingFolder ? activeFolder : null, recFolder, mic, showToast);
 
   const showingLoginResult = loginStage !== null && loginStage !== "pending";
   const onboardingLoginResult = showingLoginResult && boot?.page === "login" && boot.from === "welcome";

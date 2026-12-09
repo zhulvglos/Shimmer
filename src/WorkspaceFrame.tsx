@@ -27,11 +27,14 @@ export function WorkspaceFrame({ children, cards, jump, unpin }: {
       queued = requestAnimationFrame(() => {
         const panel = node.querySelector(".app-shell");
         if (!panel) return;
+        const railRect = node.querySelector(".workspace-rail")?.getBoundingClientRect();
         const rects = [panel, ...node.querySelectorAll(".workspace-rail .edge-tab")].map((element) => {
           const rect = element.getBoundingClientRect();
           const scale = window.devicePixelRatio;
-          return [Math.floor(rect.left * scale), Math.floor(rect.top * scale),
-            Math.ceil(rect.right * scale), Math.ceil(rect.bottom * scale)];
+          const top = element === panel || !railRect ? rect.top : Math.max(rect.top, railRect.top);
+          const bottom = element === panel || !railRect ? rect.bottom : Math.min(rect.bottom, railRect.bottom);
+          return [Math.floor(rect.left * scale), Math.floor(top * scale),
+            Math.ceil(rect.right * scale), Math.ceil(bottom * scale)];
         }).filter(([left, top, right, bottom]) => left < right && top < bottom);
         void invoke("set_workspace_shape", { rects }).catch(() => {});
       });
@@ -51,7 +54,11 @@ export function WorkspaceFrame({ children, cards, jump, unpin }: {
     const observer = new ResizeObserver(shape);
     observer.observe(node);
     const rail = node.querySelector(".workspace-rail");
-    if (rail) observer.observe(rail);
+    if (rail) {
+      observer.observe(rail);
+      rail.querySelectorAll(".edge-tab").forEach((tab) => observer.observe(tab));
+      rail.addEventListener("scroll", shape, true);
+    }
     window.addEventListener("resize", shape);
     window.addEventListener("shimmer-dock-change", shape);
     window.addEventListener("shimmer-drag-end", orientation);
@@ -62,6 +69,7 @@ export function WorkspaceFrame({ children, cards, jump, unpin }: {
       done = true;
       cancelAnimationFrame(queued);
       observer.disconnect();
+      rail?.removeEventListener("scroll", shape, true);
       window.removeEventListener("resize", shape);
       window.removeEventListener("shimmer-dock-change", shape);
       window.removeEventListener("shimmer-drag-end", orientation);

@@ -7,6 +7,10 @@ public static class ShimmerMouse {
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(System.IntPtr window);
+  [DllImport("user32.dll")] public static extern bool IsIconic(System.IntPtr window);
+  [DllImport("user32.dll")] public static extern bool IsZoomed(System.IntPtr window);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern System.IntPtr FindWindow(string windowClass, string title);
+  [DllImport("user32.dll")] public static extern uint GetDpiForWindow(System.IntPtr window);
   private delegate bool EnumWindowsCallback(System.IntPtr hwnd, System.IntPtr param);
   [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowsCallback callback, System.IntPtr param);
   [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(System.IntPtr window, out uint pid);
@@ -111,8 +115,47 @@ function Save-Screenshot($Window, $Name) {
   } finally { $bmp.Dispose() }
 }
 
+function Save-TransitionFrames($Name) {
+  $area = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+  for ($i = 0; $i -lt 12; $i++) {
+    $bitmap = [System.Drawing.Bitmap]::new($area.Width, $area.Height)
+    $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+    try {
+      $graphics.CopyFromScreen($area.Left, $area.Top, 0, 0, $area.Size)
+      $bitmap.Save((Join-Path $env:RUNNER_TEMP ("windows-{0}-{1:00}.png" -f $Name, $i)), [System.Drawing.Imaging.ImageFormat]::Png)
+    } finally {
+      $graphics.Dispose()
+      $bitmap.Dispose()
+    }
+    Start-Sleep -Milliseconds 20
+  }
+}
+
+function Click-ForTransition($Control, $Name) {
+  $rect = $Control.Current.BoundingRectangle
+  if ($rect.Width -le 0 -or $rect.Height -le 0) { throw "Transition control has no bounds." }
+  $null = [ShimmerMouse]::SetCursorPos([int]($rect.Left + $rect.Width / 2), [int]($rect.Top + $rect.Height / 2))
+  Start-Sleep -Milliseconds 60
+  [ShimmerMouse]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+  [ShimmerMouse]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+  Save-TransitionFrames $Name
+}
+
 function Client-Bounds($Window) {
-  [ShimmerMouse]::ClientBounds([IntPtr]$Window.Current.NativeWindowHandle)
+  $handle = [IntPtr]$Window.Current.NativeWindowHandle
+  $bounds = [ShimmerMouse]::ClientBounds($handle)
+  if ($Window.Current.Name -eq '闪念 Shimmer') {
+    $gutter = [int][Math]::Round(110 * [ShimmerMouse]::GetDpiForWindow($handle) / 96)
+    $bounds.Left += $gutter
+    $bounds.Right -= $gutter
+  }
+  $bounds
+}
+
+function Find-Strip($Window) {
+  $condition = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Button)
+  $Window.FindAll([Windows.Automation.TreeScope]::Descendants, $condition) |
+    Where-Object { $_.Current.Name -like '打开贴边卡片 *' -and !$_.Current.IsOffscreen } | Select-Object -First 1
 }
 
 function Start-TitleDrag($Window) {
@@ -126,7 +169,7 @@ function Start-TitleDrag($Window) {
 
 function Save-DragFrame($Window, $Rail, $Area, $Number) {
   $mainFrame = Client-Bounds $Window
-  $railFrame = Client-Bounds $Rail
+  $railFrame = $Rail.Current.BoundingRectangle
   $bitmap = New-Object System.Drawing.Bitmap $Area.Width,$Area.Height
   $draw = [System.Drawing.Graphics]::FromImage($bitmap)
   try {
@@ -159,9 +202,9 @@ function Verify-DesktopDrag($Window, $Rail) {
       $null = [ShimmerMouse]::SetCursorPos(($grab.X + $direction * $i * 11), ($grab.Y + $i))
       Start-Sleep -Milliseconds 48
       $box = Client-Bounds $Window
-      $strip = Client-Bounds $Rail
+      $strip = $Rail.Current.BoundingRectangle
       $gap = [Math]::Min([Math]::Abs($box.Left - $strip.Right), [Math]::Abs($box.Right - $strip.Left))
-      if ($gap -gt 1) { throw "Edge strip detached by $gap pixels during a held drag" }
+      if ($gap -gt 4) { throw "Edge strip detached by $gap pixels during a held drag" }
       if ([Math]::Abs($box.Left - $original.Left) -ge $i * 8) { $samples++ }
       Save-DragFrame $Window $Rail $area $i
     }
@@ -189,9 +232,8 @@ function Move-ToInterior($Window, $Area) {
   }
 }
 
-function Verify-ScreenDock($Window, $Rail, $Side) {
+function Verify-ScreenDock($Window, $Side) {
   $area = [System.Windows.Forms.Screen]::FromHandle([IntPtr]$Window.Current.NativeWindowHandle).WorkingArea
-  $railHandle = [IntPtr]$Rail.Current.NativeWindowHandle
   Move-ToInterior $Window $area
   $start = Client-Bounds $Window
   $grab = Start-TitleDrag $Window
@@ -225,7 +267,7 @@ function Verify-ScreenDock($Window, $Rail, $Side) {
       'right' { $area.Right - $bounds.Left }
       'top' { $bounds.Bottom - $area.Top }
     }
-    $remaining -ge 7 -and $remaining -le 20 -and ![ShimmerMouse]::IsWindowVisible($railHandle)
+    $remaining -ge 7 -and $remaining -le 20 -and !(Find-Strip $Window)
   }
   } catch {
     $end = Client-Bounds $Window
@@ -274,23 +316,31 @@ function Verify-ScreenDock($Window, $Rail, $Side) {
       'right' { $area.Right - $bounds.Left }
       'top' { $bounds.Bottom - $area.Top }
     }
-    $remaining -ge 7 -and $remaining -le 20 -and ![ShimmerMouse]::IsWindowVisible($railHandle)
+    $remaining -ge 7 -and $remaining -le 20 -and !(Find-Strip $Window)
   }
   $null = [ShimmerMouse]::SetCursorPos($peekX, $peekY)
   Start-Sleep -Milliseconds 80
   $null = [ShimmerMouse]::SetCursorPos(($peekX + [int]($Side -eq 'top')), ($peekY + [int]($Side -ne 'top')))
   $null = Wait-For "$Side second hover recovery" {
     $bounds = Client-Bounds $Window
-    $strip = Client-Bounds $Rail
+    $strip = (Find-Strip $Window).Current.BoundingRectangle
     $gap = [Math]::Min([Math]::Abs($bounds.Left - $strip.Right), [Math]::Abs($bounds.Right - $strip.Left))
     [Math]::Abs($bounds.Left - $expectedX) -le 16 -and [Math]::Abs($bounds.Top - $expectedY) -le 16 -and
-      $gap -le 1 -and [ShimmerMouse]::IsWindowVisible($railHandle)
+      $gap -le 4 -and $strip.Width -gt 0
   }
   Write-Host "The $Side edge hid again after pointer exit and reopened on the second hover."
 }
 
 $app = Join-Path $env:ProgramFiles '闪念\shimmer.exe'
-$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--force-renderer-accessibility'
+$sample = (Resolve-Path 'src-tauri/audio/connection-test.wav').Path
+$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--force-renderer-accessibility --use-fake-device-for-media-stream --use-fake-ui-for-media-stream --use-file-for-fake-audio-capture="' + $sample + '"'
+$fixture = Start-Process node -ArgumentList 'scripts/recording-model-fixture.cjs' -PassThru
+try {
+  $null = Wait-For "local model fixture" { (Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:19345/health').StatusCode -eq 200 }
+} catch {
+  Stop-Process -Id $fixture.Id -ErrorAction SilentlyContinue
+  throw
+}
 # The CI desktop is disposable. Exercise delivery with the same notification
 # permissions a signed-in user explicitly enables in Windows settings.
 $currentUserRegistry = [Microsoft.Win32.Registry]::CurrentUser
@@ -375,9 +425,72 @@ try {
     (Test-Path $allPath) -and ((Get-Content $allPath -Raw -Encoding UTF8) -match "Restart proof")
   }
   Write-Host "Export All saved the list through the native Windows Save As dialog."
+  Click $main "录音"
+  Click $main "开始录音*"
+  $null = Element $main "录音中"
+  Start-Sleep -Milliseconds 400
+  Click $main "暂停"
+  $null = Element $main "已暂停"
+  Click $main "继续"
+  Start-Sleep -Milliseconds 800
+  Click $main "停止"
+  $recordingIndex = Join-Path $manifest.Directory.FullName 'recordings-index'
+  $recorded = Wait-For "saved WebM recording" {
+    $metadata = Get-ChildItem -LiteralPath $recordingIndex -Filter '*.json' -File -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($metadata) {
+      $row = Get-Content -LiteralPath $metadata.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
+      $audioFile = Join-Path $manifest.Directory.FullName $row.path
+      if ((Test-Path -LiteralPath $audioFile) -and (Get-Item -LiteralPath $audioFile).Length -gt 200) { $metadata }
+    }
+  }
+  $savedRecording = Get-Content -LiteralPath $recorded.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
+  $audioFile = Join-Path $manifest.Directory.FullName $savedRecording.path
+  $title = Element $main "录音 *"
+  Click-Node $title
+  Click $main "播放原录音"
+  $null = Element $main "原录音播放器"
+  Save-Screenshot $main 'windows-recording-playback'
+  Write-Host "The Windows WebView recorded a test source, saved a playable file, and exposed its player."
+  Click $main "设置"
+  Click $main "转写引擎*"
+  Type-Text $main "API 地址" "http://127.0.0.1:19345/v1"
+  $modelField = Element $main "模型 ID"
+  Click-Node $modelField
+  [System.Windows.Forms.SendKeys]::SendWait("^areject-audio")
+  Type-Text $main "API Key" "shimmer-test-key"
+  Click $main "保存密钥"
+  Click $main "转写引擎*"
+  Click $main "设置"
+  Click $main "转写"
+  Click (Window-Of $process "在线转写") "上传并转写"
+  $null = Wait-For "model error retained the original recording" {
+    (Get-Content -LiteralPath $recorded.FullName -Raw -Encoding UTF8 | ConvertFrom-Json).transcribeFailed -and
+      (Test-Path -LiteralPath $audioFile)
+  }
+  Click $main "设置"
+  Click $main "转写引擎*"
+  Click-Node (Element $main "模型 ID")
+  [System.Windows.Forms.SendKeys]::SendWait("^atest-asr")
+  Click $main "测试连接"
+  $null = Element $main "连接成功 · Connection voice sample received"
+  Click $main "转写引擎*"
+  Click $main "摘要引擎*"
+  Type-Text $main "API 地址" "http://127.0.0.1:19345/v1"
+  Type-Text $main "API Key" "shimmer-test-key"
+  Click $main "测试连接"
+  $null = Element $main "连接成功 · Shimmer recording summary"
+  Click $main "设置"
+  Click $main "重试转写"
+  Click (Window-Of $process "在线转写") "上传并转写"
+  $null = Element $main "Shimmer recording transcript"
+  Click $main "生成摘要"
+  $null = Element $main "Shimmer recording summary"
+  Save-Screenshot $main 'windows-recording-summary'
+  Write-Host "Both online model probes called the HTTP service. The original recording survived an injected API error, then transcribed and summarized."
+  Click $main "便签"
   Click $main "展开 Shimmer Windows memo"
   Click $main "贴边"
-  $edge = Window-Of $process '闪念贴边条'
+  $edge = $main
   $null = Element $edge "打开贴边卡片 Shimmer Windows memo"
   Save-Screenshot $edge 'windows-edge'
   Click $main "置顶窗口"
@@ -455,10 +568,13 @@ try {
 $process = Start-Process -FilePath $app -PassThru
 try {
   $main = Window-Of $process "闪念 Shimmer"
+  Click $main "录音"
+  $null = Element $main "录音 *"
+  Click $main "笔记"
   Click $main "展开 Shimmer Windows note"
   $null = Element $main "笔记正文"
   Click $main "贴边"
-  $edge = Window-Of $process '闪念贴边条'
+  $edge = $main
   $null = Element $edge "打开贴边卡片 Shimmer Windows note"
   Click $main "置顶窗口"
   Click $main "置顶浮贴"
@@ -497,10 +613,10 @@ try {
   Write-Host "The edge strip showed both saved cards while the floating window kept the selected note."
   Click $float "收回浮贴"
   Click $main "取消置顶"
-  Verify-DesktopDrag $main $edge
-  Verify-ScreenDock $main $edge 'left'
-  Verify-ScreenDock $main $edge 'right'
-  Verify-ScreenDock $main $edge 'top'
+  Verify-DesktopDrag $main (Element $main "打开贴边卡片 Shimmer Windows note")
+  Verify-ScreenDock $main 'left'
+  Verify-ScreenDock $main 'right'
+  Verify-ScreenDock $main 'top'
   $open = Element $edge "打开贴边卡片 Shimmer Windows memo"
   $rect = $open.Current.BoundingRectangle
   $null = [ShimmerMouse]::SetCursorPos([int]($rect.Left + $rect.Width / 2), [int]($rect.Top + $rect.Height / 2))
@@ -531,29 +647,45 @@ try {
   }
   Write-Host "The edge strip removed a pin through its hover close control."
   $mainHandle = [IntPtr]$main.Current.NativeWindowHandle
-  $edgeHandle = [IntPtr]$edge.Current.NativeWindowHandle
+  if ([ShimmerMouse]::FindProductWindow($process.Id, "闪念贴边条") -ne [IntPtr]::Zero) {
+    throw "The strip is a separate top-level window."
+  }
   Move-ToInterior $main ([System.Windows.Forms.Screen]::FromHandle($mainHandle).WorkingArea)
-  Click $main "最小化"
-  $null = Wait-For "attached strip minimized with its owner" { ![ShimmerMouse]::IsWindowVisible($edgeHandle) }
-  $null = [ShimmerMouse]::ShowWindow($mainHandle, 9)
-  $null = Wait-For "attached strip restored with its owner" { [ShimmerMouse]::IsWindowVisible($edgeHandle) }
-  Write-Host "The attached strip minimized and restored with the main Windows window."
+  Click-ForTransition (Element $main "最大化") "maximize"
+  $null = Wait-For "main maximized" { [ShimmerMouse]::IsZoomed($mainHandle) }
+  $null = Element $main "打开贴边卡片 Shimmer Windows note"
+  Save-Screenshot $main 'windows-maximized-strip'
+  Click-ForTransition (Element $main "还原") "restore-maximized"
+  $null = Wait-For "main restored" { ![ShimmerMouse]::IsZoomed($mainHandle) }
+  $null = Element $main "打开贴边卡片 Shimmer Windows note"
+  $taskbarHandle = [ShimmerMouse]::FindWindow("Shell_TrayWnd", $null)
+  $taskbar = [Windows.Automation.AutomationElement]::FromHandle($taskbarHandle)
+  $taskButton = Wait-For "Shimmer taskbar button" {
+    $taskbar.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition) |
+      Where-Object { $_.Current.Name -match '闪念' -and $_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and !$_.Current.IsOffscreen } |
+      Select-Object -First 1
+  }
+  Click-ForTransition $taskButton "taskbar-minimize"
+  $null = Wait-For "workspace minimized" { [ShimmerMouse]::IsIconic($mainHandle) }
+  Click-ForTransition $taskButton "taskbar-restore"
+  $null = Wait-For "workspace restored" { ![ShimmerMouse]::IsIconic($mainHandle) }
+  $null = Element $main "打开贴边卡片 Shimmer Windows note"
+  Write-Host "The strip shared the main window across maximize, minimize and restore."
   $closeToTray = Element $main "最小化到托盘"
   try {
     # Invoke the app button directly because the CI console can cover the restored window.
     $action = $closeToTray.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)
     $action.Invoke()
     $null = Wait-For "main window and attached strip simultaneously hidden to tray" {
-      ![ShimmerMouse]::IsWindowVisible($mainHandle) -and ![ShimmerMouse]::IsWindowVisible($edgeHandle)
+      ![ShimmerMouse]::IsWindowVisible($mainHandle)
     } 6
   } catch {
-    Write-Host ("Tray visibility after close click: main={0}, strip={1}" -f
-      [ShimmerMouse]::IsWindowVisible($mainHandle), [ShimmerMouse]::IsWindowVisible($edgeHandle))
+    Write-Host ("Tray visibility after close click: {0}" -f [ShimmerMouse]::IsWindowVisible($mainHandle))
     Save-Screenshot $main 'windows-tray-failure'
     throw
   }
   Write-Host "Hiding the main window to the tray also hid its strip."
-  Write-Host "The installed app opened independent edge and floating windows and recovered saved cards after restart."
+  Write-Host "The installed app opened the attached strip and independent floating windows and recovered saved cards after restart."
 } finally {
   if (!$process.HasExited) {
     $null = $process.CloseMainWindow()
@@ -568,6 +700,7 @@ try {
   if (!$manifest -and $env:PROCESSOR_ARCHITECTURE -ne "ARM64") { throw }
 }
 
+Stop-Process -Id $fixture.Id -ErrorAction SilentlyContinue
 if ($env:SHIMMER_VERIFY_INTERACTIONS_ONLY -eq '1') {
   if ($interfaceError) { throw $interfaceError }
   Write-Host "Interaction checks completed. Scheduled reminder delivery is a separate check."

@@ -84,6 +84,8 @@ export function useRecording(folder: string | null, output: string, mic: string,
   };
   useEffect(() => {
     alive.current = true;
+    setRecordings([]);
+    setLoadError("");
     void reload();
     return () => {
       alive.current = false;
@@ -148,7 +150,7 @@ export function useRecording(folder: string | null, output: string, mic: string,
         audio: !mic || mic === "default" || mic === "mic-array" ? true : { deviceId: { exact: mic } },
       });
       if (!alive.current) { stream.getTracks().forEach((track) => track.stop()); return; }
-      const recorder = new MediaRecorder(stream, { mimeType });
+      const recorder = new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 48000 });
       const now = Date.now();
       const session = { recorder, stream, chunks: [] as Blob[], createdAt: now, runningAt: now, elapsed: 0 };
       recorder.ondataavailable = (event) => { if (event.data.size) session.chunks.push(event.data); };

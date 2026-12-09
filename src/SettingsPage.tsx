@@ -180,6 +180,17 @@ export function SettingsPage({
   const [chosenFile, setChosenFile] = useState("");
   const [importTarget, setImportTarget] = useState<"memos" | "notes">("memos");
   const [modelInfo, setModelInfo] = useState("");
+  const [modelFile, setModelFile] = useState(() => localStorage.getItem("shimmer.localModelFile") || "");
+  const pickModel = async () => {
+    try {
+      const path = await open({ title: "选择 Whisper large-v3 模型", filters: [{ name: "Whisper 模型", extensions: ["bin"] }] });
+      if (typeof path !== "string") return;
+      await invoke("check_local_model_file", { path });
+      localStorage.setItem("shimmer.localModelFile", path);
+      setModelFile(path);
+      setModelInfo("已记录模型文件位置");
+    } catch (error) { setModelInfo(typeof error === "string" ? error : "无法选择模型文件"); }
+  };
 
   const toggle = (id: string) => setExpanded((cur) => cur.includes(id) ? cur.filter((entry) => entry !== id) : [...cur, id]);
 
@@ -450,10 +461,13 @@ export function SettingsPage({
           </div>
           <div className="engine-card">
             <div className="engine-head"><span className="engine-title">本地语音识别</span></div>
-            <p className="engine-note">Whisper large-v3 · ggml-large-v3.bin · 约 3.1 GB。离线引擎入口已保留。</p>
+            <p className="engine-note">Whisper large-v3 · ggml-large-v3.bin · 约 3.1 GB。</p>
+            <p className="engine-note recording-text">{modelFile ? `已记录模型位置：${modelFile}` : "未配置模型文件"}</p>
+            <p className="engine-note">当前版本使用在线引擎转写，本地模型配置可提前保存。</p>
             <div className="engine-actions">
               <button type="button" className="btn-ghost" onClick={() => void invoke("open_model_download")
                 .catch((error) => setModelInfo(typeof error === "string" ? error : "无法打开阿里云模型下载页"))}>下载离线模型</button>
+              <button type="button" className="btn-ghost" onClick={() => void pickModel()}>选择模型文件</button>
             </div>
             {modelInfo && <p className="engine-note" role="status">{modelInfo}</p>}
           </div>

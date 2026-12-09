@@ -29,6 +29,7 @@ fn main() {
             recordings::read_recording_audio,
             recordings::move_recording_to_trash,
             model_download::open_model_download,
+            model_download::check_local_model_file,
             model_service::set_model_key,
             model_service::has_model_key,
             model_service::test_model_connection,

@@ -332,8 +332,11 @@ function Verify-ScreenDock($Window, $Side) {
 }
 
 $app = Join-Path $env:ProgramFiles '闪念\shimmer.exe'
-$sample = (Resolve-Path 'src-tauri/audio/connection-test.wav').Path
-$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--force-renderer-accessibility --remote-debugging-port=19346 --use-fake-device-for-media-stream --use-fake-ui-for-media-stream --use-file-for-fake-audio-capture="' + $sample + '"'
+$captureArgs = '--force-renderer-accessibility --remote-debugging-port=19346 --use-fake-device-for-media-stream --use-fake-ui-for-media-stream'
+$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = $captureArgs
+$webviewPolicy = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments')
+$webviewPolicy.SetValue('shimmer.exe', $captureArgs, [Microsoft.Win32.RegistryValueKind]::String)
+$webviewPolicy.Dispose()
 $fixture = Start-Process node -ArgumentList 'scripts/recording-model-fixture.cjs' -PassThru
 try {
   $null = Wait-For "local model fixture" { (Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:19345/health').StatusCode -eq 200 }
@@ -428,9 +431,15 @@ try {
   $recordingError = $null
   try {
     node scripts/provision-recording-test.cjs
-    if ($LASTEXITCODE -ne 0) { throw "Could not grant permission to the simulated microphone." }
+    if ($LASTEXITCODE -ne 0) { Write-Host "DevTools permission was unavailable; trying the microphone with runner policy." }
+    Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" |
+      Where-Object { $_.CommandLine -notmatch '--type=' } | ForEach-Object {
+        Write-Host ("WebView test switches: audio={0}, debug={1}" -f
+          ($_.CommandLine -match '--use-fake-device-for-media-stream'), ($_.CommandLine -match '--remote-debugging-port=19346'))
+      }
     Click $main "录音"
     Click $main "开始录音*"
+    Start-Sleep -Milliseconds 300
     try { Save-Screenshot $main 'windows-recording-start.png' } catch {}
     try { $null = Element $main "暂停" } catch {
       Save-Screenshot $main 'windows-recording-start-failure'
@@ -719,6 +728,7 @@ try {
 }
 
 Stop-Process -Id $fixture.Id -ErrorAction SilentlyContinue
+Remove-ItemProperty -Path 'HKCU:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments' -Name 'shimmer.exe' -ErrorAction SilentlyContinue
 if ($env:SHIMMER_VERIFY_INTERACTIONS_ONLY -eq '1') {
   if ($interfaceError) { throw $interfaceError }
   if ($recordingError) { throw $recordingError }

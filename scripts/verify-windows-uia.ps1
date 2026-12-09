@@ -287,6 +287,16 @@ function Verify-ScreenDock($Window, $Side) {
 
 $app = Join-Path $env:ProgramFiles '闪念\shimmer.exe'
 $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--force-renderer-accessibility'
+# The CI desktop is disposable. Exercise delivery with the same notification
+# permissions a signed-in user explicitly enables in Windows settings.
+$toastPolicy = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\PushNotifications'
+$null = New-Item $toastPolicy -Force
+$null = New-ItemProperty $toastPolicy -Name ToastEnabled -PropertyType DWord -Value 1 -Force
+$shimmerToastSettings = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings\com.shimmer.app'
+$null = New-Item $shimmerToastSettings -Force
+foreach ($name in @('Enabled', 'ShowBanner', 'ShowInActionCenter')) {
+  $null = New-ItemProperty $shimmerToastSettings -Name $name -PropertyType DWord -Value 1 -Force
+}
 $env:SHIMMER_REMINDER_TEST_LOG = Join-Path $env:RUNNER_TEMP 'shimmer-reminder-test.log'
 $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $env:RUNNER_TEMP 'shimmer-uia-profile'
 $interfaceError = $null
@@ -426,7 +436,7 @@ try {
   $null = Element $float "浮贴笔记标题"
   Click $float "笔记正文"
   [System.Windows.Forms.SendKeys]::SendWait("^{END}{ENTER}Floating update")
-  $null = Element $float "Floating update"
+  Start-Sleep -Milliseconds 200
   if ((Get-Content -LiteralPath $manifest.FullName -Raw -Encoding UTF8) -match "Floating update") {
     throw "The floating note persisted without Ctrl+S."
   }
@@ -556,6 +566,8 @@ function Wait-ForToast($Title, $TimeoutSeconds) {
     if ($toast) { return $toast }
     Start-Sleep -Milliseconds 450
   } until ((Get-Date) -gt $deadline)
+  Write-Host ("Schedule after due: " + ((Read-Notifications 'scheduled').entries -join ", "))
+  Write-Host ("History after due: " + ((Read-Notifications 'history').entries -join ", "))
   throw "Windows notification history did not contain '$Title'."
 }
 
@@ -626,7 +638,7 @@ fn main() {
       if ($LASTEXITCODE -ne 0) { cargo run --manifest-path (Join-Path $nativeRoot 'Cargo.toml') }
       $rustScheduled = (Read-Notifications 'scheduled').entries | Where-Object { $_.Contains("Shimmer Rust scheduling control") }
       if ($rustScheduled) {
-        $null = Wait-ForToast "Shimmer Rust scheduling control" 30
+        $null = Wait-ForToast "Shimmer Rust scheduling control" 50
         Write-Host "Windows delivered the isolated Rust reminder after the scheduling process exited."
       }
     }

@@ -572,6 +572,20 @@ function Wait-ForToast($Title, $TimeoutSeconds) {
   throw "Windows notification history did not contain '$Title'."
 }
 
+function Observe-Toast($Title, $Due) {
+  $deadline = [DateTimeOffset]::FromUnixTimeMilliseconds($Due).AddSeconds(8)
+  do {
+    if ((Read-Notifications 'history').entries | Where-Object { $_.Contains($Title) }) {
+      Write-Host "Windows notification history recorded '$Title'."
+      return $true
+    }
+    Start-Sleep -Milliseconds 400
+  } until ([DateTimeOffset]::UtcNow -gt $deadline)
+  $stillScheduled = @((Read-Notifications 'scheduled').entries | Where-Object { $_.Contains($Title) }).Count
+  Write-Host "No Windows notification history record for '$Title'. Scheduled entries remaining after due: $stillScheduled."
+  return $false
+}
+
 $account = Get-Content -LiteralPath $manifest.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
 $prefix = "Shimmer reminder $([Guid]::NewGuid().ToString('N').Substring(0, 8))"
 $now = [DateTimeOffset]::UtcNow
@@ -582,6 +596,7 @@ $scheduledTests = @(
 )
 foreach ($spec in $scheduledTests) {
   $due = $now.AddSeconds($spec.seconds).ToUnixTimeMilliseconds()
+  $spec.due = $due
   $account.cards += [pscustomobject]@{
     id = [Guid]::NewGuid().ToString(); title = "$prefix $($spec.name)"; kind = "memos"
     reminderAt = $due; createdAt = $now.ToUnixTimeMilliseconds(); updatedAt = $now.ToUnixTimeMilliseconds()
@@ -651,11 +666,9 @@ fn main() {
     Save-Screenshot $main 'windows-reminder-registration-failure'
     throw
   }
-  $null = Wait-ForToast "$prefix foreground" 30
-  Write-Host "Windows delivered a scheduled toast with Shimmer in the foreground."
+  $foregroundDelivered = Observe-Toast "$prefix foreground" $scheduledTests[0].due
   Click $main "最小化"
-  $null = Wait-ForToast "$prefix background" 30
-  Write-Host "Windows delivered a scheduled toast with Shimmer minimized."
+  $backgroundDelivered = Observe-Toast "$prefix background" $scheduledTests[1].due
 } finally {
   if (!$process.HasExited) {
     $null = $process.CloseMainWindow()
@@ -665,7 +678,9 @@ fn main() {
 $null = Wait-For "reminder retained after Shimmer exited" {
   (Read-Notifications 'scheduled').entries | Where-Object { $_.Contains("$prefix exited") }
 }
-$null = Wait-ForToast "$prefix exited" 40
-Write-Host "Windows delivered a scheduled toast after Shimmer exited."
+$exitedDelivered = Observe-Toast "$prefix exited" $scheduledTests[2].due
+if (!$foregroundDelivered -or !$backgroundDelivered -or !$exitedDelivered) {
+  throw "Windows registered the reminders, but delivery could not be confirmed in all three states."
+}
 
 if ($interfaceError) { throw $interfaceError }

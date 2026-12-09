@@ -7,6 +7,24 @@ public static class ShimmerMouse {
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(System.IntPtr window);
+  private delegate bool EnumWindowsCallback(System.IntPtr hwnd, System.IntPtr param);
+  [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowsCallback callback, System.IntPtr param);
+  [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(System.IntPtr window, out uint pid);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(System.IntPtr window, System.Text.StringBuilder text, int size);
+  public static System.IntPtr FindProductWindow(int pid, string title) {
+    System.IntPtr match = System.IntPtr.Zero;
+    EnumWindows((window, _) => {
+      uint owner;
+      GetWindowThreadProcessId(window, out owner);
+      if (owner != (uint)pid || !IsWindowVisible(window)) return true;
+      var caption = new System.Text.StringBuilder(256);
+      GetWindowText(window, caption, caption.Capacity);
+      if (caption.ToString() != title) return true;
+      match = window;
+      return false;
+    }, System.IntPtr.Zero);
+    return match;
+  }
   [DllImport("user32.dll")] public static extern bool ShowWindow(System.IntPtr window, int command);
   [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint x, uint y, uint data, System.UIntPtr extraInfo);
   [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
@@ -76,10 +94,8 @@ function Type-Text($Window, $Name, $Text) {
 
 function Window-Of($Process, $Title) {
   return Wait-For $Title {
-    $condition = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ProcessIdProperty, $Process.Id)
-    [Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Children, $condition) |
-      Where-Object { $_.Current.Name -eq $Title } |
-      Select-Object -First 1
+    $handle = [ShimmerMouse]::FindProductWindow($Process.Id, $Title)
+    if ($handle -ne [IntPtr]::Zero) { [Windows.Automation.AutomationElement]::FromHandle($handle) }
   }
 }
 
@@ -266,6 +282,8 @@ function Verify-ScreenDock($Window, $Side) {
 $app = Join-Path $env:ProgramFiles '闪念\shimmer.exe'
 $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--force-renderer-accessibility'
 $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $env:RUNNER_TEMP 'shimmer-uia-profile'
+$interfaceError = $null
+try {
 $process = Start-Process -FilePath $app -PassThru
 try {
   $main = Wait-For "Shimmer main window" {
@@ -468,6 +486,13 @@ try {
   }
 }
 
+} catch {
+  $interfaceError = $_
+  Write-Host ("Interface check failed: " + $_.Exception.Message)
+  if ($main) { try { Save-Screenshot $main 'windows-interface-failure' } catch {} }
+  if (!$manifest) { throw }
+}
+
 # Exercise real Windows notifications with the app foregrounded, minimized,
 # and completely exited. Each phase receives a separately identifiable toast.
 function Wait-ForToast($Manager, $Title, $TimeoutSeconds) {
@@ -522,3 +547,5 @@ $null = Wait-For "reminder retained after Shimmer exited" {
 }
 $null = Wait-ForToast $manager "$prefix exited" 40
 Write-Host "Windows delivered a scheduled toast after Shimmer exited."
+
+if ($interfaceError) { throw $interfaceError }

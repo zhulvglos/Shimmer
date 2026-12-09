@@ -437,6 +437,7 @@ try {
   $null = Element $float "A note survives a restart"
   Write-Host "The edge strip showed both saved cards while the floating window kept the selected note."
   Click $float "收回浮贴"
+  Verify-DesktopDrag $main $edge
   $mainHandle = [IntPtr]$main.Current.NativeWindowHandle
   $edgeHandle = [IntPtr]$edge.Current.NativeWindowHandle
   Move-ToInterior $main ([System.Windows.Forms.Screen]::FromHandle($mainHandle).WorkingArea)
@@ -445,7 +446,11 @@ try {
   $null = [ShimmerMouse]::ShowWindow($mainHandle, 9)
   $null = Wait-For "attached strip restored with its owner" { [ShimmerMouse]::IsWindowVisible($edgeHandle) }
   Write-Host "The attached strip minimized and restored with the main Windows window."
-  Verify-DesktopDrag $main $edge
+  $restoredBounds = Client-Bounds $main
+  $null = [ShimmerMouse]::SetCursorPos(($restoredBounds.Left + 104), ($restoredBounds.Top + 20))
+  [ShimmerMouse]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+  [ShimmerMouse]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+  Start-Sleep -Milliseconds 500
   Verify-ScreenDock $main 'left'
   Verify-ScreenDock $main 'right'
   Verify-ScreenDock $main 'top'
@@ -495,10 +500,43 @@ try {
 
 # Exercise real Windows notifications with the app foregrounded, minimized,
 # and completely exited. Each phase receives a separately identifiable toast.
-function Wait-ForToast($Manager, $Title, $TimeoutSeconds) {
+$probeRoot = Join-Path $env:RUNNER_TEMP 'shimmer-notification-probe'
+$null = New-Item -ItemType Directory -Path $probeRoot -Force
+@'
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+  </PropertyGroup>
+</Project>
+'@ | Set-Content (Join-Path $probeRoot 'Probe.csproj')
+@'
+using System;
+using System.Linq;
+using System.Text.Json;
+using Windows.UI.Notifications;
+var appId = "com.shimmer.app";
+var notifier = ToastNotificationManager.CreateToastNotifier(appId);
+Console.WriteLine(JsonSerializer.Serialize(new {
+    setting = notifier.Setting.ToString(),
+    entries = args[0] == "history"
+        ? ToastNotificationManager.History.GetHistory(appId).Select(x => x.Content.GetXml()).ToArray()
+        : notifier.GetScheduledToastNotifications().Select(x => x.Content.GetXml()).ToArray()
+}));
+'@ | Set-Content (Join-Path $probeRoot 'Program.cs')
+dotnet build (Join-Path $probeRoot 'Probe.csproj') --nologo -o (Join-Path $probeRoot 'out')
+if ($LASTEXITCODE -ne 0) { throw "Could not build the Windows notification test reader." }
+$probe = Join-Path $probeRoot 'out\Probe.dll'
+function Read-Notifications($Mode) {
+  $json = dotnet $probe $Mode
+  if ($LASTEXITCODE -ne 0) { throw "Windows notification reader failed for $Mode." }
+  $json | ConvertFrom-Json
+}
+
+function Wait-ForToast($Title, $TimeoutSeconds) {
   $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
   do {
-    $toast = $Manager::History.GetHistory("com.shimmer.app") | Where-Object { $_.Content.GetXml().Contains($Title) }
+    $toast = (Read-Notifications 'history').entries | Where-Object { $_.Contains($Title) }
     if ($toast) { return $toast }
     Start-Sleep -Milliseconds 450
   } until ((Get-Date) -gt $deadline)
@@ -522,19 +560,17 @@ foreach ($spec in $scheduledTests) {
   }
 }
 [System.IO.File]::WriteAllText($manifest.FullName, ($account | ConvertTo-Json -Depth 30))
-$manager = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType=WindowsRuntime]
-$notifier = $manager::CreateToastNotifier("com.shimmer.app")
-Write-Host "Windows notification setting for Shimmer: $($notifier.Setting)"
+Write-Host "Windows notification setting for Shimmer: $((Read-Notifications 'scheduled').setting)"
 $process = Start-Process -FilePath $app -PassThru
 try {
   $main = Window-Of $process "闪念 Shimmer"
   $null = Wait-For "Windows native reminder registration" {
-    @($notifier.GetScheduledToastNotifications() | Where-Object { $_.Content.GetXml().Contains($prefix) }).Count -eq 3
+    @((Read-Notifications 'scheduled').entries | Where-Object { $_.Contains($prefix) }).Count -eq 3
   }
-  $null = Wait-ForToast $manager "$prefix foreground" 30
+  $null = Wait-ForToast "$prefix foreground" 30
   Write-Host "Windows delivered a scheduled toast with Shimmer in the foreground."
   Click $main "最小化"
-  $null = Wait-ForToast $manager "$prefix background" 30
+  $null = Wait-ForToast "$prefix background" 30
   Write-Host "Windows delivered a scheduled toast with Shimmer minimized."
 } finally {
   if (!$process.HasExited) {
@@ -543,9 +579,9 @@ try {
   }
 }
 $null = Wait-For "reminder retained after Shimmer exited" {
-  $notifier.GetScheduledToastNotifications() | Where-Object { $_.Content.GetXml().Contains("$prefix exited") }
+  (Read-Notifications 'scheduled').entries | Where-Object { $_.Contains("$prefix exited") }
 }
-$null = Wait-ForToast $manager "$prefix exited" 40
+$null = Wait-ForToast "$prefix exited" 40
 Write-Host "Windows delivered a scheduled toast after Shimmer exited."
 
 if ($interfaceError) { throw $interfaceError }

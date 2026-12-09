@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import { emitTo, TauriEvent } from "@tauri-apps/api/event";
 import { WebviewWindow, getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
@@ -7,7 +7,11 @@ import type { UnlistenFn } from "@tauri-apps/api/event";
 import { clearAttachedStrip, isMovingWindow, positionAttachedWindows, revealDockedWindow, setAttachedStrip, setStripHover, widthOfStrip } from "./DesktopDock";
 import { cardTitle, type LocalCard } from "./cardStore";
 
+import { CardLines } from "./LocalCards";
 import { ReadOnlyNote } from "./InlineImage";
+
+const EditNote = lazy(() => import("./NoteBody"));
+type FloatEdit = Pick<LocalCard, "title" | "body" | "lines">;
 
 const edgeWidth = widthOfStrip;
 const edgeHeight = 296;
@@ -34,7 +38,7 @@ async function windowOrigin() {
   return { position, size, scale, area, left, visible: await win.isVisible() && !await win.isMinimized() };
 }
 
-export function useCardWindows(key: string, cards: LocalCard[], enabled: boolean, jump: (id: string) => void, unpin: (id: string) => void, showError: (message: string) => void) {
+export function useCardWindows(key: string, cards: LocalCard[], enabled: boolean, jump: (id: string) => void, unpin: (id: string) => void, save: (id: string, changes: Partial<FloatEdit>) => boolean, showError: (message: string) => void) {
   const [floats, setFloats] = useState<string[]>([]);
   const windows = useRef(new Map<string, Overlay>());
   const latest = useRef(cards);
@@ -101,6 +105,8 @@ export function useCardWindows(key: string, cards: LocalCard[], enabled: boolean
     return () => observer.disconnect();
   }, [enabled]);
 
+  const onSave = useRef(save);
+  onSave.current = save;
   const onJump = useRef(jump);
   onJump.current = jump;
   const onUnpin = useRef(unpin);
@@ -138,6 +144,16 @@ export function useCardWindows(key: string, cards: LocalCard[], enabled: boolean
           onUnpin.current(payload.id);
         }
       }),
+      main.listen<OverlayAction & { changes: Partial<FloatEdit> }>("shimmer-float-save", ({ payload }) => {
+        const overlay = windows.current.get(payload.label);
+        if (!enabled || overlay?.kind !== "float" || !overlay.id || overlay.id !== payload.id) return;
+        const card = latest.current.find((item) => item.id === overlay.id && !item.deletedAt);
+        const { title, lines, body } = payload.changes;
+        if (!card || typeof title !== "string") return;
+        if (card.kind === "notes" && typeof body === "string") onSave.current(card.id, { title, body });
+        if (card.kind === "memos" && Array.isArray(lines) && lines.every((line) =>
+          typeof line?.text === "string" && typeof line.done === "boolean")) onSave.current(card.id, { title, lines });
+      }),
       main.listen<OverlayAction>("shimmer-card-close", ({ payload }) => {
         const overlay = windows.current.get(payload.label);
         if (overlay?.id) closeFloat(overlay.id);
@@ -156,7 +172,7 @@ export function useCardWindows(key: string, cards: LocalCard[], enabled: boolean
     let orientation: boolean | undefined;
     let visibilityCheck = 0;
     const edge = new WebviewWindow(`shimmer-edge-${crypto.randomUUID()}`, {
-      url: "index.html?cardWindow=edge", title: "闪念贴边条", width: edgeWidth, height: edgeHeight,
+      url: "index.html?cardWindow=edge", parent: "main", title: "闪念贴边条", width: edgeWidth, height: edgeHeight,
       decorations: false, transparent: true, shadow: false, alwaysOnTop: true, skipTaskbar: true, visible: false, focus: false, resizable: false,
     });
     register(edge, "edge");
@@ -170,7 +186,7 @@ export function useCardWindows(key: string, cards: LocalCard[], enabled: boolean
         const { left, visible } = await windowOrigin();
         if (!live) return;
         if (!visible || hidden || document.documentElement.dataset.dockedEdge) {
-          clearAttachedStrip(edge.label);
+          if (!hidden && !document.documentElement.dataset.dockedEdge) clearAttachedStrip(edge.label);
           if (showing) await edge.hide();
           showing = false;
           return;
@@ -252,7 +268,26 @@ export function useCardWindows(key: string, cards: LocalCard[], enabled: boolean
   return { floats, toggleFloat, closeFloat };
 }
 
-function CardFloat({ card, close, jump, index = 0 }: { card: LocalCard; close: () => void; jump: () => void; index?: number }) {
+function CardFloat({ card, close, jump, save, index = 0 }: { card: LocalCard; close: () => void; jump: () => void; save: (changes: FloatEdit) => void; index?: number }) {
+  const [edit, setEdit] = useState<FloatEdit | null>(null);
+  const draft = useRef<FloatEdit | null>(null);
+  const dirty = useRef(false);
+  const memo = card.kind === "memos";
+  const startEdit = () => {
+    if (draft.current) return;
+    draft.current = { title: card.title, body: card.body, lines: card.lines };
+    setEdit(draft.current);
+  };
+  const change = (changes: Partial<FloatEdit>) => {
+    if (!draft.current) return;
+    draft.current = { ...draft.current, ...changes };
+    setEdit(draft.current);
+    dirty.current = !memo;
+    if (memo) save(draft.current);
+  };
+  const stop = () => {
+    if (!dirty.current || window.confirm("这张浮贴有未保存的修改。关闭并放弃修改？")) close();
+  };
   const [offset, setOffset] = useState({ x: 0, y: 0 });
   const drag = useRef<{ x: number; y: number; baseX: number; baseY: number } | null>(null);
   return <article className="card-floating" style={isTauri() ? undefined : { right: 12 + index * 20 - offset.x, top: 110 + index * 35 + offset.y }}>
@@ -278,9 +313,25 @@ function CardFloat({ card, close, jump, index = 0 }: { card: LocalCard; close: (
       else setOffset(next);
     }} onLostPointerCapture={() => { drag.current = null; }}>
       <span>{card.kind === "memos" ? "便签" : "笔记"} · 置顶浮贴</span>
-      <button type="button" aria-label="收回浮贴" onClick={close}>×</button>
+      <button type="button" aria-label="收回浮贴" onClick={stop}>×</button>
     </header>
-    <div className="card-floating-body">
+    <div className="card-floating-body" onDoubleClick={(event) => {
+      if (!(event.target as HTMLElement).closest("button, .note-image-chip")) startEdit();
+    }} onKeyDown={(event) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s" && draft.current) {
+        event.preventDefault();
+        save(draft.current);
+        dirty.current = false;
+        draft.current = null;
+        setEdit(null);
+      }
+    }}>
+      {edit ? <>
+        <input aria-label={memo ? "浮贴便签标题" : "浮贴笔记标题"} autoFocus value={edit.title} onChange={(event) => change({ title: event.target.value })} />
+        {memo ? <CardLines lines={edit.lines} update={(lines) => change({ lines })} /> :
+          <Suspense fallback={null}><EditNote initial={edit.body} update={(body) => change({ body })} /></Suspense>}
+        {!memo && <small>Ctrl+S 保存</small>}
+      </> : <>
       <button className="float-card-title" type="button" onClick={jump} title="在闪念中打开">{cardTitle(card)}</button>
       {card.kind === "memos" ? card.lines.filter((line) => line.text.trim()).map((line, i) =>
         <div key={i} className={`float-line${line.done ? " done" : ""}`}>
@@ -290,6 +341,7 @@ function CardFloat({ card, close, jump, index = 0 }: { card: LocalCard; close: (
       {card.reminderAt && <div className="float-reminder">提醒 {new Intl.DateTimeFormat("zh-CN", {
         month: "long", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false,
       }).format(card.reminderAt)}</div>}
+      </>}
     </div>
   </article>;
 }
@@ -311,13 +363,13 @@ function EdgeCards({ cards, left, jump, unpin, hover }: { cards: LocalCard[]; le
   </div>;
 }
 
-export function BrowserCardWindows({ cards, floats, close, jump, unpin }: { cards: LocalCard[]; floats: string[]; close: (id: string) => void; jump: (id: string) => void; unpin: (id: string) => void }) {
+export function BrowserCardWindows({ cards, floats, close, jump, unpin, save }: { cards: LocalCard[]; floats: string[]; close: (id: string) => void; jump: (id: string) => void; unpin: (id: string) => void; save: (id: string, edit: FloatEdit) => boolean }) {
   if (isTauri()) return null;
   return <>
     <EdgeCards cards={cards} left={true} jump={jump} unpin={unpin} />
     {floats.map((id, index) => {
       const card = cards.find((entry) => entry.id === id && !entry.deletedAt);
-      return card && <CardFloat key={id} card={card} close={() => close(id)} jump={() => jump(id)} index={index} />;
+      return card && <CardFloat key={id} card={card} save={(edit) => { save(id, edit); }} close={() => close(id)} jump={() => jump(id)} index={index} />;
     })}
   </>;
 }
@@ -362,5 +414,5 @@ export function CardWindow({ kind }: { kind: "edge" | "float" }) {
     hover={(inside) => { void emitTo("main", "shimmer-edge-hover", { label, inside }).catch(() => {}); }}
     unpin={(id) => { void emitTo("main", "shimmer-edge-unpin", { label, id }); }} />;
   const card = snapshot.cards[0];
-  return <CardFloat card={card} close={() => { void emitTo("main", "shimmer-card-close", { label }); }} jump={() => jump(card.id)} />;
+  return <CardFloat card={card} save={(changes) => { void emitTo("main", "shimmer-float-save", { label, id: card.id, changes }); }} close={() => { void emitTo("main", "shimmer-card-close", { label }); }} jump={() => jump(card.id)} />;
 }

@@ -5,6 +5,7 @@ pub fn position_with_edge(
     position: Option<(i32, i32)>,
     left: bool,
     drag_offset: Option<(i32, i32)>,
+    hide_edge: bool,
 ) -> Result<(), String> {
     use tauri::Manager;
     if window.label() != "main" {
@@ -27,12 +28,12 @@ pub fn position_with_edge(
         } else {
             position
         };
-        position_windows(&window, edge_window.as_ref(), position, left)
+        position_windows(&window, edge_window.as_ref(), position, left, hide_edge)
     }
 
     #[cfg(not(windows))]
     {
-        let _ = drag_offset;
+        let _ = (drag_offset, hide_edge);
         if let Some((x, y)) = position {
             window.set_position(tauri::PhysicalPosition::new(x, y)).map_err(|error| error.to_string())?;
         }
@@ -54,13 +55,14 @@ fn position_windows(
     edge: Option<&tauri::WebviewWindow>,
     position: Option<(i32, i32)>,
     left: bool,
+    hide_edge: bool,
 ) -> Result<(), String> {
     use std::ptr::null_mut;
     use windows_sys::Win32::Foundation::{POINT, RECT};
     use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         BeginDeferWindowPos, DeferWindowPos, EndDeferWindowPos, GetClientRect, GetWindowRect,
-        SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SWP_NOOWNERZORDER,
+        SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SWP_NOOWNERZORDER,
     };
     let last_error = || std::io::Error::last_os_error().to_string();
     let main_handle = main.hwnd().map_err(|error| error.to_string())?.0;
@@ -106,7 +108,7 @@ fn position_windows(
         }
         if let Some((handle, x, y)) = strip {
             if !batch.is_null() {
-                batch = DeferWindowPos(batch, handle, null_mut(), x, y, 0, 0, flags);
+                batch = DeferWindowPos(batch, handle, null_mut(), x, y, 0, 0, flags | if hide_edge { SWP_HIDEWINDOW } else { 0 });
             }
         }
         if batch.is_null() || EndDeferWindowPos(batch) == 0 {

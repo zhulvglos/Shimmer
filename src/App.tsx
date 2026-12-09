@@ -5,7 +5,7 @@ import { TrayIcon } from "@tauri-apps/api/tray";
 import { Menu } from "@tauri-apps/api/menu";
 import { Image as TauriImage } from "@tauri-apps/api/image";
 import { documentDir, resolveResource } from "@tauri-apps/api/path";
-import { isTauri } from "@tauri-apps/api/core";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { confirm, open, save } from "@tauri-apps/plugin-dialog";
 import { FIG_ICONS } from "./icons";
 import { SettingsPage } from "./SettingsPage";
@@ -14,7 +14,7 @@ import { INTEREST_NEWS, MODEL_NEWS } from "./demoNews";
 import { RecordingPreview, useRecordingPreview } from "./RecordingPreview";
 import { beginWindowDrag, isMovingWindow, revealDockedWindow } from "./DesktopDock";
 import { BrowserCardWindows, useCardWindows } from "./CardWindows";
-import { cardStorageKey, changeCard, removeTrashedCards, readLegacyCards, useLocalCards, type LocalCard } from "./cardStore";
+import { cardTitle, cardStorageKey, changeCard, removeTrashedCards, readLegacyCards, useLocalCards, type LocalCard } from "./cardStore";
 import { AvatarCrop } from "./AvatarCrop";
 import {
   attachFolderData, createFolderData, dataErrorMessage, flushFolderData, getFolderData, loadFolderBackup,
@@ -2247,6 +2247,18 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [boot, dialog, searchOpen, shortcuts, switchTab]);
 
+  const scheduled = JSON.stringify(cards.filter((card) => !card.deletedAt && card.reminderAt !== undefined)
+    .map((card) => ({ id: card.id, title: cardTitle(card), at: card.reminderAt }))
+    .sort((left, right) => left.id.localeCompare(right.id)));
+  const reminderQueue = useRef(Promise.resolve());
+  useEffect(() => {
+    if (!isTauri() || !/Windows/.test(navigator.userAgent) || loadingFolder || boot !== null || cardsFailed) return;
+    reminderQueue.current = reminderQueue.current.catch(() => {}).then(async () => {
+      await flushFolderData(cardsKey);
+      await invoke("sync_windows_reminders", { scope: cardsKey, reminders: JSON.parse(scheduled) });
+    }).catch(() => { showToast("Windows 提醒登记失败，便签已保存在本机", 4800); });
+  }, [scheduled, cardsKey, loadingFolder, boot, cardsFailed, showToast]);
+
   const jumpToCard = (id: string) => {
     const card = cards.find((entry) => entry.id === id && !entry.deletedAt);
     if (!card || boot) return;
@@ -2255,7 +2267,16 @@ export default function App() {
     setSettingsOpen(false);
     setSelectedCard(id);
   };
-  const { floats, toggleFloat, closeFloat } = useCardWindows(cardsKey, cards, boot === null, jumpToCard, (id) => toggleCardPin(id), showToast);
+  const saveFloat = (id: string, changes: Partial<Pick<LocalCard, "title" | "body" | "lines">>) => {
+    try {
+      changeCard(cardsKey, id, (current) => current && !current.deletedAt ? { ...current, ...changes, updatedAt: Date.now() } : current);
+      return true;
+    } catch {
+      showToast("浮贴保存失败");
+      return false;
+    }
+  };
+  const { floats, toggleFloat, closeFloat } = useCardWindows(cardsKey, cards, boot === null, jumpToCard, (id) => toggleCardPin(id), saveFloat, showToast);
 
   const saveCard = (card: LocalCard) => {
     try {
@@ -2552,7 +2573,7 @@ export default function App() {
                 demoMemos={demoMemos && nutstoreAccount?.toLowerCase() === DEMO_SYNC_ACCOUNT}
                 localCards={(visibleTab === "memos" || visibleTab === "notes") &&
                   (sub !== "" || visibleTab !== "memos" || !demoMemos || nutstoreAccount?.toLowerCase() !== DEMO_SYNC_ACCOUNT || cards.some((card) => card.kind === "memos") || cardsFailed) ?
-                  <CardsPane kind={visibleTab} sub={sub} cards={cards} failed={cardsFailed} selected={selectedCard}
+                  <CardsPane scope={cardsKey} kind={visibleTab} sub={sub} cards={cards} failed={cardsFailed} selected={selectedCard}
                     select={setSelectedCard} close={() => { setSelectedCard(null); if (sub === "new") onSub("new"); }}
                     save={saveCard} togglePin={toggleCardPin} toggleFloat={toggleFloat} floats={floats} clearTrash={(ids) => {
                       try { removeTrashedCards(cardsKey, visibleTab, ids); return true; }
@@ -2577,7 +2598,7 @@ export default function App() {
             onLogout={() => setDialog("logout")}
             onLogoutAccount={() => setDialog("logoutAccount")}
           />
-          {boot === null && <BrowserCardWindows cards={cards} floats={floats} close={closeFloat} jump={jumpToCard} unpin={toggleCardPin} />}
+          {boot === null && <BrowserCardWindows save={saveFloat} cards={cards} floats={floats} close={closeFloat} jump={jumpToCard} unpin={toggleCardPin} />}
         </>
       )}
 
@@ -2656,14 +2677,17 @@ export default function App() {
           <span className="account-dialog-icon"><FeatherIcon kind="folder" /></span>
           <div className="confirm-title">切换本地数据目录？</div>
           <label className="account-field-label" htmlFor="switch-account">本机已有账号</label>
-          <select id="switch-account" className="device-select" value={switchPending ?? ""} onChange={(event) => setSwitchPending(event.target.value || null)}>
+          <select id="switch-account" className="device-select" value={switchPending ?? ""} onChange={(event) => {
+            if (event.target.value === "|browse|") chooseExistingAccount();
+            else setSwitchPending(event.target.value || null);
+          }}>
             {Object.values(folders).filter((folder) => folder.kind === "shimmer").map((folder) =>
               <option key={folder.path} value={folder.path}>{folder.accountName} · {folder.path}{folder.path === activeFolder ? "（当前）" : ""}</option>)}
             {!switchPending && <option value="">还没有本机账号，先新建一个</option>}
+            {isTauri() && <option value="|browse|" disabled={folderBusy}>选择其他目录…</option>}
           </select>
           <div className="switch-new">
             <span>本机没有记录，或想换个新位置？</span>
-            {isTauri() && <button type="button" className="btn-ghost" disabled={folderBusy} onClick={chooseExistingAccount}>打开文件夹</button>}
             <button type="button" className="btn-ghost" onClick={() => { closeAccountDialog(); setBoot({ page: "newFolder", from: "switch" }); }}>新建</button>
           </div>
           <div className="modal-actions">

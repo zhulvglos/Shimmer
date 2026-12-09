@@ -342,6 +342,11 @@ try {
     $formats.SetData('PNG', $false, $clipboardPng)
     [System.Windows.Forms.Clipboard]::SetDataObject($formats, $true, 5, 100)
     [System.Windows.Forms.SendKeys]::SendWait("^{END}^v")
+    $null = Element $main "未保存 · Ctrl+S 保存"
+    if ((Get-Content -LiteralPath $manifest.FullName -Raw -Encoding UTF8) -match "Shimmer Windows note") {
+      throw "The note was persisted before Ctrl+S."
+    }
+    [System.Windows.Forms.SendKeys]::SendWait("^s")
     $null = Wait-For "clipboard image persisted in selected folder" {
       $data = Get-Content -LiteralPath $manifest.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
       $note = $data.cards | Where-Object { $_.title -eq "Shimmer Windows note" } | Select-Object -First 1

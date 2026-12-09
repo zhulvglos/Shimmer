@@ -3,6 +3,7 @@
 
 mod attached_windows;
 mod folder_data;
+mod reminders;
 
 fn main() {
     tauri::Builder::default()
@@ -12,6 +13,7 @@ fn main() {
             folder_data::write_folder_data,
             folder_data::write_backup_file,
             folder_data::read_backup_file,
+            reminders::sync_windows_reminders,
         ])
         // SQLite：tauri-plugin-sql v2，数据库文件 qingjian-v1.sqlite3。
         // 首次启动由插件在应用数据目录创建；建表（便签 / 笔记 / 录音 /

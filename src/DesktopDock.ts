@@ -44,6 +44,7 @@ export function positionAttachedWindows(position?: Point, dragOffset?: Point) {
     dragOffset,
     edge: attach?.label,
     left: attach?.left ?? false,
+    hideEdge: !!document.documentElement.dataset.dockedEdge,
   });
 }
 

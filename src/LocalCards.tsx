@@ -5,6 +5,8 @@ import { cardTitle, type CardKind, type LocalCard, type MemoLine } from "./cardS
 
 const NoteBody = lazy(() => import("./NoteBody"));
 
+const noteDrafts = new Map<string, LocalCard>();
+
 type SaveCard = (card: LocalCard) => boolean;
 const cardDate = new Intl.DateTimeFormat("zh-CN", { month: "long", day: "numeric" });
 
@@ -97,18 +99,19 @@ function CardExportDialog({ cards, noun, close }: { cards: LocalCard[]; noun: st
   </div>;
 }
 
-function CardRow({ card, kind, open, onToggle, save, pin, unpin, float, floats, pinnedIds, remove, restore, setTag, trashSelection, fresh = false }: {
-  card?: LocalCard; kind: CardKind; open: boolean; onToggle: () => void; save: SaveCard;
+function CardRow({ scope, card, kind, open, onToggle, save, pin, unpin, float, floats, pinnedIds, remove, restore, setTag, trashSelection, fresh = false }: {
+  scope: string; card?: LocalCard; kind: CardKind; open: boolean; onToggle: () => void; save: SaveCard;
   pin: (id: string) => void; unpin: (id: string) => void; float: (id: string) => void;
   floats: string[]; pinnedIds: Set<string>; remove?: () => void; restore?: () => void; setTag: (tag: string) => void; fresh?: boolean;
   trashSelection?: { checked: boolean; toggle: () => void };
 }) {
-  const [draft, setDraft] = useState<LocalCard>(() => card ?? {
+  const draftKey = JSON.stringify([scope, card?.id ?? "new"]);
+  const [draft, setDraft] = useState<LocalCard>(() => noteDrafts.get(draftKey) ?? card ?? {
     id: crypto.randomUUID(), kind, title: "", body: "", tags: [], lines: [{ text: "", done: false }],
     updatedAt: Date.now(), createdAt: Date.now(),
   });
   const working = useRef(draft);
-  const [result, setResult] = useState<"saved" | "error">();
+  const [result, setResult] = useState<"saved" | "error" | "dirty" | undefined>(() => noteDrafts.has(draftKey) ? "dirty" : undefined);
   const stored = useRef(!!card);
   const [reveal, setReveal] = useState(false);
   const [reminderOpen, setReminderOpen] = useState(false);
@@ -116,7 +119,7 @@ function CardRow({ card, kind, open, onToggle, save, pin, unpin, float, floats, 
   const suppressClick = useRef(false);
   const trashed = !!card?.deletedAt;
   const memo = kind === "memos";
-  const row = open ? draft : card ?? draft;
+  const row = (open || (!memo && result === "dirty")) ? draft : card ?? draft;
   const completed = row.lines.filter((line) => line.done && line.text.trim()).length;
   const total = row.lines.filter((line) => line.text.trim()).length;
   const words = Array.from(noteText(row.body).replace(/\s/g, "")).length;
@@ -124,25 +127,31 @@ function CardRow({ card, kind, open, onToggle, save, pin, unpin, float, floats, 
   const pinned = pinnedIds.has(row.id);
   const floating = floats.includes(row.id);
   useEffect(() => {
-    if (!open && card) { working.current = card; setDraft(card); }
-  }, [open, card]);
+    if (card && !noteDrafts.has(draftKey) && working.current !== card) { working.current = card; setDraft(card); }
+  }, [card, draftKey]);
 
   const write = (changes: Partial<LocalCard> = {}, edit = true) => {
     const current = working.current;
     const next = { ...current, ...changes, updatedAt: edit ? Date.now() : current.updatedAt };
     working.current = next;
     setDraft(next);
+    if (!memo && edit) {
+      noteDrafts.set(draftKey, next);
+      setResult("dirty");
+      return true;
+    }
     if (!stored.current && !next.title.trim() && !next.body && !next.reminderAt && !next.lines.some((line) => line.text.trim())) return false;
     const success = save({ ...next, favorite: card?.favorite ?? next.favorite });
+    if (success) noteDrafts.delete(draftKey);
     stored.current ||= success;
     setResult(success ? "saved" : "error");
     return success;
   };
-  const ready = () => (stored.current && result !== "error") || write({}, false);
+  const ready = () => (stored.current && result !== "error") || (memo && write({}, false));
   const toggle = () => {
     if (suppressClick.current) { suppressClick.current = false; return; }
     if (reveal) { setReveal(false); return; }
-    if (result !== "error" || write({}, false)) onToggle();
+    if (!memo || result !== "error" || write({}, false)) onToggle();
   };
   const finishSwipe = (event: React.PointerEvent<HTMLElement>, canceled = false) => {
     const gesture = start.current;
@@ -157,7 +166,7 @@ function CardRow({ card, kind, open, onToggle, save, pin, unpin, float, floats, 
       setReveal(distance < -38);
     }
   };
-  const hasMeta = !memo || total > 0 || row.reminderAt || trashed || (open && !fresh);
+  const hasMeta = !memo || !fresh || total > 0 || row.reminderAt || trashed;
   return <div className="card-swipe">
     {remove && !open && <button type="button" tabIndex={reveal ? 0 : -1} aria-hidden={!reveal} className="card-swipe-delete" onClick={() => { setReveal(false); remove(); }}>
       <FigIcon name="secondary-recycle" />删除
@@ -208,7 +217,7 @@ function CardRow({ card, kind, open, onToggle, save, pin, unpin, float, floats, 
           onKeyDown={(event) => { if (!open && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); (trashSelection?.toggle ?? toggle)(); } }}
           onChange={(event) => write({ title: event.target.value })} />
         {!memo && !trashed && !fresh && <button type="button" className={`collapse-btn card-star${favorite ? " starred" : ""}`}
-          disabled={!open && !favorite} aria-hidden={!open && !favorite} aria-pressed={favorite}
+          aria-pressed={favorite}
           aria-label={favorite ? "取消收藏" : "收藏笔记"} onClick={() => card && save({ ...card, favorite: !favorite })}>
           <FigIcon name="secondary-star-outline" />
         </button>}
@@ -226,14 +235,14 @@ function CardRow({ card, kind, open, onToggle, save, pin, unpin, float, floats, 
             <path d="M2 2h10v10H2zM4 7l2 2 4-5" />
           </svg>{completed}/{total}</span>}
           {row.reminderAt && <span className="memo-progress">{modifiedDate.format(row.reminderAt)}</span>}
-          {!fresh && (row.reminderAt || (open && !trashed)) && <button type="button" className={`card-bell${row.reminderAt ? " on" : ""}`} aria-label="设置提醒" disabled={trashed} onClick={() => { if (!open) onToggle(); setReminderOpen((value) => !value); }}><FigIcon name="bell-unset" /></button>}
+          {!fresh && (row.reminderAt || !trashed) && <button type="button" className={`card-bell${row.reminderAt ? " on" : ""}`} aria-label="设置提醒" disabled={trashed} onClick={() => { if (!open) onToggle(); setReminderOpen((value) => !value); }}><FigIcon name="bell-unset" /></button>}
         </> : <>
           {row.tags.map((tag) => <button type="button" className="tag" key={tag} disabled={trashed} onClick={() => setTag(tag)}>{tag}</button>)}
           <span>约 {words} 字</span>
         </>}
         {trashed && <span className="trash-countdown">{Math.ceil((card!.deletedAt! + 30 * day - Date.now()) / day) > 0
           ? `还剩 ${Math.ceil((card!.deletedAt! + 30 * day - Date.now()) / day)} 天` : "已满 30 天"}</span>}
-        {open && !trashed && !fresh && <div className="local-card-actions">
+        {!trashed && !fresh && <div className="local-card-actions">
           <button type="button" className="collapse-btn" aria-label={pinned ? "取消贴边" : "贴边"} title={pinned ? "取消贴边" : "贴边"} aria-pressed={pinned} onClick={() => { if (ready()) (pinned ? unpin : pin)(row.id); }}><CardPinIcon selected={pinned} /></button>
           <button type="button" className="collapse-btn" aria-label={floating ? "收回浮贴" : "置顶浮贴"} title={floating ? "收回浮贴" : "置顶浮贴"} aria-pressed={floating} onClick={() => { if (ready()) float(row.id); }}><CardPinIcon floating selected={floating} /></button>
         </div>}
@@ -254,14 +263,14 @@ function CardRow({ card, kind, open, onToggle, save, pin, unpin, float, floats, 
           </div>
         </>}
         {trashed ? <button type="button" className="btn-ghost card-restore" onClick={restore}>恢复</button> : result &&
-          <div className="card-save-status" role="status">{result === "error" ? "保存失败，请重试" : "✓ 已保存"}</div>}
+          <div className="card-save-status" role="status">{result === "error" ? "保存失败，请重试" : result === "dirty" ? "未保存 · Ctrl+S 保存" : "✓ 已保存"}</div>}
       </div>}
     </article>
   </div>;
 }
 
-export function CardsPane({ kind, sub, cards, failed, selected, select, close, save, togglePin, toggleFloat, floats, clearTrash }: {
-  kind: CardKind; sub: string; cards: LocalCard[]; failed: boolean; selected: string | null; select: (id: string) => void; close: () => void;
+export function CardsPane({ scope, kind, sub, cards, failed, selected, select, close, save, togglePin, toggleFloat, floats, clearTrash }: {
+  scope: string; kind: CardKind; sub: string; cards: LocalCard[]; failed: boolean; selected: string | null; select: (id: string) => void; close: () => void;
   save: SaveCard; togglePin: (id: string) => void; toggleFloat: (id: string) => void; floats: string[]; clearTrash: (ids: string[]) => boolean;
 }) {
   const [tag, setTag] = useState<string | null>(null);
@@ -282,7 +291,7 @@ export function CardsPane({ kind, sub, cards, failed, selected, select, close, s
   const allSelected = !!list.length && list.every((card) => trashIds?.includes(card.id));
   const noun = kind === "memos" ? "便签" : "笔记";
   const title = sub === "recycle" ? "回收站" : sub === "todo" ? "待办" : sub === "done" ? "已办" : sub === "fav" ? "收藏" : noun;
-  const props = { kind, save, pin: togglePin, unpin: togglePin, float: toggleFloat, floats,
+  const props = { scope, kind, save, pin: togglePin, unpin: togglePin, float: toggleFloat, floats,
     pinnedIds: new Set(cards.filter((card) => card.pinned).map((card) => card.id)), setTag: (value: string) => { close(); setTag(value); } };
   if (failed) return <p role="alert" className="empty-card">本地记录暂时无法读取。</p>;
   if (sub === "new") return <><div className="count-bar">新建{noun}</div><CardRow key={kind} {...props} open fresh onToggle={close} /></>;

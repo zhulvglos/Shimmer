@@ -43,6 +43,7 @@ export function RecordingPreview({ recording, mic, devices, onMic, icon, compact
   onEnd: (canceled: boolean) => void;
 }) {
   const [choosingMic, setChoosingMic] = useState(false);
+  const [cancelTime, setCancelTime] = useState<string | null>(null);
   const { active, paused, time, toggle } = recording;
   if (!active) return null;
   const actions = <div className="rec-actions">
@@ -50,10 +51,21 @@ export function RecordingPreview({ recording, mic, devices, onMic, icon, compact
       {paused ? <path d="m9 5 11 7-11 7Z" fill="currentColor" stroke="none" /> : <path d="M9 5v14m6-14v14" />}
     </svg>{paused ? "继续" : "暂停"}</button>
     <button type="button" className="rec-stop" onClick={() => onEnd(false)}><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" /></svg>停止</button>
-    <button type="button" className="rec-cancel" onClick={() => onEnd(true)}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>取消</button>
+    <button type="button" className="rec-cancel" onClick={() => setCancelTime(time)}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>取消</button>
+  </div>;
+  const confirmation = cancelTime !== null && <div className="modal-overlay rec-discard-overlay" onClick={() => setCancelTime(null)}
+    onKeyDown={(event) => { if (event.key === "Escape") setCancelTime(null); }}>
+    <div className="modal-box rec-discard" role="alertdialog" aria-modal="true" aria-labelledby="rec-discard-title" onClick={(event) => event.stopPropagation()}>
+      <div className="confirm-title" id="rec-discard-title">取消录音？</div>
+      <p className="confirm-text">这段录音（{cancelTime}）会被丢弃，不保存。</p>
+      <div className="modal-actions">
+        <button className="btn-ghost" type="button" autoFocus onClick={() => setCancelTime(null)}>取消</button>
+        <button className="btn-danger" type="button" onClick={() => { setCancelTime(null); onEnd(true); }}>丢弃</button>
+      </div>
+    </div>
   </div>;
   const status = <div className="rec-status" role="status"><i />{paused ? "已暂停" : "录音中"}</div>;
-  if (compact) return <div className={`rec-compact${paused ? " paused" : ""}`}>{status}<strong>{time}</strong>{actions}</div>;
+  if (compact) return <div className={`rec-compact${paused ? " paused" : ""}`}>{status}<strong>{time}</strong>{actions}{confirmation}</div>;
   const label = (device: Device) => device.virtual ? `${device.label}（虚拟）` : device.label;
   const selectedDevice = devices.find((device) => device.id === mic) ?? devices[0];
   return <section className={`rec-hero${paused ? " paused" : " recording"}`} aria-label="录音演示面板">
@@ -74,5 +86,6 @@ export function RecordingPreview({ recording, mic, devices, onMic, icon, compact
       ))}
     </div>}
     {actions}
+    {confirmation}
   </section>;
 }

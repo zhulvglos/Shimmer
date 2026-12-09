@@ -15,6 +15,13 @@ on:
       verify_artifact_run:
         description: Existing installer run ID for Windows accessibility verification
         type: string
+      verify_runner:
+        description: Windows image for installer verification
+        type: choice
+        default: windows-latest
+        options:
+          - windows-latest
+          - windows-11-arm
 
 permissions:
   contents: read
@@ -117,7 +124,7 @@ jobs:
 
   verify-installed-app:
     if: ${{ inputs.verify_artifact_run }}
-    runs-on: windows-latest
+    runs-on: ${{ inputs.verify_runner || 'windows-latest' }}
     steps:
       - uses: actions/checkout@v4
       - name: Install the published MSI

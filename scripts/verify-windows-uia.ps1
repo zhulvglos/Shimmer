@@ -439,12 +439,12 @@ try {
     $metadata = Get-ChildItem -LiteralPath $recordingIndex -Filter '*.json' -File -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($metadata) {
       $row = Get-Content -LiteralPath $metadata.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
-      $audioFile = Join-Path $manifest.Directory.FullName $row.path
+      $audioFile = if ([IO.Path]::IsPathRooted($row.path)) { $row.path } else { Join-Path $manifest.Directory.FullName $row.path }
       if ((Test-Path -LiteralPath $audioFile) -and (Get-Item -LiteralPath $audioFile).Length -gt 200) { $metadata }
     }
   }
   $savedRecording = Get-Content -LiteralPath $recorded.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
-  $audioFile = Join-Path $manifest.Directory.FullName $savedRecording.path
+  $audioFile = if ([IO.Path]::IsPathRooted($savedRecording.path)) { $savedRecording.path } else { Join-Path $manifest.Directory.FullName $savedRecording.path }
   $title = Element $main "录音 *"
   Click-Node $title
   Click $main "播放原录音"

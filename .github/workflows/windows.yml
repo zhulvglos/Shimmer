@@ -141,6 +141,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Could not download the Windows installer." }
           $msi = Get-ChildItem $env:RUNNER_TEMP/shimmer-msi -Filter *.msi -File -Recurse | Select-Object -First 1
           if (!$msi) { throw "No installer was found." }
+          if ($msi.Name -match '_0\.1\.20_') {
+            powershell -NoProfile -File ./scripts/verify-installer-choice.ps1 -Msi $msi.FullName
+            if ($LASTEXITCODE -ne 0) { throw "Offline model installer option failed verification." }
+          }
           $install = Start-Process msiexec.exe -ArgumentList "/i `"$($msi.FullName)`" /quiet /norestart" -Wait -PassThru
           if ($install.ExitCode -notin @(0, 3010)) { throw "MSI installation failed with code $($install.ExitCode)." }
       - name: Verify the installed app with Windows UI Automation

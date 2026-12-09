@@ -13,7 +13,7 @@ export default function NoteBody({ initial, update }: { initial: string; update:
     onUpdate: ({ editor }) => latest.current(editor.isEmpty ? "" : editor.getHTML()),
   }, []);
   useEffect(() => {
-    if (editor && initial !== (editor.isEmpty ? "" : editor.getHTML())) {
+    if (editor?.isInitialized && !editor.isDestroyed && initial !== (editor.isEmpty ? "" : editor.getHTML())) {
       editor.commands.setContent(initial, { emitUpdate: false });
     }
   }, [editor, initial]);

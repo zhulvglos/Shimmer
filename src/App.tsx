@@ -1897,6 +1897,7 @@ export default function App() {
     null | "login" | "rename" | "avatar" | "switch" | "logout" | "logoutAccount"
   >(null);
   const [switchPending, setSwitchPending] = useState<string | null>(null);
+  const [switchPicked, setSwitchPicked] = useState<FolderRecord | null>(null);
   const [pendingNutstore, setPendingNutstore] = useState("");
   const [loginEmail, setLoginEmail] = useState("");
   const [loginSecret, setLoginSecret] = useState("");
@@ -2131,15 +2132,18 @@ export default function App() {
       });
     }
     const alternative = Object.values(folders).find((folder) => folder.kind === "shimmer" && folder.path !== activeFolder);
+    setSwitchPicked(null);
     setSwitchPending(alternative?.path ?? activeFolder);
     setDialog("switch");
   }, [activeFolder, folders, setFolders, accountName, avatarDataUrl, nutstoreAccount]);
 
   const applySwitch = () => {
     const target = switchPending;
-    if (!target || target === activeFolder || !folders[target]) return;
+    if (!target || target === activeFolder) return;
+    const selected = folders[target] ?? (switchPicked?.path === target ? switchPicked : null);
+    if (!selected) return;
     void runFolderOperation(async () => {
-      if (await loadAccount(folders[target], false, false)) {
+      if (await loadAccount(selected, false, false)) {
         setDialog(null);
         enterMain();
         showToast("已切换本地账号");
@@ -2149,13 +2153,14 @@ export default function App() {
 
   const chooseExistingAccount = () => void runFolderOperation(async () => {
     const path = await open({ directory: true, title: "打开闪念数据文件夹" });
-    if (path && await loadAccount({
-      path, kind: "shimmer", accountName: folderNameOf(path), avatar: null, nutstoreAccount: null,
-    }, false, false)) {
-      setDialog(null);
-      enterMain();
-      showToast("已切换本地账号");
+    if (!path) return;
+    if (!folders[path]) {
+      const data = await openFolderData(path);
+      setSwitchPicked({ path, kind: "shimmer", ...(data?.profile ?? {
+        accountName: folderNameOf(path), avatar: null, nutstoreAccount: null,
+      }) });
     }
+    setSwitchPending(path);
   });
 
   const switchTab = useCallback(
@@ -2711,6 +2716,7 @@ export default function App() {
             {Object.values(folders).filter((folder) => folder.kind === "shimmer").map((folder) =>
               <option key={folder.path} value={folder.path}>{folder.accountName} · {folder.path}{folder.path === activeFolder ? "（当前）" : ""}</option>)}
             {!switchPending && <option value="">还没有本机账号，先新建一个</option>}
+            {switchPicked && !folders[switchPicked.path] && <option value={switchPicked.path}>{switchPicked.accountName} · {switchPicked.path}</option>}
             {isTauri() && <option value="|browse|" disabled={folderBusy}>选择其他目录…</option>}
           </select>
           <div className="switch-new">

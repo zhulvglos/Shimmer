@@ -1,3 +1,6 @@
+#[cfg(windows)]
+use tauri::Manager;
+
 #[derive(serde::Deserialize)]
 pub struct Reminder {
     id: String,

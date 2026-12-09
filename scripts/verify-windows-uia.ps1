@@ -483,6 +483,9 @@ try {
         Write-Host ("WebView test switches: audio={0}, debug={1}" -f
           ($_.CommandLine -match '--use-fake-device-for-media-stream'), ($_.CommandLine -match '--remote-debugging-port=19346'))
       }
+    $captureDevices = Get-ChildItem -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Capture' -ErrorAction SilentlyContinue |
+      Where-Object { (Get-ItemProperty -LiteralPath $_.PSPath -Name DeviceState -ErrorAction SilentlyContinue).DeviceState -eq 1 }
+    Write-Host ("Active Windows audio capture endpoints: " + @($captureDevices).Count)
     Click $main "录音"
     $startRecording = Element $main "开始录音*"
     try {
@@ -490,7 +493,7 @@ try {
       $startAction.Toggle()
     } catch { Click-Node $startRecording }
     Start-Sleep -Milliseconds 300
-    try { Save-Screenshot $main 'windows-recording-start.png' } catch {}
+    try { Save-Screenshot $main 'windows-recording-start' } catch {}
     try { $null = Element $main "暂停" } catch {
       Save-Screenshot $main 'windows-recording-start-failure'
       $main.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition) |

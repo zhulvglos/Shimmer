@@ -9,10 +9,12 @@ fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             attached_windows::position_with_edge,
+            attached_windows::raise_floating_cards,
             folder_data::read_folder_data,
             folder_data::write_folder_data,
             folder_data::write_backup_file,
             folder_data::read_backup_file,
+            folder_data::write_content_export,
             reminders::sync_windows_reminders,
         ])
         // SQLite：tauri-plugin-sql v2，数据库文件 qingjian-v1.sqlite3。

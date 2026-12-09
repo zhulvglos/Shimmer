@@ -38,13 +38,14 @@ export function isMovingWindow() {
   return moving || hiding;
 }
 
-export function positionAttachedWindows(position?: Point, dragOffset?: Point) {
+export function positionAttachedWindows(position?: Point, dragOffset?: Point, showEdge = false) {
   return invoke<void>("position_with_edge", {
     position,
     dragOffset,
     edge: attach?.label,
     left: attach?.left ?? false,
-    hideEdge: !!document.documentElement.dataset.dockedEdge,
+    hideEdge: !showEdge && !!document.documentElement.dataset.dockedEdge,
+    showEdge,
   });
 }
 
@@ -94,7 +95,7 @@ async function dockNearEdge(preferred: Side): Promise<Dock | undefined> {
   }
 }
 
-function animate(start: Point, end: Point) {
+function animate(start: Point, end: Point, reveal = false) {
   const duration = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 180;
   const then = performance.now();
   return new Promise<void>((resolve, reject) => {
@@ -104,7 +105,7 @@ function animate(start: Point, end: Point) {
       const eased = 1 - (1 - amount) ** 3;
       const point: Point = [Math.round(start[0] + (end[0] - start[0]) * eased), Math.round(start[1] + (end[1] - start[1]) * eased)];
       try {
-        await positionAttachedWindows(point);
+        await positionAttachedWindows(point, undefined, reveal && amount === 1);
         if (amount < 1) requestAnimationFrame(frame);
         else resolve();
       } catch (error) { reject(error); }
@@ -132,9 +133,9 @@ export async function revealDockedWindow() {
   hiding = true;
   transition = transition.then(async () => {
     const start = await getCurrentWindow().outerPosition();
-    await animate([start.x, start.y], anchor.home);
+    await animate([start.x, start.y], anchor.home, true);
   }).catch(async () => {
-    await positionAttachedWindows(anchor.home).catch(() => {});
+    await positionAttachedWindows(anchor.home, undefined, true).catch(() => {});
   }).finally(() => {
     hiding = false;
     setPeek();

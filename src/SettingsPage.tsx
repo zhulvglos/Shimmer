@@ -125,6 +125,7 @@ export function SettingsPage({
   onRecFolder,
   showToast,
   backupBusy,
+  onExport,
   onBackup,
   onRestore,
 }: {
@@ -152,6 +153,7 @@ export function SettingsPage({
   onRecFolder: (v: string) => void;
   showToast: (text: string, ms?: number) => void;
   backupBusy: boolean;
+  onExport: (kind?: "memos" | "notes") => void;
   onBackup: () => void;
   onRestore: () => void;
 }) {
@@ -333,7 +335,7 @@ export function SettingsPage({
         >
           <div className="font-options">
             {["全部内容", "仅便签", "仅笔记"].map((scope) => <button type="button" key={scope}
-              onClick={() => showToast("没有内容可以导出")}>{scope}</button>)}
+              disabled={backupBusy} onClick={() => onExport(scope === "仅便签" ? "memos" : scope === "仅笔记" ? "notes" : undefined)}>{scope}</button>)}
           </div>
           <p className="engine-note">一起导出合成一个文件。</p>
           <button type="button" className="btn-ghost import-pick" disabled={backupBusy} onClick={onBackup}>备份完整数据</button>

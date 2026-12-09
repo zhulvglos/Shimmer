@@ -6,6 +6,7 @@ pub fn position_with_edge(
     left: bool,
     drag_offset: Option<(i32, i32)>,
     hide_edge: bool,
+    show_edge: bool,
 ) -> Result<(), String> {
     use tauri::Manager;
     if window.label() != "main" {
@@ -28,12 +29,12 @@ pub fn position_with_edge(
         } else {
             position
         };
-        position_windows(&window, edge_window.as_ref(), position, left, hide_edge)
+        position_windows(&window, edge_window.as_ref(), position, left, hide_edge, show_edge)
     }
 
     #[cfg(not(windows))]
     {
-        let _ = (drag_offset, hide_edge);
+        let _ = drag_offset;
         if let Some((x, y)) = position {
             window.set_position(tauri::PhysicalPosition::new(x, y)).map_err(|error| error.to_string())?;
         }
@@ -44,6 +45,8 @@ pub fn position_with_edge(
             let x = if left { origin.x - size.width as i32 } else { origin.x + size.width as i32 };
             edge.set_position(tauri::PhysicalPosition::new(x, origin.y + (112.0 * scale).round() as i32))
                 .map_err(|error| error.to_string())?;
+            if hide_edge { edge.hide().map_err(|error| error.to_string())?; }
+            if show_edge { edge.show().map_err(|error| error.to_string())?; }
         }
         Ok(())
     }
@@ -56,13 +59,14 @@ fn position_windows(
     position: Option<(i32, i32)>,
     left: bool,
     hide_edge: bool,
+    show_edge: bool,
 ) -> Result<(), String> {
     use std::ptr::null_mut;
     use windows_sys::Win32::Foundation::{POINT, RECT};
     use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         BeginDeferWindowPos, DeferWindowPos, EndDeferWindowPos, GetClientRect, GetWindowRect,
-        IsWindowVisible, ShowWindow, SW_HIDE, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SWP_NOOWNERZORDER,
+        SWP_HIDEWINDOW, SWP_SHOWWINDOW, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SWP_NOOWNERZORDER,
     };
     let last_error = || std::io::Error::last_os_error().to_string();
     let main_handle = main.hwnd().map_err(|error| error.to_string())?.0;
@@ -101,11 +105,6 @@ fn position_windows(
         } else {
             None
         };
-        if let Some(handle) = edge_handle {
-            if hide_edge && IsWindowVisible(handle) != 0 {
-                ShowWindow(handle, SW_HIDE);
-            }
-        }
         let mut batch = BeginDeferWindowPos(2);
         let flags = SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER;
         if !batch.is_null() && position.is_some() {
@@ -113,12 +112,39 @@ fn position_windows(
         }
         if let Some((handle, x, y)) = strip {
             if !batch.is_null() {
-                batch = DeferWindowPos(batch, handle, null_mut(), x, y, 0, 0, flags);
+                let visibility = if hide_edge { SWP_HIDEWINDOW } else if show_edge { SWP_SHOWWINDOW } else { 0 };
+                batch = DeferWindowPos(batch, handle, null_mut(), x, y, 0, 0, flags | visibility);
             }
         }
         if batch.is_null() || EndDeferWindowPos(batch) == 0 {
             return Err(last_error());
         }
     }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn raise_floating_cards(window: tauri::WebviewWindow, labels: Vec<String>) -> Result<(), String> {
+    if window.label() != "main" { return Err("Only the main window can raise floating cards".into()); }
+    #[cfg(windows)]
+    {
+        use tauri::Manager;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            IsWindowVisible, SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOOWNERZORDER,
+        };
+        let flags = SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOOWNERZORDER;
+        for label in labels.iter().filter(|label| label.starts_with("shimmer-float-")) {
+            if let Some(card) = window.app_handle().get_webview_window(label) {
+                let handle = card.hwnd().map_err(|error| error.to_string())?.0;
+                unsafe {
+                    if IsWindowVisible(handle) != 0 && SetWindowPos(handle, HWND_TOPMOST, 0, 0, 0, 0, flags) == 0 {
+                        return Err(std::io::Error::last_os_error().to_string());
+                    }
+                }
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = labels;
     Ok(())
 }

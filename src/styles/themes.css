@@ -388,7 +388,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .avatar-img { width: 100%; height: 100%; object-fit: cover; }
 .account-name { flex: none; color: var(--accent); font-size: var(--font-base); font-weight: 600; }
 .bb-msg { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; }
-.bb-msg-text { display: inline-block; white-space: nowrap; color: var(--text); font-size: var(--font-sm); animation: bbmsg 17.8s ease forwards; }
+.bb-msg-text { display: inline-block; white-space: nowrap; color: var(--accent-hover); font-size: var(--font-sm); font-weight: 600; line-height: 1.35; animation: bbmsg 17.8s ease forwards; }
 @keyframes bbmsg {
   0% { transform: translateX(60%); opacity: 0; }
   9% { transform: translateX(0); opacity: 1; }
@@ -993,3 +993,12 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .card-floating-body { flex: 1; }
 .card-floating-body .docarea { min-height: 64px; padding: 8px; }
+
+.card-detail-footer { display: flex; align-items: baseline; gap: 8px; }
+.card-modified { margin: 8px 0 0 auto; color: var(--muted); font-size: var(--font-xs); text-align: right; }
+.search-group { padding: 10px 12px 4px; }
+.search-group-title { font-size: var(--font-xs); color: var(--muted); font-weight: 700; }
+.search-hit { display: block; width: 100%; text-align: left; background: transparent; border: 0; border-radius: 6px; color: var(--text); padding: 6px 0; }
+.search-hit:hover, .search-hit:focus-visible { background: var(--tint); }
+.search-hit strong, .search-hit span { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.search-hit span { color: var(--muted); font-size: var(--font-xs); }

@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { isTauri } from "@tauri-apps/api/core";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { emitTo, TauriEvent } from "@tauri-apps/api/event";
 import { WebviewWindow, getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { currentMonitor, getCurrentWindow, LogicalPosition } from "@tauri-apps/api/window";
@@ -105,6 +105,11 @@ export function useCardWindows(key: string, cards: LocalCard[], enabled: boolean
     return () => observer.disconnect();
   }, [enabled]);
 
+  const raiseFloats = () => invoke<void>("raise_floating_cards", {
+    labels: Array.from(windows.current.values()).filter((overlay) => overlay.kind === "float" && overlay.painted)
+      .map((overlay) => overlay.win.label),
+  });
+
   const onSave = useRef(save);
   onSave.current = save;
   const onJump = useRef(jump);
@@ -128,7 +133,7 @@ export function useCardWindows(key: string, cards: LocalCard[], enabled: boolean
         overlay.painted = true;
         window.clearTimeout(overlay.timer);
         if (overlay.kind === "edge") window.dispatchEvent(new Event("shimmer-edge-ready"));
-        if (overlay.kind === "float") void overlay.win.show().catch(() => {
+        if (overlay.kind === "float") void overlay.win.show().then(raiseFloats).catch(() => {
           if (overlay.id) closeFloat(overlay.id);
           showError("无法显示浮贴");
         });
@@ -180,7 +185,7 @@ export function useCardWindows(key: string, cards: LocalCard[], enabled: boolean
       if (!live || !windows.current.get(edge.label)?.painted) return;
       if (busy) { pending = true; return; }
       const hidden = !!document.documentElement.dataset.dockedEdge;
-      if (isMovingWindow() && !hidden) return;
+      if (isMovingWindow()) return;
       busy = true;
       try {
         const { left, visible } = await windowOrigin();
@@ -198,7 +203,7 @@ export function useCardWindows(key: string, cards: LocalCard[], enabled: boolean
           orientation = left;
         }
         await positionAttachedWindows();
-        if (live && !showing) { await edge.show(); showing = true; }
+        if (live && !showing) { await edge.show(); showing = true; await raiseFloats(); }
       } catch {
         // Keep the saved pinned cards available in the main list if the native window is unavailable.
       } finally {
@@ -215,12 +220,18 @@ export function useCardWindows(key: string, cards: LocalCard[], enabled: boolean
     const listeners = [
       main.onMoved(follow), main.onResized(follow), main.onScaleChanged(follow), main.onFocusChanged(updateVisibility),
     ];
-    const events = ["shimmer-edge-ready", "shimmer-drag-end", "shimmer-dock-change"];
+    const onDockChange = () => {
+      void follow();
+      if (!document.documentElement.dataset.dockedEdge) void raiseFloats().catch(() => {});
+    };
+    window.addEventListener("shimmer-dock-change", onDockChange);
+    const events = ["shimmer-edge-ready", "shimmer-drag-end"];
     for (const event of events) window.addEventListener(event, follow);
     document.addEventListener("visibilitychange", updateVisibility);
     return () => {
       live = false;
       window.clearTimeout(visibilityCheck);
+      window.removeEventListener("shimmer-dock-change", onDockChange);
       for (const event of events) window.removeEventListener(event, follow);
       document.removeEventListener("visibilitychange", updateVisibility);
       for (const listener of listeners) void listener.then((remove) => remove()).catch(() => {});
@@ -265,7 +276,7 @@ export function useCardWindows(key: string, cards: LocalCard[], enabled: boolean
       showError("无法打开浮贴");
     }
   };
-  return { floats, toggleFloat, closeFloat };
+  return { floats, toggleFloat, closeFloat, raiseFloats };
 }
 
 function CardFloat({ card, close, jump, save, index = 0 }: { card: LocalCard; close: () => void; jump: () => void; save: (changes: FloatEdit) => void; index?: number }) {

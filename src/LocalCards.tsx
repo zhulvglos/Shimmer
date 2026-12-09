@@ -1,3 +1,5 @@
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import { save as chooseSaveFile } from "@tauri-apps/plugin-dialog";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { ReminderCalendar } from "./ReminderCalendar";
 import { Chevron, FigIcon } from "./App";
@@ -52,12 +54,19 @@ export function noteText(html: string) {
   return document.body.textContent.trim();
 }
 
-function exportCards(cards: LocalCard[], noun: string, format: "md" | "txt") {
+export async function exportCards(cards: LocalCard[], noun: string, format: "md" | "txt") {
   const content = cards.map((card) => {
     const lines = card.lines.filter((line) => line.text.trim()).map((line) =>
       format === "md" ? `- [${line.done ? "x" : " "}] ${line.text}` : `${line.done ? "☑" : "☐"} ${line.text}`);
     return [format === "md" ? `## ${cardTitle(card)}` : cardTitle(card), ...(card.kind === "notes" ? [noteText(card.body)] : lines), ...(card.tags.length ? [`标签：${card.tags.join("、")}`] : [])].join("\n");
   }).join("\n\n");
+  if (isTauri()) {
+    const path = await chooseSaveFile({ title: `导出${noun}`, defaultPath: `闪念-${noun}.${format}`,
+      filters: [{ name: format === "md" ? "Markdown" : "纯文本", extensions: [format] }] });
+    if (!path) return false;
+    await invoke("write_content_export", { path, content });
+    return true;
+  }
   const url = URL.createObjectURL(new Blob([content], { type: format === "md" ? "text/markdown;charset=utf-8" : "text/plain;charset=utf-8" }));
   const link = document.createElement("a");
   link.href = url;
@@ -66,14 +75,20 @@ function exportCards(cards: LocalCard[], noun: string, format: "md" | "txt") {
   link.click();
   link.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 30000);
+  return true;
 }
 
 function CardExportDialog({ cards, noun, close }: { cards: LocalCard[]; noun: string; close: () => void }) {
   const [format, setFormat] = useState<"md" | "txt">("md");
   const [ids, setIds] = useState<string[]>([]);
-  const download = (selected: LocalCard[]) => {
-    exportCards(selected, noun, format);
-    close();
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const download = async (selected: LocalCard[]) => {
+    setSaving(true);
+    setError("");
+    try { if (await exportCards(selected, noun, format)) close(); }
+    catch { setError("写入失败，请检查所选位置的权限后重试。"); }
+    finally { setSaving(false); }
   };
   return <div className="modal-overlay" onClick={close} onKeyDown={(event) => { if (event.key === "Escape") close(); }}>
     <div className="modal-box card-export-dialog" role="dialog" aria-modal="true" aria-label="选择要导出的条目" onClick={(event) => event.stopPropagation()}>
@@ -92,9 +107,10 @@ function CardExportDialog({ cards, noun, close }: { cards: LocalCard[]; noun: st
           <span>{cardTitle(card)}</span><time>{cardDate.format(card.createdAt ?? card.updatedAt)}</time>
         </label>)}
       </div>
+      {error && <p role="alert">{error}</p>}
       <div className="modal-actions">
-        <button type="button" className="btn-ghost" disabled={!ids.length} onClick={() => download(cards.filter((card) => ids.includes(card.id)))}>导出选中</button>
-        <button type="button" className="btn-primary" onClick={() => download(cards)}>导出全部</button>
+        <button type="button" className="btn-ghost" disabled={saving || !ids.length} onClick={() => download(cards.filter((card) => ids.includes(card.id)))}>导出选中</button>
+        <button type="button" className="btn-primary" disabled={saving} onClick={() => download(cards)}>导出全部</button>
       </div>
     </div>
   </div>;
@@ -172,7 +188,7 @@ function CardRow({ scope, card, kind, open, onToggle, save, pin, unpin, float, f
     {remove && !open && <button type="button" tabIndex={reveal ? 0 : -1} aria-hidden={!reveal} className="card-swipe-delete" onClick={() => { setReveal(false); remove(); }}>
       <FigIcon name="secondary-recycle" />删除
     </button>}
-    <article className={`tcard local-card-editor stable-card${open ? " open" : ""}${reveal && !open ? " revealing" : ""}`}
+    <article data-card-id={row.id} className={`tcard local-card-editor stable-card${open ? " open" : ""}${reveal && !open ? " revealing" : ""}`}
       onPointerDown={(event) => {
         suppressClick.current = false;
         if (!open && remove && event.button === 0 && event.isPrimary) {
@@ -249,8 +265,7 @@ function CardRow({ scope, card, kind, open, onToggle, save, pin, unpin, float, f
         </div>}
       </div>}
       {open && <div className="tcard-detail">
-        {memo && <div className="edmeta">{trashed ? "回收站 · " : ""}{fresh ? "新建便签 · 写完自动保存" : `上次修改 ${modifiedDate.format(row.updatedAt)}`}
-          {row.reminderAt && !trashed && ` · 提醒 ${modifiedDate.format(row.reminderAt)}`}</div>}
+        {memo && fresh && <div className="edmeta">新建便签 · 写完自动保存</div>}
         {reminderOpen && !trashed && <ReminderCalendar timestamp={row.reminderAt} close={() => setReminderOpen(false)}
           save={(timestamp) => { if (write({ reminderAt: timestamp })) setReminderOpen(false); }} />}
         {memo ? <CardLines lines={row.lines} update={(lines) => write({ lines })} readOnly={trashed} /> : trashed ?
@@ -263,8 +278,11 @@ function CardRow({ scope, card, kind, open, onToggle, save, pin, unpin, float, f
               <button type="button" className="aitag" key={tag} onClick={() => write({ tags: [...row.tags, tag] })}>+ {tag}</button>)}
           </div>
         </>}
+        <div className="card-detail-footer">
         {trashed ? <button type="button" className="btn-ghost card-restore" onClick={restore}>恢复</button> : result &&
           <div className="card-save-status" role="status">{result === "error" ? "保存失败，请重试" : result === "dirty" ? "未保存 · Ctrl+S 保存" : "✓ 已保存"}</div>}
+        {!fresh && <time className="card-modified">上次修改 {modifiedDate.format(row.updatedAt)}</time>}
+        </div>
       </div>}
     </article>
   </div>;
@@ -282,8 +300,9 @@ export function CardsPane({ scope, kind, sub, cards, failed, selected, select, c
   const list = cards.filter((card) => {
     if (card.kind !== kind) return false;
     if (sub === "recycle") return !!card.deletedAt;
-    if (card.deletedAt || (tag && !card.tags.includes(tag))) return false;
+    if (card.deletedAt) return false;
     if (selected === card.id) return true;
+    if (tag && !card.tags.includes(tag)) return false;
     if (sub === "fav") return card.favorite;
     if (sub === "todo") return card.lines.some((line) => line.text.trim() && !line.done);
     if (sub === "done") return card.lines.some((line) => line.text.trim()) && card.lines.every((line) => !line.text.trim() || line.done);

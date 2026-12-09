@@ -91,3 +91,12 @@ pub async fn read_backup_file(window: tauri::WebviewWindow, path: String) -> Res
         read_limited(&path).map(|bytes| STANDARD.encode(bytes)).map_err(|e| e.to_string())
     }).await.map_err(|e| e.to_string())?
 }
+
+#[tauri::command]
+pub async fn write_content_export(window: tauri::WebviewWindow, path: String, content: String) -> Result<()> {
+    check_main(&window)?;
+    let path = absolute(path)?;
+    tauri::async_runtime::spawn_blocking(move || atomic_write(&path, content.as_bytes(), true))
+        .await
+        .map_err(|error| error.to_string())?
+}

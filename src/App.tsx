@@ -9,7 +9,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { confirm, open, save } from "@tauri-apps/plugin-dialog";
 import { FIG_ICONS } from "./icons";
 import { SettingsPage } from "./SettingsPage";
-import { CardsPane, hasUnsavedNotes } from "./LocalCards";
+import { CardsPane, exportCards, hasUnsavedNotes, noteText } from "./LocalCards";
 import { INTEREST_NEWS, MODEL_NEWS } from "./demoNews";
 import { RecordingPreview, useRecordingPreview } from "./RecordingPreview";
 import { beginWindowDrag, isMovingWindow, revealDockedWindow } from "./DesktopDock";
@@ -697,15 +697,34 @@ function BottomBar({
 /* ---------- 全局搜索条（顶栏与一级导航之间；P0 无数据，搜什么都无结果） ---------- */
 function SearchBar({
   query,
+  cards,
+  onSelect,
   onQuery,
   onClose,
   inputRef,
 }: {
   query: string;
+  cards: LocalCard[];
+  onSelect: (id: string) => void;
   onQuery: (q: string) => void;
   onClose: () => void;
   inputRef: React.RefObject<HTMLInputElement | null>;
 }) {
+  const normalize = (value: string) => value.normalize("NFKC").toLocaleLowerCase().replace(/\s+/g, " ");
+  const terms = normalize(query.trim()).split(" ").filter(Boolean);
+  const matches = terms.length ? cards.flatMap((card) => {
+    if (card.deletedAt) return [];
+    const title = cardTitle(card);
+    const body = card.kind === "notes" ? noteText(card.body) : card.lines.map((line) => line.text).join(" ");
+    const tags = card.tags.join(" · ");
+    const haystack = normalize([title, body, tags].join(" "));
+    if (!terms.every((term) => haystack.includes(term))) return [];
+    const index = normalize(body).indexOf(terms[0]);
+    const from = Math.max(0, index - 16);
+    const preview = index < 0 && terms.some((term) => normalize(tags).includes(term)) ? tags :
+      `${from ? "…" : ""}${body.replace(/\s+/g, " ").slice(from, from + 100)}`;
+    return [{ card, title, preview }];
+  }) : [];
   return (
     <div className="search-wrap">
       <div className="searchbar">
@@ -731,9 +750,19 @@ function SearchBar({
           ✕
         </button>
       </div>
-      {query ? (
+      {terms.length > 0 ? (
         <div className="search-results">
-          <div className="search-no-result">没有找到相关内容</div>
+          {!matches.length && <div className="search-no-result">没有找到相关内容</div>}
+          {(["memos", "notes"] as const).map((kind) => {
+            const group = matches.filter(({ card }) => card.kind === kind);
+            if (!group.length) return null;
+            return <section className="search-group" key={kind}>
+              <div className="search-group-title">{kind === "memos" ? `便签 · ${group.length} 条` : `笔记 · ${group.length} 篇`}</div>
+              {group.map(({ card, title, preview }) => <button type="button" className="search-hit" key={card.id} onClick={() => onSelect(card.id)}>
+                <strong>{title}</strong>{preview && <span>{preview}</span>}
+              </button>)}
+            </section>;
+          })}
         </div>
       ) : null}
     </div>
@@ -2185,7 +2214,10 @@ export default function App() {
      * 若接口真的失败，再把状态翻回去。 */
     setPinned(next);
     try {
-      if (isTauri()) await getCurrentWindow().setAlwaysOnTop(next);
+      if (isTauri()) {
+        await getCurrentWindow().setAlwaysOnTop(next);
+        await raiseFloats().catch(() => {});
+      }
       showToast(next ? "窗口已置顶" : "已取消置顶");
     } catch {
       setPinned(!next);
@@ -2298,6 +2330,7 @@ export default function App() {
     setSubByTab({ ...subByTab, [card.kind]: "" });
     setSettingsOpen(false);
     setSelectedCard(id);
+    requestAnimationFrame(() => document.querySelector(`[data-card-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "nearest" }));
   };
   const saveFloat = (id: string, changes: Partial<Pick<LocalCard, "title" | "body" | "lines">>) => {
     try {
@@ -2308,7 +2341,7 @@ export default function App() {
       return false;
     }
   };
-  const { floats, toggleFloat, closeFloat } = useCardWindows(cardsKey, cards, boot === null, jumpToCard, (id) => toggleCardPin(id), saveFloat, showToast);
+  const { floats, toggleFloat, closeFloat, raiseFloats } = useCardWindows(cardsKey, cards, boot === null, jumpToCard, (id) => toggleCardPin(id), saveFloat, showToast);
 
   const saveCard = (card: LocalCard) => {
     try {
@@ -2509,6 +2542,8 @@ export default function App() {
 
       {boot === null && !settingsOpen && searchOpen && (
         <SearchBar
+          cards={cards}
+          onSelect={(id) => { jumpToCard(id); setSearchOpen(false); setSearchQuery(""); }}
           query={searchQuery}
           onQuery={setSearchQuery}
           onClose={() => {
@@ -2588,6 +2623,11 @@ export default function App() {
                 onRecFolder={setRecFolder}
                 showToast={showToast}
                 backupBusy={folderBusy}
+                onExport={(kind) => void runFolderOperation(async () => {
+                  const selected = cards.filter((card) => !card.deletedAt && (!kind || card.kind === kind));
+                  if (!selected.length) { showToast("没有内容可以导出"); return; }
+                  if (await exportCards(selected, kind === "memos" ? "便签" : kind === "notes" ? "笔记" : "全部内容", "md")) showToast("导出成功");
+                })}
                 onBackup={backupAccount}
                 onRestore={restoreAccount}
               />

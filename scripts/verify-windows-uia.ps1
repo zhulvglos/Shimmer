@@ -197,9 +197,24 @@ function Verify-ScreenDock($Window, $Side) {
   if (![ShimmerMouse]::SetCursorPos($peekX, $peekY)) { throw "Could not position the mouse on the $Side dock handle" }
   Start-Sleep -Milliseconds 80
   $null = [ShimmerMouse]::SetCursorPos(($peekX + [int]($Side -eq 'top')), ($peekY + [int]($Side -ne 'top')))
-  $null = Wait-For "$Side hover recovery" {
+  $width = $arrived.Right - $arrived.Left
+  $height = $arrived.Bottom - $arrived.Top
+  $expectedX = [Math]::Max($area.Left, [Math]::Min($arrived.Left, $area.Right - $width))
+  $expectedY = [Math]::Max($area.Top, [Math]::Min($arrived.Top, $area.Bottom - $height))
+  switch ($Side) {
+    'left' { $expectedX = $area.Left }
+    'right' { $expectedX = $area.Right - $width }
+    'top' { $expectedY = $area.Top }
+  }
+  try {
+    $null = Wait-For "$Side hover recovery" {
+      $bounds = Client-Bounds $Window
+      [Math]::Abs($bounds.Left - $expectedX) -le 16 -and [Math]::Abs($bounds.Top - $expectedY) -le 16
+    }
+  } catch {
     $bounds = Client-Bounds $Window
-    [Math]::Abs($bounds.Left - $arrived.Left) -le 16 -and [Math]::Abs($bounds.Top - $arrived.Top) -le 16
+    Write-Host ("Expected restored position ({0}, {1}), observed ({2}, {3})" -f $expectedX, $expectedY, $bounds.Left, $bounds.Top)
+    throw
   }
   Write-Host "The $Side edge preserved a dwell period, left a visible handle, and restored on hover."
 }

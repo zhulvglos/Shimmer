@@ -189,8 +189,9 @@ function Move-ToInterior($Window, $Area) {
   }
 }
 
-function Verify-ScreenDock($Window, $Side) {
+function Verify-ScreenDock($Window, $Rail, $Side) {
   $area = [System.Windows.Forms.Screen]::FromHandle([IntPtr]$Window.Current.NativeWindowHandle).WorkingArea
+  $railHandle = [IntPtr]$Rail.Current.NativeWindowHandle
   Move-ToInterior $Window $area
   $start = Client-Bounds $Window
   $grab = Start-TitleDrag $Window
@@ -224,7 +225,7 @@ function Verify-ScreenDock($Window, $Side) {
       'right' { $area.Right - $bounds.Left }
       'top' { $bounds.Bottom - $area.Top }
     }
-    $remaining -ge 7 -and $remaining -le 20
+    $remaining -ge 7 -and $remaining -le 20 -and ![ShimmerMouse]::IsWindowVisible($railHandle)
   }
   } catch {
     $end = Client-Bounds $Window
@@ -273,14 +274,17 @@ function Verify-ScreenDock($Window, $Side) {
       'right' { $area.Right - $bounds.Left }
       'top' { $bounds.Bottom - $area.Top }
     }
-    $remaining -ge 7 -and $remaining -le 20
+    $remaining -ge 7 -and $remaining -le 20 -and ![ShimmerMouse]::IsWindowVisible($railHandle)
   }
   $null = [ShimmerMouse]::SetCursorPos($peekX, $peekY)
   Start-Sleep -Milliseconds 80
   $null = [ShimmerMouse]::SetCursorPos(($peekX + [int]($Side -eq 'top')), ($peekY + [int]($Side -ne 'top')))
   $null = Wait-For "$Side second hover recovery" {
     $bounds = Client-Bounds $Window
-    [Math]::Abs($bounds.Left - $expectedX) -le 16 -and [Math]::Abs($bounds.Top - $expectedY) -le 16
+    $strip = Client-Bounds $Rail
+    $gap = [Math]::Min([Math]::Abs($bounds.Left - $strip.Right), [Math]::Abs($bounds.Right - $strip.Left))
+    [Math]::Abs($bounds.Left - $expectedX) -le 16 -and [Math]::Abs($bounds.Top - $expectedY) -le 16 -and
+      $gap -le 1 -and [ShimmerMouse]::IsWindowVisible($railHandle)
   }
   Write-Host "The $Side edge hid again after pointer exit and reopened on the second hover."
 }
@@ -349,20 +353,28 @@ try {
   Click $main "收起卡片"
   Click $main "导出便签"
   $savePath = Join-Path $env:RUNNER_TEMP "shimmer-selected.md"
-  [System.Windows.Forms.SendKeys]::SendWait("{TAB}")
   $checks = $main.FindAll([Windows.Automation.TreeScope]::Descendants,
     (New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::CheckBox)))
   Click-Node ($checks | Select-Object -First 1)
   Click $main "导出选中"
-  $null = Wait-For "native Save As dialog" {
-    [ShimmerMouse]::FindProductWindow($process.Id, "导出便签") -ne [IntPtr]::Zero
-  }
+  $saveDialog = Window-Of $process "导出便签"
+  Save-Screenshot $saveDialog 'windows-export-save-as'
   [System.Windows.Forms.Clipboard]::SetText($savePath)
   [System.Windows.Forms.SendKeys]::SendWait("^a^v{ENTER}")
   $null = Wait-For "native contents exported" {
     (Test-Path $savePath) -and ((Get-Content $savePath -Raw -Encoding UTF8) -match "Restart proof")
   }
   Write-Host "Selected content was saved through the native Windows Save As dialog."
+  Click $main "导出便签"
+  Click $main "导出全部"
+  $null = Window-Of $process "导出便签"
+  $allPath = Join-Path $env:RUNNER_TEMP "shimmer-all.md"
+  [System.Windows.Forms.Clipboard]::SetText($allPath)
+  [System.Windows.Forms.SendKeys]::SendWait("^a^v{ENTER}")
+  $null = Wait-For "all contents exported" {
+    (Test-Path $allPath) -and ((Get-Content $allPath -Raw -Encoding UTF8) -match "Restart proof")
+  }
+  Write-Host "Export All saved the list through the native Windows Save As dialog."
   Click $main "展开 Shimmer Windows memo"
   Click $main "贴边"
   $edge = Window-Of $process '闪念贴边条'
@@ -486,9 +498,9 @@ try {
   Click $float "收回浮贴"
   Click $main "取消置顶"
   Verify-DesktopDrag $main $edge
-  Verify-ScreenDock $main 'left'
-  Verify-ScreenDock $main 'right'
-  Verify-ScreenDock $main 'top'
+  Verify-ScreenDock $main $edge 'left'
+  Verify-ScreenDock $main $edge 'right'
+  Verify-ScreenDock $main $edge 'top'
   $open = Element $edge "打开贴边卡片 Shimmer Windows memo"
   $rect = $open.Current.BoundingRectangle
   $null = [ShimmerMouse]::SetCursorPos([int]($rect.Left + $rect.Width / 2), [int]($rect.Top + $rect.Height / 2))
@@ -526,6 +538,11 @@ try {
   $null = [ShimmerMouse]::ShowWindow($mainHandle, 9)
   $null = Wait-For "attached strip restored with its owner" { [ShimmerMouse]::IsWindowVisible($edgeHandle) }
   Write-Host "The attached strip minimized and restored with the main Windows window."
+  Click $main "最小化到托盘"
+  $null = Wait-For "main window and attached strip simultaneously hidden to tray" {
+    ![ShimmerMouse]::IsWindowVisible($mainHandle) -and ![ShimmerMouse]::IsWindowVisible($edgeHandle)
+  }
+  Write-Host "Hiding the main window to the tray also hid its strip."
   Write-Host "The installed app opened independent edge and floating windows and recovered saved cards after restart."
 } finally {
   if (!$process.HasExited) {

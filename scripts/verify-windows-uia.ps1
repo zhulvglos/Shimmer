@@ -347,7 +347,12 @@ try {
       $note = $data.cards | Where-Object { $_.title -eq "Shimmer Windows note" } | Select-Object -First 1
       $note.body -match 'data:image/(png|jpeg|gif|webp|bmp);base64,'
     }
+    $savedData = Get-Content -LiteralPath $manifest.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
+    $savedNote = $savedData.cards | Where-Object { $_.title -eq "Shimmer Windows note" } | Select-Object -First 1
+    $imageName = [Net.WebUtility]::HtmlDecode([regex]::Match($savedNote.body, 'data-name="([^"]+)"').Groups[1].Value)
+    if (!$imageName) { throw "The persisted note image is missing its display name." }
     Save-Screenshot $main 'windows-note-image'
+    Write-Host "The image pasted from the Windows clipboard was saved in the account folder."
   } catch {
     Write-Host ("Persisted note body length: " + $note.body.Length)
     Write-Host ("Clipboard formats: " + [string]::Join(", ", [System.Windows.Forms.Clipboard]::GetDataObject().GetFormats()))
@@ -377,6 +382,8 @@ try {
   $float = Window-Of $process '闪念浮贴'
   $null = Element $float "Shimmer Windows note"
   $null = Element $float "A note survives a restart"
+  $null = Element $float $imageName
+  Save-Screenshot $float 'windows-note-float-image'
   Click $main "便签"
   Click $main "展开 Shimmer Windows memo"
   Click $main "贴边"
@@ -413,7 +420,11 @@ try {
     }
   }
   Click-Node $unpin
-  $null = Element $main "贴边"
+  $null = Wait-For "unpin persisted after the app can retract again" {
+    $data = Get-Content -LiteralPath $manifest.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
+    $memo = $data.cards | Where-Object { $_.title -eq "Shimmer Windows memo" } | Select-Object -First 1
+    $memo -and !$memo.pinned
+  }
   Write-Host "The edge strip removed a pin through its hover close control."
   Write-Host "The installed app opened independent edge and floating windows and recovered saved cards after restart."
 } finally {

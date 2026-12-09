@@ -113,10 +113,10 @@ function Save-DragFrame($Window, $Rail, $Area, $Number) {
   $draw = [System.Drawing.Graphics]::FromImage($bitmap)
   try {
     $draw.Clear([System.Drawing.Color]::FromArgb(28, 23, 38))
-    $mainX = [Math]::Max($Area.Left, $mainFrame.Left + 6)
-    $mainY = [Math]::Max($Area.Top, $mainFrame.Top + 6)
-    $width = [Math]::Min($Area.Right, $mainFrame.Right - 6) - $mainX
-    $height = [Math]::Min($Area.Bottom, $mainFrame.Bottom - 6) - $mainY
+    $mainX = [Math]::Max($Area.Left, $mainFrame.Left)
+    $mainY = [Math]::Max($Area.Top, $mainFrame.Top + 12)
+    $width = [Math]::Min($Area.Right, $mainFrame.Right) - $mainX
+    $height = [Math]::Min($Area.Bottom, $mainFrame.Bottom - 12) - $mainY
     $draw.CopyFromScreen($mainX, $mainY, ($mainX - $Area.Left), ($mainY - $Area.Top),
       [System.Drawing.Size]::new($width, $height))
     $stripRight = $railFrame.Left -ge $mainFrame.Right
@@ -326,7 +326,25 @@ try {
   $rect = $open.Current.BoundingRectangle
   $null = [ShimmerMouse]::SetCursorPos([int]($rect.Left + $rect.Width / 2), [int]($rect.Top + $rect.Height / 2))
   Start-Sleep -Milliseconds 370
-  Click $edge "取消贴边：Shimmer Windows memo"
+  $unpin = Element $edge "取消贴边：Shimmer Windows memo"
+  $titleRect = $open.Current.BoundingRectangle
+  $unpinRect = $unpin.Current.BoundingRectangle
+  $left = [int][Math]::Floor([Math]::Min($titleRect.Left, $unpinRect.Left))
+  $top = [int][Math]::Floor([Math]::Min($titleRect.Top, $unpinRect.Top))
+  $right = [int][Math]::Ceiling([Math]::Max($titleRect.Right, $unpinRect.Right))
+  $bottom = [int][Math]::Ceiling([Math]::Max($titleRect.Bottom, $unpinRect.Bottom))
+  if ($right -gt $left -and $bottom -gt $top) {
+    $hoverBitmap = [System.Drawing.Bitmap]::new(($right - $left), ($bottom - $top))
+    $hoverGraphics = [System.Drawing.Graphics]::FromImage($hoverBitmap)
+    try {
+      $hoverGraphics.CopyFromScreen($left, $top, 0, 0, $hoverBitmap.Size)
+      $hoverBitmap.Save((Join-Path $env:RUNNER_TEMP 'windows-edge-hover.png'), [System.Drawing.Imaging.ImageFormat]::Png)
+    } finally {
+      $hoverGraphics.Dispose()
+      $hoverBitmap.Dispose()
+    }
+  }
+  Click-Node $unpin
   $null = Element $main "贴边"
   Write-Host "The edge strip removed a pin through its hover close control."
   Write-Host "The installed app opened independent edge and floating windows and recovered saved cards after restart."

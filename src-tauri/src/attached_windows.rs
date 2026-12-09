@@ -148,3 +148,50 @@ pub fn raise_floating_cards(window: tauri::WebviewWindow, labels: Vec<String>) -
     let _ = labels;
     Ok(())
 }
+
+#[tauri::command]
+pub fn set_workspace_visibility(
+    window: tauri::WebviewWindow,
+    edge: Option<String>,
+    visible: bool,
+    edge_visible: bool,
+) -> Result<(), String> {
+    use tauri::Manager;
+    if window.label() != "main" { return Err("Only the main window can change workspace visibility".into()); }
+    let strip = edge.filter(|label| label.starts_with("shimmer-edge-"))
+        .and_then(|label| window.app_handle().get_webview_window(&label));
+    #[cfg(windows)]
+    {
+        use std::ptr::null_mut;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            BeginDeferWindowPos, DeferWindowPos, EndDeferWindowPos, SWP_HIDEWINDOW, SWP_NOACTIVATE,
+            SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
+        };
+        let main = window.hwnd().map_err(|error| error.to_string())?.0;
+        let strip = strip.map(|child| child.hwnd().map(|handle| handle.0)).transpose().map_err(|error| error.to_string())?;
+        let flags = SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOOWNERZORDER | SWP_NOZORDER;
+        let visibility = |show| if show { SWP_SHOWWINDOW } else { SWP_HIDEWINDOW };
+        unsafe {
+            let mut batch = BeginDeferWindowPos(2);
+            if !batch.is_null() {
+                batch = DeferWindowPos(batch, main, null_mut(), 0, 0, 0, 0, flags | visibility(visible));
+            }
+            if let Some(handle) = strip {
+                if !batch.is_null() {
+                    batch = DeferWindowPos(batch, handle, null_mut(), 0, 0, 0, 0, flags | visibility(edge_visible));
+                }
+            }
+            if batch.is_null() || EndDeferWindowPos(batch) == 0 {
+                return Err(std::io::Error::last_os_error().to_string());
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        (if visible { window.show() } else { window.hide() }).map_err(|error| error.to_string())?;
+        if let Some(strip) = strip {
+            (if edge_visible { strip.show() } else { strip.hide() }).map_err(|error| error.to_string())?;
+        }
+    }
+    Ok(())
+}

@@ -12,7 +12,7 @@ import { SettingsPage } from "./SettingsPage";
 import { CardsPane, exportCards, hasUnsavedNotes, noteText } from "./LocalCards";
 import { INTEREST_NEWS, MODEL_NEWS } from "./demoNews";
 import { RecordingPreview, useRecordingPreview } from "./RecordingPreview";
-import { beginWindowDrag, isMovingWindow, revealDockedWindow } from "./DesktopDock";
+import { beginWindowDrag, isMovingWindow, revealDockedWindow, setWorkspaceVisible } from "./DesktopDock";
 import { BrowserCardWindows, useCardWindows } from "./CardWindows";
 import { cardTitle, cardStorageKey, changeCard, removeTrashedCards, readLegacyCards, useLocalCards, type LocalCard } from "./cardStore";
 import { AvatarCrop } from "./AvatarCrop";
@@ -694,7 +694,7 @@ function BottomBar({
   );
 }
 
-/* ---------- 全局搜索条（顶栏与一级导航之间；P0 无数据，搜什么都无结果） ---------- */
+/* ---------- 全局搜索条 ---------- */
 function SearchBar({
   query,
   cards,
@@ -1840,8 +1840,9 @@ export default function App() {
       try {
         const win = getCurrentWindow();
         const showWin = async () => {
+          await setWorkspaceVisible(true).catch(() => {});
+          await win.unminimize().catch(() => {});
           await revealDockedWindow();
-          await win.show().catch(() => {});
           await win.setFocus().catch(() => {});
         };
         const menu = await Menu.new({
@@ -2530,7 +2531,7 @@ export default function App() {
           <button
             type="button"
             className="window-btn close"
-            onClick={() => { if (isTauri()) void getCurrentWindow().hide(); }}
+            onClick={() => { if (isTauri()) void setWorkspaceVisible(false); }}
             title="最小化到托盘"
             aria-label="最小化到托盘"
           >

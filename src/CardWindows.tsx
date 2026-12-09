@@ -191,7 +191,6 @@ export function useCardWindows(key: string, cards: LocalCard[], enabled: boolean
         const { left, visible } = await windowOrigin();
         if (!live) return;
         if (!visible || hidden || document.documentElement.dataset.dockedEdge) {
-          if (!hidden && !document.documentElement.dataset.dockedEdge) clearAttachedStrip(edge.label);
           if (showing) await edge.hide();
           showing = false;
           return;

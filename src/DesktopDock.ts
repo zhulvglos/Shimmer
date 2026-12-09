@@ -49,6 +49,15 @@ export function positionAttachedWindows(position?: Point, dragOffset?: Point, sh
   });
 }
 
+export function setWorkspaceVisible(visible: boolean) {
+  const win = getCurrentWindow();
+  return invoke<void>("set_workspace_visibility", {
+    visible,
+    edge: attach?.label,
+    edgeVisible: visible && !document.documentElement.dataset.dockedEdge,
+  }).catch(() => visible ? win.show() : win.hide());
+}
+
 function adjacentMonitor(side: Side, monitor: Monitor, monitors: Monitor[], spanStart: number, spanEnd: number) {
   const { position, size } = monitor;
   return monitors.some((other) => {

@@ -10,6 +10,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             attached_windows::position_with_edge,
             attached_windows::raise_floating_cards,
+            attached_windows::set_workspace_visibility,
             folder_data::read_folder_data,
             folder_data::write_folder_data,
             folder_data::write_backup_file,

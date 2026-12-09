@@ -281,7 +281,7 @@ function CardRow({ scope, card, kind, open, onToggle, save, pin, unpin, float, f
         <div className="card-detail-footer">
         {trashed ? <button type="button" className="btn-ghost card-restore" onClick={restore}>恢复</button> : result &&
           <div className="card-save-status" role="status">{result === "error" ? "保存失败，请重试" : result === "dirty" ? "未保存 · Ctrl+S 保存" : "✓ 已保存"}</div>}
-        {!fresh && <time className="card-modified">上次修改 {modifiedDate.format(row.updatedAt)}</time>}
+        {memo && !fresh && <time className="card-modified">上次修改 {modifiedDate.format(row.updatedAt)}</time>}
         </div>
       </div>}
     </article>

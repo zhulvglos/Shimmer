@@ -523,7 +523,7 @@ try {
   $interfaceError = $_
   Write-Host ("Interface check failed: " + $_.Exception.Message)
   if ($main) { try { Save-Screenshot $main 'windows-interface-failure' } catch {} }
-  if (!$manifest) { throw }
+  if (!$manifest -and $env:PROCESSOR_ARCHITECTURE -ne "ARM64") { throw }
 }
 
 # Exercise real Windows notifications with the app foregrounded, minimized,
@@ -545,6 +545,13 @@ using System.Text.Json;
 using Windows.UI.Notifications;
 var appId = "com.shimmer.app";
 var notifier = ToastNotificationManager.CreateToastNotifier(appId);
+if (args[0] == "desktop-control") {
+    var xml = new Windows.Data.Xml.Dom.XmlDocument();
+    xml.LoadXml("<toast><visual><binding template=\"ToastGeneric\"><text>Shimmer Windows 11 desktop control</text></binding></visual></toast>");
+    notifier.AddToSchedule(new ScheduledToastNotification(xml, DateTimeOffset.UtcNow.AddSeconds(15)) { Id = "shimmer-arm" });
+    Console.WriteLine("Windows 11 accepted the desktop control.");
+    return;
+}
 if (args[0] == "control") {
     var xml = new Windows.Data.Xml.Dom.XmlDocument();
     xml.LoadXml("<toast><visual><binding template=\"ToastGeneric\"><text>Shimmer Windows scheduling control</text></binding></visual></toast>");
@@ -584,6 +591,17 @@ function Wait-ForToast($Title, $TimeoutSeconds) {
   Write-Host ("Schedule after due: " + ((Read-Notifications 'scheduled').entries -join ", "))
   Write-Host ("History after due: " + ((Read-Notifications 'history').entries -join ", "))
   throw "Windows notification history did not contain '$Title'."
+}
+
+if (!$manifest) {
+  $registrationKey = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Software\Classes\AppUserModelId\com.shimmer.app')
+  $registrationKey.SetValue('DisplayName', '闪念')
+  $registrationKey.Dispose()
+  dotnet $script:notificationProbeDll desktop-control
+  if ($LASTEXITCODE -ne 0) { throw "Windows 11 failed to schedule the independent desktop control." }
+  $null = Wait-ForToast "Shimmer Windows 11 desktop control" 45
+  Write-Host "Windows 11 delivered the independent desktop control after its scheduler exited."
+  throw $interfaceError
 }
 
 function Observe-Toast($Title, $Due) {

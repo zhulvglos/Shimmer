@@ -136,8 +136,9 @@ jobs:
         shell: powershell
         run: ./scripts/verify-windows-uia.ps1
       - name: Upload native window screenshots
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: shimmer-windows-uia
           path: ${{ runner.temp }}/windows-*.png
-          if-no-files-found: error
+          if-no-files-found: warn

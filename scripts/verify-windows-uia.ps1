@@ -193,7 +193,8 @@ function Verify-ScreenDock($Window, $Side) {
   if ($Side -eq 'left') { $peekX = $area.Left + 5 }
   if ($Side -eq 'right') { $peekX = $area.Right - 5 }
   if ($Side -eq 'top') { $peekY = $area.Top + 5 }
-  $null = [ShimmerMouse]::SetCursorPos($peekX, $peekY)
+  Write-Host ("Testing {0} hover at ({1}, {2}), client bounds ({3}, {4})–({5}, {6})" -f $Side, $peekX, $peekY, $peek.Left, $peek.Top, $peek.Right, $peek.Bottom)
+  if (![ShimmerMouse]::SetCursorPos($peekX, $peekY)) { throw "Could not position the mouse on the $Side dock handle" }
   Start-Sleep -Milliseconds 80
   $null = [ShimmerMouse]::SetCursorPos(($peekX + [int]($Side -eq 'top')), ($peekY + [int]($Side -ne 'top')))
   $null = Wait-For "$Side hover recovery" {

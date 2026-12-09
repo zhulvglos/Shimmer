@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import type { LocalCard } from "./cardStore";
-import { imageData } from "./NoteImage";
+import { imageData } from "./InlineImage";
 
 export type AccountProfile = { accountName: string; avatar: string | null; nutstoreAccount: string | null };
 export type AccountTab = "memos" | "notes" | "recording" | "news";
@@ -90,7 +90,10 @@ export async function flushFolderData(key: string) {
 }
 
 function decode(data: string) {
-  return Uint8Array.from(atob(data), (character) => character.charCodeAt(0));
+  const binary = atob(data);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+  return bytes;
 }
 
 function encode(bytes: Uint8Array) {

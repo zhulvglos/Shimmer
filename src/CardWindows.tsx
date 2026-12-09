@@ -4,10 +4,10 @@ import { emitTo, TauriEvent } from "@tauri-apps/api/event";
 import { WebviewWindow, getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { currentMonitor, getCurrentWindow, LogicalPosition } from "@tauri-apps/api/window";
 import type { UnlistenFn } from "@tauri-apps/api/event";
-import { clearAttachedStrip, isMovingWindow, positionAttachedWindows, revealDockedWindow, setAttachedStrip, widthOfStrip } from "./DesktopDock";
+import { clearAttachedStrip, isMovingWindow, positionAttachedWindows, revealDockedWindow, setAttachedStrip, setStripHover, widthOfStrip } from "./DesktopDock";
 import { cardTitle, type LocalCard } from "./cardStore";
 
-import { ReadOnlyNote } from "./NoteImage";
+import { ReadOnlyNote } from "./InlineImage";
 
 const edgeWidth = widthOfStrip;
 const edgeHeight = 296;
@@ -112,6 +112,9 @@ export function useCardWindows(key: string, cards: LocalCard[], enabled: boolean
       main.listen<OverlayAction>("shimmer-overlay-request", ({ payload }) => {
         const overlay = windows.current.get(payload.label);
         if (enabled && overlay) void renderSnapshot(overlay, latest.current).catch(() => {});
+      }),
+      main.listen<OverlayAction & { inside: boolean }>("shimmer-edge-hover", ({ payload }) => {
+        if (enabled && windows.current.get(payload.label)?.kind === "edge") setStripHover(payload.label, payload.inside);
       }),
       main.listen<OverlayAction>("shimmer-overlay-painted", ({ payload }) => {
         const overlay = windows.current.get(payload.label);
@@ -291,12 +294,12 @@ function CardFloat({ card, close, jump, index = 0 }: { card: LocalCard; close: (
   </article>;
 }
 
-function EdgeCards({ cards, left, jump, unpin }: { cards: LocalCard[]; left: boolean; jump: (id: string) => void; unpin: (id: string) => void }) {
+function EdgeCards({ cards, left, jump, unpin, hover }: { cards: LocalCard[]; left: boolean; jump: (id: string) => void; unpin: (id: string) => void; hover?: (inside: boolean) => void }) {
   return <div className={`card-edge-list${left ? " left" : ""}`}>
     {cards.filter((card) => card.pinned && !card.deletedAt).map((card) => {
       const title = cardTitle(card);
       const chars = Array.from(title);
-      return <div className="edge-tab" key={card.id}>
+      return <div className="edge-tab" key={card.id} onPointerEnter={() => hover?.(true)} onPointerLeave={() => hover?.(false)}>
         <button type="button" className="edge-open" title={`贴边 · ${title}（悬停看全名，点一下在主界面打开这张卡）`}
           aria-label={`打开贴边卡片 ${title}`} onClick={() => jump(card.id)}>
           <span className="edge-short">{chars.length > 3 ? `${chars.slice(0, 3).join("")}…` : title}</span>
@@ -356,6 +359,7 @@ export function CardWindow({ kind }: { kind: "edge" | "float" }) {
   const jump = (id: string) => { void emitTo("main", "shimmer-card-jump", { label, id }); };
   if (!snapshot) return null;
   if (kind === "edge") return <EdgeCards cards={snapshot.cards} left={left} jump={jump}
+    hover={(inside) => { void emitTo("main", "shimmer-edge-hover", { label, inside }).catch(() => {}); }}
     unpin={(id) => { void emitTo("main", "shimmer-edge-unpin", { label, id }); }} />;
   const card = snapshot.cards[0];
   return <CardFloat card={card} close={() => { void emitTo("main", "shimmer-card-close", { label }); }} jump={() => jump(card.id)} />;

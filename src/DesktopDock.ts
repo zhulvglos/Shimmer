@@ -13,16 +13,25 @@ let dock: Dock | undefined;
 let moving = false;
 let collapsed = false;
 let generation = 0;
+let stripHovered = false;
 let hiding = false;
 let timeout = 0;
 let transition: Promise<void> = Promise.resolve();
 
 export function setAttachedStrip(label: string, left: boolean) {
+  if (attach?.label !== label) stripHovered = false;
   attach = { label, left };
 }
 
 export function clearAttachedStrip(label: string) {
-  if (attach?.label === label) attach = undefined;
+  if (attach?.label === label) {
+    attach = undefined;
+    stripHovered = false;
+  }
+}
+
+export function setStripHover(label: string, inside: boolean) {
+  if (attach?.label === label) stripHovered = inside;
 }
 
 export function isMovingWindow() {
@@ -128,7 +137,7 @@ export async function revealDockedWindow() {
   }).finally(() => {
     hiding = false;
     setPeek();
-    scheduleDock(anchor.side, true);
+    scheduleDock(anchor.side, true, 100);
   });
   await transition;
 }
@@ -139,14 +148,13 @@ async function pointerInside() {
   const inRect = (x: number, y: number, width: number, height: number) =>
     cursor.x >= x && cursor.x < x + width && cursor.y >= y && cursor.y < y + height;
   if (inRect(origin.x, origin.y, size.width, size.height)) return true;
-  const strip = attach && await WebviewWindow.getByLabel(attach.label);
+  const strip = attach && stripHovered && await WebviewWindow.getByLabel(attach.label);
   if (!strip || !await strip.isVisible()) return false;
-  const [edge, scale, edgeSize] = await Promise.all([strip.innerPosition(), strip.scaleFactor(), strip.innerSize()]);
-  const width = Math.round(112 * scale);
-  return inRect(attach?.left ? edge.x + edgeSize.width - width : edge.x, edge.y, width, edgeSize.height);
+  const [edge, edgeSize] = await Promise.all([strip.innerPosition(), strip.innerSize()]);
+  return inRect(edge.x, edge.y, edgeSize.width, edgeSize.height);
 }
 
-function scheduleDock(preferred: Side, returning = false) {
+function scheduleDock(preferred: Side, returning = false, delay = 500, outsideSince?: number) {
   cancelHide();
   const request = generation;
   timeout = window.setTimeout(async () => {
@@ -154,11 +162,15 @@ function scheduleDock(preferred: Side, returning = false) {
       const win = getCurrentWindow();
       const candidate = dock ?? await dockNearEdge(preferred);
       if (!candidate || !await win.isVisible() || await win.isMinimized() || await win.isMaximized()) return;
-      if (returning && await pointerInside()) {
-        if (request === generation && dock === candidate && !moving) scheduleDock(preferred, true);
-        return;
-      }
+      const inside = returning && await pointerInside();
       if (request !== generation || moving || hiding || collapsed) return;
+      if (returning) {
+        const now = performance.now();
+        if (inside || outsideSince === undefined || now - outsideSince < 500) {
+          scheduleDock(preferred, true, 100, inside ? undefined : outsideSince ?? now);
+          return;
+        }
+      }
       dock = candidate;
       collapsed = true;
       hiding = true;
@@ -173,7 +185,7 @@ function scheduleDock(preferred: Side, returning = false) {
         })
         .finally(() => { hiding = false; });
     } catch { /* A closed window can no longer dock. */ }
-  }, 500);
+  }, delay);
 }
 
 export function beginWindowDrag(event: ReactPointerEvent<HTMLElement>) {
@@ -229,7 +241,7 @@ export function beginWindowDrag(event: ReactPointerEvent<HTMLElement>) {
         const dy = ev.screenY - screenY;
         scheduleDock(-dy > Math.abs(dx) ? "top" : dx < 0 ? "left" : "right");
       }
-      if (dock && !collapsed) scheduleDock(dock.side, true);
+      if (dock && !collapsed) scheduleDock(dock.side, true, 100);
       window.dispatchEvent(new Event("shimmer-drag-end"));
     });
   };

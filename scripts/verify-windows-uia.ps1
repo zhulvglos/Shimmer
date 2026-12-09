@@ -391,6 +391,25 @@ try {
   $null = Element $float "A note survives a restart"
   $null = Element $float $imageName
   Save-Screenshot $float 'windows-note-float-image'
+  $bounds = Client-Bounds $float
+  $null = [ShimmerMouse]::SetCursorPos(($bounds.Left + 8), ($bounds.Bottom - 16))
+  for ($click = 0; $click -lt 2; $click++) {
+    [ShimmerMouse]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+    [ShimmerMouse]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 70
+  }
+  $null = Element $float "浮贴笔记标题"
+  Click $float "笔记正文"
+  [System.Windows.Forms.SendKeys]::SendWait("^{END}{ENTER}Floating update")
+  if ((Get-Content -LiteralPath $manifest.FullName -Raw -Encoding UTF8) -match "Floating update") {
+    throw "The floating note persisted without Ctrl+S."
+  }
+  [System.Windows.Forms.SendKeys]::SendWait("^s")
+  $null = Wait-For "floating note Ctrl+S persisted" {
+    (Get-Content -LiteralPath $manifest.FullName -Raw -Encoding UTF8) -match "Floating update"
+  }
+  Save-Screenshot $float 'windows-note-float-saved'
+  Write-Host "The independent floating note opened for editing on double-click and saved on Ctrl+S."
   Click $main "便签"
   Click $main "展开 Shimmer Windows memo"
   Click $main "贴边"

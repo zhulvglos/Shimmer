@@ -1,11 +1,10 @@
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { availableMonitors, currentMonitor, cursorPosition, getCurrentWindow, PhysicalPosition, type Monitor } from "@tauri-apps/api/window";
+import { availableMonitors, currentMonitor, cursorPosition, getCurrentWindow, type Monitor } from "@tauri-apps/api/window";
 
 type Point = [number, number];
 type Side = "left" | "right" | "top";
-type Bounds = [left: number, top: number, right: number, bottom: number];
-type Dock = { side: Side; home: Point; hidden: Point; handle: Bounds };
+type Dock = { side: Side; home: Point; hidden: Point };
 const windows = () => isTauri() && /Windows/.test(navigator.userAgent);
 const widthOfStrip = 248;
 let attach: { label: string; left: boolean } | undefined;
@@ -78,11 +77,7 @@ async function dockNearEdge(preferred: Side): Promise<Dock | undefined> {
     const [touches, home, hidden] = positions[side];
     const along = side === "top" ? client.x : client.y;
     const span = side === "top" ? size.width : size.height;
-    if (!touches || adjacentMonitor(side, monitor, monitors, along, along + span)) continue;
-    const x = hidden[0] + dx;
-    const y = hidden[1] + dy;
-    const handle: Bounds = [Math.max(x, position.x), Math.max(y, position.y), Math.min(x + size.width, right), Math.min(y + size.height, bottom)];
-    return { side, home, hidden, handle };
+    if (touches && !adjacentMonitor(side, monitor, monitors, along, along + span)) return { side, home, hidden };
   }
 }
 
@@ -116,31 +111,16 @@ export async function revealDockedWindow() {
   const previous = dock;
   if (!previous) return;
   dock = undefined;
-  transition = transition.then(() => positionAttachedWindows(previous.home))
-    .catch(() => getCurrentWindow().setPosition(new PhysicalPosition(...previous.home)))
-    .finally(() => {
+  transition = transition.then(async () => {
+    const start = await getCurrentWindow().outerPosition();
+    await animate([start.x, start.y], previous.home);
+  }).catch(async () => {
+    await positionAttachedWindows(previous.home).catch(() => {});
+  }).finally(() => {
     hiding = false;
     setPeek();
   });
-  await transition.catch(() => {});
-}
-
-async function watchDockHandle(current: Dock) {
-  const win = getCurrentWindow();
-  while (dock === current) {
-    try {
-      const hovering = await invoke<boolean>("wait_for_dock_hover", { bounds: current.handle });
-      if (dock !== current) return;
-      if (hovering && await win.isVisible() && !await win.isMinimized()) {
-        await revealDockedWindow();
-        return;
-      }
-      if (hovering) await new Promise((resolve) => window.setTimeout(resolve, 150));
-    } catch {
-      // Keep the on-window handle and tray recovery available if the cursor cannot be read.
-      return;
-    }
-  }
+  await transition;
 }
 
 function scheduleDock(preferred: Side) {
@@ -159,10 +139,7 @@ function scheduleDock(preferred: Side) {
           await positionAttachedWindows(candidate.home).catch(() => {});
           setPeek();
         })
-        .finally(() => {
-          hiding = false;
-          if (dock === candidate) void watchDockHandle(candidate);
-        });
+        .finally(() => { hiding = false; });
     }).catch(() => {});
   }, 500);
 }

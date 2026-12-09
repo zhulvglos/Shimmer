@@ -73,6 +73,13 @@ function Element($Window, $Name) {
 }
 
 function Click-Node($Node) {
+  if ($Node.Current.IsOffscreen) {
+    try {
+      $scroll = $Node.GetCurrentPattern([Windows.Automation.ScrollItemPattern]::Pattern)
+      $scroll.ScrollIntoView()
+      Start-Sleep -Milliseconds 150
+    } catch {}
+  }
   $rect = $Node.Current.BoundingRectangle
   if ($rect.Width -le 0 -or $rect.Height -le 0) { throw "Control has no visible bounds: $($Node.Current.Name)" }
   $x = [int]($rect.Left + $rect.Width / 2)
@@ -428,6 +435,31 @@ try {
     (Test-Path $allPath) -and ((Get-Content $allPath -Raw -Encoding UTF8) -match "Restart proof")
   }
   Write-Host "Export All saved the list through the native Windows Save As dialog."
+  $modelError = $null
+  try {
+    Click $main "设置"
+    Click $main "转写引擎*"
+    Type-Text $main "API 地址" "http://127.0.0.1:19345/v1"
+    Click-Node (Element $main "模型 ID")
+    [System.Windows.Forms.SendKeys]::SendWait("^atest-asr")
+    Type-Text $main "API Key" "shimmer-test-key"
+    Click $main "测试连接"
+    $null = Element $main "连接成功 · Connection voice sample received"
+    Save-Screenshot $main 'windows-asr-connection'
+    Click $main "转写引擎*"
+    Click $main "摘要引擎*"
+    Type-Text $main "API 地址" "http://127.0.0.1:19345/v1"
+    Type-Text $main "API Key" "shimmer-test-key"
+    Click $main "测试连接"
+    $null = Element $main "连接成功 · Shimmer recording summary"
+    Write-Host "The installed app saved credentials and both model settings tested through HTTP."
+  } catch {
+    $modelError = $_
+    Write-Host ("Model checks failed: " + $_.Exception.Message)
+    try { Save-Screenshot $main 'windows-model-test-failure' } catch {}
+  } finally {
+    Click $main "设置"
+  }
   $recordingError = $null
   try {
     node scripts/provision-recording-test.cjs
@@ -473,13 +505,8 @@ try {
     Write-Host "The Windows WebView recorded a test source, saved a playable file, and exposed its player."
     Click $main "设置"
     Click $main "转写引擎*"
-    Type-Text $main "API 地址" "http://127.0.0.1:19345/v1"
-    $modelField = Element $main "模型 ID"
-    Click-Node $modelField
+    Click-Node (Element $main "模型 ID")
     [System.Windows.Forms.SendKeys]::SendWait("^areject-audio")
-    Type-Text $main "API Key" "shimmer-test-key"
-    Click $main "保存密钥"
-    Click $main "转写引擎*"
     Click $main "设置"
     Click $main "转写"
     Click (Window-Of $process "在线转写") "上传并转写"
@@ -491,14 +518,6 @@ try {
     Click $main "转写引擎*"
     Click-Node (Element $main "模型 ID")
     [System.Windows.Forms.SendKeys]::SendWait("^atest-asr")
-    Click $main "测试连接"
-    $null = Element $main "连接成功 · Connection voice sample received"
-    Click $main "转写引擎*"
-    Click $main "摘要引擎*"
-    Type-Text $main "API 地址" "http://127.0.0.1:19345/v1"
-    Type-Text $main "API Key" "shimmer-test-key"
-    Click $main "测试连接"
-    $null = Element $main "连接成功 · Shimmer recording summary"
     Click $main "设置"
     Click $main "重试转写"
     Click (Window-Of $process "在线转写") "上传并转写"
@@ -731,6 +750,7 @@ Stop-Process -Id $fixture.Id -ErrorAction SilentlyContinue
 Remove-ItemProperty -Path 'HKCU:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments' -Name 'shimmer.exe' -ErrorAction SilentlyContinue
 if ($env:SHIMMER_VERIFY_INTERACTIONS_ONLY -eq '1') {
   if ($interfaceError) { throw $interfaceError }
+  if ($modelError) { throw $modelError }
   if ($recordingError) { throw $recordingError }
   Write-Host "Interaction checks completed. Scheduled reminder delivery is a separate check."
   return

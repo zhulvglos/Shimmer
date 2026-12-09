@@ -6,6 +6,8 @@ using System.Runtime.InteropServices;
 public static class ShimmerMouse {
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(System.IntPtr window);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(System.IntPtr window, int command);
   [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint x, uint y, uint data, System.UIntPtr extraInfo);
   [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
   [StructLayout(LayoutKind.Sequential)] private struct Point { public int X, Y; }
@@ -398,6 +400,14 @@ try {
   $null = Element $float "A note survives a restart"
   Write-Host "The edge strip showed both saved cards while the floating window kept the selected note."
   Click $float "收回浮贴"
+  $mainHandle = [IntPtr]$main.Current.NativeWindowHandle
+  $edgeHandle = [IntPtr]$edge.Current.NativeWindowHandle
+  Move-ToInterior $main ([System.Windows.Forms.Screen]::FromHandle($mainHandle).WorkingArea)
+  Click $main "最小化"
+  $null = Wait-For "attached strip minimized with its owner" { ![ShimmerMouse]::IsWindowVisible($edgeHandle) }
+  $null = [ShimmerMouse]::ShowWindow($mainHandle, 9)
+  $null = Wait-For "attached strip restored with its owner" { [ShimmerMouse]::IsWindowVisible($edgeHandle) }
+  Write-Host "The attached strip minimized and restored with the main Windows window."
   Verify-DesktopDrag $main $edge
   Verify-ScreenDock $main 'left'
   Verify-ScreenDock $main 'right'

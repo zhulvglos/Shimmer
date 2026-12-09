@@ -6,6 +6,7 @@ import { cardTitle, type CardKind, type LocalCard, type MemoLine } from "./cardS
 const NoteBody = lazy(() => import("./NoteBody"));
 
 const noteDrafts = new Map<string, LocalCard>();
+export const hasUnsavedNotes = () => noteDrafts.size > 0;
 
 type SaveCard = (card: LocalCard) => boolean;
 const cardDate = new Intl.DateTimeFormat("zh-CN", { month: "long", day: "numeric" });

@@ -8,6 +8,7 @@ export type AccountTab = "memos" | "notes" | "recording" | "news";
 export type AccountView = { tab: AccountTab; sub: Record<AccountTab, string>; selected?: string | null };
 export type FolderData = {
   version: 1;
+  accountId?: string;
   profile: AccountProfile;
   view: AccountView;
   cards: LocalCard[];
@@ -45,7 +46,7 @@ function readData(value: unknown): FolderData {
       !(view.selected == null || typeof view.selected === "string")) {
     throw new Error("账号资料或界面设置无效");
   }
-  return { version: 1, profile: profile as AccountProfile, view: view as AccountView, cards };
+  return { version: 1, accountId: typeof value.accountId === "string" ? value.accountId : undefined, profile: profile as AccountProfile, view: view as AccountView, cards };
 }
 
 export async function openFolderData(folder: string) {
@@ -54,11 +55,13 @@ export async function openFolderData(folder: string) {
 }
 
 export function createFolderData(folder: string, data: FolderData, restore = false) {
+  data.accountId ??= crypto.randomUUID();
   return invoke<void>("write_folder_data", { folder, data: JSON.stringify(data), mode: restore ? "restore" : "create" });
 }
 
 export function attachFolderData(key: string, path: string, data: FolderData) {
   folders.set(key, { path, data, pending: Promise.resolve() });
+  if (!data.accountId) updateFolderData(key, { accountId: crypto.randomUUID() });
   window.dispatchEvent(new CustomEvent("shimmer-cards-changed", { detail: key }));
 }
 

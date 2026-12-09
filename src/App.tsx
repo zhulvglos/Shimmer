@@ -9,7 +9,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { confirm, open, save } from "@tauri-apps/plugin-dialog";
 import { FIG_ICONS } from "./icons";
 import { SettingsPage } from "./SettingsPage";
-import { CardsPane } from "./LocalCards";
+import { CardsPane, hasUnsavedNotes } from "./LocalCards";
 import { INTEREST_NEWS, MODEL_NEWS } from "./demoNews";
 import { RecordingPreview, useRecordingPreview } from "./RecordingPreview";
 import { beginWindowDrag, isMovingWindow, revealDockedWindow } from "./DesktopDock";
@@ -1802,6 +1802,8 @@ export default function App() {
   /* 托盘：启动时建一个托盘图标，点一下显示窗口；托盘菜单「显示 / 退出」。
      托盘是 Tauri core 功能（Cargo 里开 tray-icon feature），不用另装插件包。
      建不起来不影响主界面，失败就静默跳过。 */
+  const closeApp = useRef<() => Promise<void>>(async () => {});
+  const allowClose = useRef(false);
   const trayRef = useRef<TrayIcon | null>(null);
   useEffect(() => {
     let cancelled = false;
@@ -1816,11 +1818,7 @@ export default function App() {
         const menu = await Menu.new({
           items: [
             { id: "show", text: "显示", action: () => { void showWin(); } },
-            { id: "quit", text: "退出", action: () => {
-              void getAllWindows().then((windows) => Promise.allSettled(
-                windows.filter((child) => child.label.startsWith("shimmer-float-") || child.label.startsWith("shimmer-edge-")).map((child) => child.close()),
-              )).finally(() => win.close()).catch(() => {});
-            } },
+            { id: "quit", text: "退出", action: () => { void closeApp.current(); } },
           ],
         });
         /* 托盘图标：明确用打包进安装包的 32x32 图标文件。之前用 defaultWindowIcon()
@@ -2255,9 +2253,38 @@ export default function App() {
     if (!isTauri() || !/Windows/.test(navigator.userAgent) || loadingFolder || boot !== null || cardsFailed) return;
     reminderQueue.current = reminderQueue.current.catch(() => {}).then(async () => {
       await flushFolderData(cardsKey);
-      await invoke("sync_windows_reminders", { scope: cardsKey, reminders: JSON.parse(scheduled) });
+      await invoke("sync_windows_reminders", { scope: getFolderData(cardsKey)?.accountId ?? cardsKey, reminders: JSON.parse(scheduled) });
     }).catch(() => { showToast("Windows 提醒登记失败，便签已保存在本机", 4800); });
   }, [scheduled, cardsKey, loadingFolder, boot, cardsFailed, showToast]);
+
+  closeApp.current = async () => {
+    if (allowClose.current) return;
+    if (hasUnsavedNotes() && !await confirm("有笔记尚未按 Ctrl+S 保存。退出将放弃这些修改。", {
+      title: "仍有未保存的笔记", okLabel: "放弃并退出", cancelLabel: "继续编辑",
+    })) return;
+    try {
+      await flushFolderData(cardsKey);
+      await reminderQueue.current;
+      allowClose.current = true;
+      const windows = await getAllWindows();
+      await Promise.allSettled(windows.filter((child) =>
+        child.label.startsWith("shimmer-float-") || child.label.startsWith("shimmer-edge-"))
+        .map((child) => child.close()));
+      await getCurrentWindow().close();
+    } catch {
+      allowClose.current = false;
+      showToast("暂时无法完成退出，请重试");
+    }
+  };
+  useEffect(() => {
+    if (!isTauri()) return;
+    const listener = getCurrentWindow().onCloseRequested((event) => {
+      if (allowClose.current) return;
+      event.preventDefault();
+      void closeApp.current();
+    });
+    return () => { void listener.then((remove) => remove()).catch(() => {}); };
+  }, []);
 
   const jumpToCard = (id: string) => {
     const card = cards.find((entry) => entry.id === id && !entry.deletedAt);

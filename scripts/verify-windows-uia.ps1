@@ -438,3 +438,41 @@ try {
     if (!$process.WaitForExit(5000)) { Stop-Process -Id $process.Id -Force }
   }
 }
+
+# Register through the installed app using a persisted reminder, then let Windows
+# deliver it after every Shimmer process has exited.
+$account = Get-Content -LiteralPath $manifest.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
+$notificationTitle = "Shimmer Windows reminder $([Guid]::NewGuid().ToString('N').Substring(0, 8))"
+$reminderCard = $account.cards | Where-Object { $_.title -eq "Shimmer Windows memo" } | Select-Object -First 1
+$reminderCard.title = $notificationTitle
+$reminderCard | Add-Member -NotePropertyName reminderAt -NotePropertyValue ([DateTimeOffset]::UtcNow.AddSeconds(35).ToUnixTimeMilliseconds()) -Force
+[System.IO.File]::WriteAllText($manifest.FullName, ($account | ConvertTo-Json -Depth 30))
+$manager = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType=WindowsRuntime]
+$notifier = $manager::CreateToastNotifier("com.shimmer.app")
+$process = Start-Process -FilePath $app -PassThru
+try {
+  $main = Window-Of $process "闪念 Shimmer"
+  $null = Wait-For "Windows native reminder registration" {
+    $notifier.GetScheduledToastNotifications() | Where-Object { $_.Content.GetXml().Contains($notificationTitle) }
+  }
+  Click $main "最小化"
+  $null = Wait-For "reminder retained while Shimmer is minimized" {
+    $notifier.GetScheduledToastNotifications() | Where-Object { $_.Content.GetXml().Contains($notificationTitle) }
+  }
+  Write-Host "Windows kept the scheduled reminder when Shimmer moved to the background."
+} finally {
+  if (!$process.HasExited) {
+    $null = $process.CloseMainWindow()
+    if (!$process.WaitForExit(5000)) { Stop-Process -Id $process.Id -Force }
+  }
+}
+$null = Wait-For "reminder retained after Shimmer exited" {
+  $notifier.GetScheduledToastNotifications() | Where-Object { $_.Content.GetXml().Contains($notificationTitle) }
+}
+$deadline = (Get-Date).AddSeconds(65)
+do {
+  Start-Sleep -Milliseconds 400
+  $delivered = $manager::History.GetHistory("com.shimmer.app") | Where-Object { $_.Content.GetXml().Contains($notificationTitle) }
+} until ($delivered -or (Get-Date) -gt $deadline)
+if (!$delivered) { throw "Windows notification history did not contain the scheduled toast after Shimmer exited." }
+Write-Host "Windows delivered the scheduled toast after Shimmer exited."

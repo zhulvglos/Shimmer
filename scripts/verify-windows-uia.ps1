@@ -444,19 +444,6 @@ try {
   Write-Host "The edge strip showed both saved cards while the floating window kept the selected note."
   Click $float "收回浮贴"
   Verify-DesktopDrag $main $edge
-  $mainHandle = [IntPtr]$main.Current.NativeWindowHandle
-  $edgeHandle = [IntPtr]$edge.Current.NativeWindowHandle
-  Move-ToInterior $main ([System.Windows.Forms.Screen]::FromHandle($mainHandle).WorkingArea)
-  Click $main "最小化"
-  $null = Wait-For "attached strip minimized with its owner" { ![ShimmerMouse]::IsWindowVisible($edgeHandle) }
-  $null = [ShimmerMouse]::ShowWindow($mainHandle, 9)
-  $null = Wait-For "attached strip restored with its owner" { [ShimmerMouse]::IsWindowVisible($edgeHandle) }
-  Write-Host "The attached strip minimized and restored with the main Windows window."
-  $restoredBounds = Client-Bounds $main
-  $null = [ShimmerMouse]::SetCursorPos(($restoredBounds.Left + 104), ($restoredBounds.Top + 20))
-  [ShimmerMouse]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
-  [ShimmerMouse]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
-  Start-Sleep -Milliseconds 500
   Verify-ScreenDock $main 'left'
   Verify-ScreenDock $main 'right'
   Verify-ScreenDock $main 'top'
@@ -489,6 +476,14 @@ try {
     $memo -and !$memo.pinned
   }
   Write-Host "The edge strip removed a pin through its hover close control."
+  $mainHandle = [IntPtr]$main.Current.NativeWindowHandle
+  $edgeHandle = [IntPtr]$edge.Current.NativeWindowHandle
+  Move-ToInterior $main ([System.Windows.Forms.Screen]::FromHandle($mainHandle).WorkingArea)
+  Click $main "最小化"
+  $null = Wait-For "attached strip minimized with its owner" { ![ShimmerMouse]::IsWindowVisible($edgeHandle) }
+  $null = [ShimmerMouse]::ShowWindow($mainHandle, 9)
+  $null = Wait-For "attached strip restored with its owner" { [ShimmerMouse]::IsWindowVisible($edgeHandle) }
+  Write-Host "The attached strip minimized and restored with the main Windows window."
   Write-Host "The installed app opened independent edge and floating windows and recovered saved cards after restart."
 } finally {
   if (!$process.HasExited) {
@@ -524,7 +519,6 @@ using Windows.UI.Notifications;
 var appId = "com.shimmer.app";
 var notifier = ToastNotificationManager.CreateToastNotifier(appId);
 Console.WriteLine(JsonSerializer.Serialize(new {
-    setting = notifier.Setting.ToString(),
     entries = args[0] == "history"
         ? ToastNotificationManager.History.GetHistory(appId).Select(x => x.Content.GetXml()).ToArray()
         : notifier.GetScheduledToastNotifications().Select(x => x.Content.GetXml()).ToArray()
@@ -572,7 +566,11 @@ try {
   $null = Wait-For "Shimmer Windows notification identity" {
     Test-Path 'HKCU:\Software\Classes\AppUserModelId\com.shimmer.app'
   }
-  Write-Host "Windows notification setting for Shimmer: $((Read-Notifications 'scheduled').setting)"
+  Write-Host "Windows can see the installed app identity in the current-user registry."
+  Get-StartApps | Where-Object { $_.Name -match '闪念|Shimmer' -or $_.AppID -like '*shimmer*' } | Format-Table -AutoSize | Out-String | Write-Host
+  Get-Service '*Wpn*' | Select-Object Name,Status | Format-Table -AutoSize | Out-String | Write-Host
+  $baseline = Read-Notifications 'scheduled'
+  Write-Host "Native queue contains $(@($baseline.entries).Count) entries."
   $null = Wait-For "Windows native reminder registration" {
     @((Read-Notifications 'scheduled').entries | Where-Object { $_.Contains($prefix) }).Count -eq 3
   }

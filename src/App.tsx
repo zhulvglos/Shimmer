@@ -4,9 +4,9 @@ import { getAllWindows, getCurrentWindow } from "@tauri-apps/api/window";
 import { TrayIcon } from "@tauri-apps/api/tray";
 import { Menu } from "@tauri-apps/api/menu";
 import { Image as TauriImage } from "@tauri-apps/api/image";
-import { resolveResource } from "@tauri-apps/api/path";
+import { documentDir, resolveResource } from "@tauri-apps/api/path";
 import { isTauri } from "@tauri-apps/api/core";
-import { open } from "@tauri-apps/plugin-dialog";
+import { confirm, open, save } from "@tauri-apps/plugin-dialog";
 import { FIG_ICONS } from "./icons";
 import { SettingsPage } from "./SettingsPage";
 import { CardsPane } from "./LocalCards";
@@ -14,8 +14,12 @@ import { INTEREST_NEWS, MODEL_NEWS } from "./demoNews";
 import { RecordingPreview, useRecordingPreview } from "./RecordingPreview";
 import { beginWindowDrag, isMovingWindow, revealDockedWindow } from "./DesktopDock";
 import { BrowserCardWindows, useCardWindows } from "./CardWindows";
-import { cardStorageKey, changeCard, removeTrashedCards, useLocalCards, type LocalCard } from "./cardStore";
+import { cardStorageKey, changeCard, removeTrashedCards, readLegacyCards, useLocalCards, type LocalCard } from "./cardStore";
 import { AvatarCrop } from "./AvatarCrop";
+import {
+  attachFolderData, createFolderData, dataErrorMessage, flushFolderData, getFolderData, loadFolderBackup,
+  openFolderData, saveFolderBackup, updateFolderData, type FolderData,
+} from "./folderData";
 
 type TabId = "memos" | "notes" | "recording" | "news";
 type LoginStage = "pending" | "empty" | "found" | "syncing";
@@ -54,7 +58,7 @@ function useStored<T>(key: string, initial: T): [T, (v: T) => void] {
   return [value, set];
 }
 
-/* ---------- P1：数据目录（localStorage 模拟；真实文件系统待接，见 stage1-breakdown.md P1 记录） ---------- */
+/* ---------- 本地账号目录 ---------- */
 type FolderKind = "shimmer" | "empty" | "foreign";
 interface FolderRecord {
   path: string;
@@ -892,13 +896,21 @@ function BootFlow({
   onBackToMain: () => void;
   onBackToRecovery: () => void;
   onReopenSwitch: () => void;
-  onFolderReady: (rec: FolderRecord, openNewMemo?: boolean) => void;
+  onFolderReady: (rec: FolderRecord, openNewMemo?: boolean, create?: boolean) => void;
   onRegisterFolder: (rec: FolderRecord) => void;
   onLoginAttempt: (account: string, password: string) => void;
   loginPending: boolean;
   showToast: (text: string, ms?: number) => void;
 }) {
-  const [folderPath, setFolderPath] = useState("D:\\闪念数据");
+  const [folderPath, setFolderPath] = useState(() => isTauri() ? "" : "D:\\闪念数据");
+  useEffect(() => {
+    if (!isTauri()) return;
+    let live = true;
+    void documentDir().then((path) => {
+      if (live) setFolderPath((current) => current || `${normalizePath(path)}\\闪念数据`);
+    }).catch(() => {});
+    return () => { live = false; };
+  }, []);
   const [openPath, setOpenPath] = useState("");
   const [loginAccount, setLoginAccount] = useState("");
   const [loginPassword, setLoginPassword] = useState("");
@@ -921,7 +933,7 @@ function BootFlow({
       avatar: null,
       nutstoreAccount: null,
     }, boot.page === "local");
-    showToast("已打开所选文件夹里的数据");
+    if (!isTauri()) showToast("已打开所选文件夹里的数据");
   };
 
   const chooseDirectory = async (purpose: "open" | "new") => {
@@ -1086,8 +1098,7 @@ function BootFlow({
               accountName,
               avatar: null,
               nutstoreAccount: null,
-            }, boot.from !== "recovery");
-            showToast(`开始使用：数据存在 ${actualFolder}，登录坚果云在底部头像菜单里`);
+            }, boot.from !== "recovery", true);
           }}
         >
           开始使用
@@ -1756,7 +1767,7 @@ export default function App() {
     if (readStored("shimmer.dataCorrupt", false)) return "corrupt";
     return "missing";
   });
-  /* P1：数据目录与三者绑定（localStorage 模拟；真实文件系统待接，见 stage1-breakdown.md P1 记录） */
+  /* 本机保留最近目录索引，数据以目录里的账号文件为准。 */
   const [folders, setFolders] = useStored<Record<string, FolderRecord>>("shimmer.folders", {});
   const [activeFolder, setActiveFolder] = useStored<string | null>("shimmer.activeFolder", null);
   const [, setFolderMissing] = useStored("shimmer.folderMissing", false);
@@ -1771,9 +1782,17 @@ export default function App() {
   });
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [selectedCard, setSelectedCard] = useState<string | null>(null);
+  const [loadingFolder, setLoadingFolder] = useState(() => isTauri() && boot === null && !!activeFolder);
+  const [folderBusy, setFolderBusy] = useState(false);
+  const folderOperation = useRef(false);
+  const startedFolder = useRef(false);
+  const restoredSelection = useRef<string | null>(null);
   const cardsKey = cardStorageKey(activeFolder);
   const { cards, failed: cardsFailed } = useLocalCards(cardsKey);
-  useEffect(() => { setSelectedCard(null); }, [cardsKey]);
+  useEffect(() => {
+    setSelectedCard(restoredSelection.current);
+    restoredSelection.current = null;
+  }, [cardsKey]);
   const [pinned, setPinned] = useState(false);
   const [maximized, setMaximized] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -1924,12 +1943,20 @@ export default function App() {
     setSettingsOpen(false);
   }, [setBooted]);
 
-  /* P1-5 三者绑定：绑定一个文件夹 = 登记它 + 设为当前 + 应用它绑定的头像/用户名/坚果云账号 + 清掉丢失/损坏标记。
-   * 已登记过的闪念文件夹以登记的身份为准（新建时传进来的空身份不覆盖已有身份）。 */
+  /* 绑定账号目录时，磁盘资料优先于本机的最近目录索引。 */
   const bindFolder = useCallback(
-    (rec: FolderRecord) => {
+    (rec: FolderRecord, data?: FolderData) => {
       const stored = folders[rec.path];
-      const finalRec = stored && stored.kind === "shimmer" ? stored : rec;
+      const finalRec = data ? { ...rec, ...data.profile }
+        : stored && stored.kind === "shimmer" ? stored : rec;
+      if (data) {
+        const key = cardStorageKey(finalRec.path);
+        attachFolderData(key, finalRec.path, data);
+        restoredSelection.current = key === cardsKey ? null : data.view.selected ?? null;
+        setSelectedCard(data.view.selected ?? null);
+        setTab(data.view.tab);
+        setSubByTab(data.view.sub);
+      }
       setFolders({ ...folders, [finalRec.path]: finalRec });
       setActiveFolder(finalRec.path);
       setAccountName(finalRec.accountName);
@@ -1941,6 +1968,9 @@ export default function App() {
     },
     [
       folders,
+      cardsKey,
+      setTab,
+      setSubByTab,
       setFolders,
       setActiveFolder,
       setAccountName,
@@ -1960,23 +1990,133 @@ export default function App() {
     [folders, setFolders],
   );
 
-  /* 文件夹就绪（新建 / 打开已有 / 恢复定位成功）：绑定后进主界面；P1-6 由 shimmer.lastTab 恢复上次 tab */
-  const handleFolderReady = useCallback(
-    (rec: FolderRecord, openNewMemo = false) => {
-      bindFolder(rec);
-      if (openNewMemo) {
-        setTab("memos");
-        setSubByTab({ ...subByTab, memos: "new" });
-      }
-      enterMain();
-    },
-    [bindFolder, enterMain, setTab, setSubByTab, subByTab],
-  );
-
   const goRecovery = useCallback((reason: "missing" | "corrupt") => {
     setRecoveryReason(reason);
     setBoot({ page: "recovery", reason });
   }, []);
+
+  const runFolderOperation = async (action: () => Promise<void>) => {
+    if (folderOperation.current) return;
+    folderOperation.current = true;
+    setFolderBusy(true);
+    try { await action(); } catch (error) { showToast(dataErrorMessage(error), 4800); }
+    finally {
+      folderOperation.current = false;
+      setFolderBusy(false);
+    }
+  };
+
+  const loadAccount = async (rec: FolderRecord, newMemo: boolean, create: boolean) => {
+    if (!isTauri()) {
+      bindFolder(rec);
+      if (newMemo) {
+        setTab("memos");
+        setSubByTab({ ...subByTab, memos: "new" });
+      }
+      return true;
+    }
+    const key = cardStorageKey(rec.path);
+    if (key === cardsKey && getFolderData(key)) await flushFolderData(key);
+    let data = create ? null : await openFolderData(rec.path);
+    if (!data) {
+      const legacy = Object.values(folders).find((folder) => folder.kind === "shimmer" && cardStorageKey(folder.path) === key);
+      const oldCards = readLegacyCards(key);
+      if (legacy || oldCards.length) {
+        const accepted = await confirm("这个目录关联了旧版闪念数据。将便签、笔记和账号资料写入所选目录，旧版数据会保留。", {
+          title: "将旧版数据写入目录", okLabel: "写入目录", cancelLabel: "取消",
+        });
+        if (!accepted) return false;
+      } else if (!create) {
+        const accepted = await confirm("所选目录没有闪念数据文件。要在这里初始化一个本地账号吗？", {
+          title: "初始化本地账号", okLabel: "初始化", cancelLabel: "取消",
+        });
+        if (!accepted) return false;
+      }
+      const profile = legacy ?? rec;
+      data = {
+        version: 1,
+        profile: { accountName: profile.accountName, avatar: profile.avatar, nutstoreAccount: profile.nutstoreAccount },
+        cards: oldCards,
+        view: legacy && key === cardsKey ? { tab, sub: subByTab } : {
+          tab: "memos", sub: { memos: newMemo ? "new" : "", notes: "", recording: "", news: "interest" },
+        },
+      };
+      await createFolderData(rec.path, data);
+    }
+    bindFolder(rec, data);
+    return true;
+  };
+
+  const handleFolderReady = (rec: FolderRecord, openNewMemo = false, create = false) => {
+    void runFolderOperation(async () => {
+      if (await loadAccount(rec, openNewMemo, create)) {
+        enterMain();
+        if (isTauri()) showToast(`数据目录已打开 · ${rec.path}`);
+      }
+    });
+  };
+
+  useEffect(() => {
+    if (!loadingFolder || !activeFolder || startedFolder.current) return;
+    startedFolder.current = true;
+    const rec = folders[activeFolder] ?? {
+      path: activeFolder, kind: "shimmer" as const, accountName, avatar: avatarDataUrl, nutstoreAccount,
+    };
+    void (async () => {
+      try {
+        if (!await loadAccount(rec, false, false)) goRecovery("missing");
+      } catch (error) {
+        const message = dataErrorMessage(error);
+        goRecovery(message.includes("找不到数据目录") ? "missing" : "corrupt");
+        showToast(message, 4800);
+      } finally {
+        setLoadingFolder(false);
+      }
+    })();
+  });
+
+  useEffect(() => {
+    if (!isTauri() || loadingFolder || boot !== null) return;
+    const data = getFolderData(cardsKey);
+    if (!data) return;
+    const view = { tab, sub: subByTab, selected: selectedCard };
+    const profile = { accountName, avatar: avatarDataUrl, nutstoreAccount };
+    const changes: Partial<FolderData> = {};
+    if (JSON.stringify(data.view) !== JSON.stringify(view)) changes.view = view;
+    if (JSON.stringify(data.profile) !== JSON.stringify(profile)) changes.profile = profile;
+    if (changes.view || changes.profile) updateFolderData(cardsKey, changes);
+  }, [cardsKey, loadingFolder, boot, tab, subByTab, selectedCard, accountName, avatarDataUrl, nutstoreAccount]);
+
+  useEffect(() => {
+    const dataError = (event: Event) => showToast((event as CustomEvent<string>).detail, 4800);
+    window.addEventListener("shimmer-data-error", dataError);
+    return () => window.removeEventListener("shimmer-data-error", dataError);
+  }, [showToast]);
+
+  const backupAccount = () => void runFolderOperation(async () => {
+    const data = getFolderData(cardsKey);
+    if (!isTauri() || !data) throw new Error("请先在 Windows 上打开一个本地账号");
+    const name = data.profile.accountName.replace(/[<>:"/\\|?*]/g, "_");
+    const date = new Intl.DateTimeFormat("sv-SE").format(new Date());
+    const path = await save({ title: "备份完整数据", defaultPath: `闪念-${name}-${date}-${Date.now()}.zip`,
+      filters: [{ name: "闪念备份", extensions: ["zip"] }] });
+    if (!path) return;
+    await saveFolderBackup(path, getFolderData(cardsKey) ?? data);
+    showToast("备份已保存到所选位置");
+  });
+
+  const restoreAccount = () => void runFolderOperation(async () => {
+    if (!isTauri()) throw new Error("请使用 Windows 版恢复备份");
+    const path = await open({ title: "选择闪念备份", filters: [{ name: "闪念备份", extensions: ["zip"] }] });
+    if (!path) return;
+    const data = await loadFolderBackup(path);
+    const folder = await open({ directory: true, title: "选择一个空文件夹以恢复账号" });
+    if (!folder) return;
+    await createFolderData(folder, data, true);
+    bindFolder({ path: folder, kind: "shimmer", ...data.profile }, data);
+    enterMain();
+    showToast(`已恢复「${data.profile.accountName}」· ${data.cards.length} 张卡片`);
+  });
 
   /* 打开切换本地账号弹窗：本机已有账号按登记的文件夹列出；旧状态下当前文件夹未登记时先补登记 */
   const openSwitch = useCallback(() => {
@@ -1997,16 +2137,28 @@ export default function App() {
     setDialog("switch");
   }, [activeFolder, folders, setFolders, accountName, avatarDataUrl, nutstoreAccount]);
 
-  /* P1-5：确认切换后才一起换三者 */
   const applySwitch = () => {
     const target = switchPending;
-    setDialog(null);
-    if (!target || target === activeFolder) return;
-    const rec = folders[target];
-    if (!rec) return;
-    bindFolder(rec);
-    showToast(`已切换到「${rec.accountName}」：头像、用户名和坚果云账号一起换过来了`);
+    if (!target || target === activeFolder || !folders[target]) return;
+    void runFolderOperation(async () => {
+      if (await loadAccount(folders[target], false, false)) {
+        setDialog(null);
+        enterMain();
+        showToast("已切换本地账号");
+      }
+    });
   };
+
+  const chooseExistingAccount = () => void runFolderOperation(async () => {
+    const path = await open({ directory: true, title: "打开闪念数据文件夹" });
+    if (path && await loadAccount({
+      path, kind: "shimmer", accountName: folderNameOf(path), avatar: null, nutstoreAccount: null,
+    }, false, false)) {
+      setDialog(null);
+      enterMain();
+      showToast("已切换本地账号");
+    }
+  });
 
   const switchTab = useCallback(
     (id: TabId) => {
@@ -2314,7 +2466,7 @@ export default function App() {
         />
       )}
 
-      {boot !== null && !showingLoginResult ? (
+      {loadingFolder ? <main className="content-stage" role="status">正在打开本地数据…</main> : boot !== null && !showingLoginResult ? (
         <main
           className="content-stage boot-stage"
           onPointerDown={beginWindowDrag}
@@ -2382,6 +2534,9 @@ export default function App() {
                 recFolder={recFolder}
                 onRecFolder={setRecFolder}
                 showToast={showToast}
+                backupBusy={folderBusy}
+                onBackup={backupAccount}
+                onRestore={restoreAccount}
               />
             ) : null}
             <div hidden={settingsOpen}>
@@ -2508,10 +2663,11 @@ export default function App() {
           </select>
           <div className="switch-new">
             <span>本机没有记录，或想换个新位置？</span>
+            {isTauri() && <button type="button" className="btn-ghost" disabled={folderBusy} onClick={chooseExistingAccount}>打开文件夹</button>}
             <button type="button" className="btn-ghost" onClick={() => { closeAccountDialog(); setBoot({ page: "newFolder", from: "switch" }); }}>新建</button>
           </div>
           <div className="modal-actions">
-            <button type="button" className="btn-primary" disabled={!switchPending} onClick={applySwitch}>确认切换</button>
+            <button type="button" className="btn-primary" disabled={!switchPending || folderBusy} onClick={applySwitch}>确认切换</button>
             <button type="button" className="btn-ghost" onClick={closeAccountDialog}>取消</button>
           </div>
         </Modal>

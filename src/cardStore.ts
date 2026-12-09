@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 
+import { getFolderData, updateFolderData } from "./folderData";
+
 export type CardKind = "memos" | "notes";
 export type MemoLine = { text: string; done: boolean };
 export type LocalCard = {
@@ -24,6 +26,10 @@ export function cardStorageKey(folder: string | null) {
 }
 
 export function readCards(key: string): LocalCard[] {
+  return getFolderData(key)?.cards ?? readLegacyCards(key);
+}
+
+export function readLegacyCards(key: string): LocalCard[] {
   const value: unknown = JSON.parse(localStorage.getItem(key) ?? "[]");
   if (!Array.isArray(value)) throw new Error("Invalid card data");
   return value as LocalCard[];
@@ -35,7 +41,7 @@ export function changeCard(key: string, id: string, edit: (card: LocalCard | und
   const result = edit(current);
   const next = result && { ...result, createdAt: current?.createdAt ?? current?.updatedAt ?? result.createdAt ?? result.updatedAt };
   const updated = next ? [next, ...cards.filter((card) => card.id !== id)] : cards.filter((card) => card.id !== id);
-  localStorage.setItem(key, JSON.stringify(updated));
+  if (!updateFolderData(key, { cards: updated })) localStorage.setItem(key, JSON.stringify(updated));
   window.dispatchEvent(new CustomEvent(changed, { detail: key }));
 }
 
@@ -66,6 +72,7 @@ export function cardTitle(card: LocalCard) {
 
 export function removeTrashedCards(key: string, kind: CardKind, ids: string[]) {
   const cards = readCards(key);
-  localStorage.setItem(key, JSON.stringify(cards.filter((card) => card.kind !== kind || !card.deletedAt || !ids.includes(card.id))));
+  const updated = cards.filter((card) => card.kind !== kind || !card.deletedAt || !ids.includes(card.id));
+  if (!updateFolderData(key, { cards: updated })) localStorage.setItem(key, JSON.stringify(updated));
   window.dispatchEvent(new CustomEvent(changed, { detail: key }));
 }

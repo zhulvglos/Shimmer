@@ -1,14 +1,15 @@
 import { useRef } from "react";
-import { EditorContent, useEditor, useEditorState } from "@tiptap/react";
+import { type Editor, EditorContent, useEditor, useEditorState } from "@tiptap/react";
+import { NoteImage, pasteNoteImages } from "./NoteImage";
 import StarterKit from "@tiptap/starter-kit";
 
 export default function NoteBody({ initial, update }: { initial: string; update: (html: string) => void }) {
   const latest = useRef(update);
   latest.current = update;
-  const editor = useEditor({
-    extensions: [StarterKit.configure({ link: false, codeBlock: false })],
+  const editor: Editor | null = useEditor({
+    extensions: [StarterKit.configure({ link: false, codeBlock: false }), NoteImage],
     content: initial,
-    editorProps: { attributes: { class: "docarea", "aria-label": "笔记正文", "data-placeholder": "在这里开始写…" } },
+    editorProps: { handlePaste: (_view, event): boolean => editor ? pasteNoteImages(event, editor) : false, attributes: { class: "docarea", "aria-label": "笔记正文", "data-placeholder": "在这里开始写…" } },
     onUpdate: ({ editor }) => latest.current(editor.isEmpty ? "" : editor.getHTML()),
   }, []);
   const active = useEditorState({ editor, selector: ({ editor }) => ({

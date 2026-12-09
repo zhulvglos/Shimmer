@@ -7,6 +7,8 @@ import type { UnlistenFn } from "@tauri-apps/api/event";
 import { clearAttachedStrip, isMovingWindow, positionAttachedWindows, revealDockedWindow, setAttachedStrip, widthOfStrip } from "./DesktopDock";
 import { cardTitle, type LocalCard } from "./cardStore";
 
+import { ReadOnlyNote } from "./NoteImage";
+
 const edgeWidth = widthOfStrip;
 const edgeHeight = 296;
 type OverlayAction = { label: string; id?: string };
@@ -250,7 +252,6 @@ export function useCardWindows(key: string, cards: LocalCard[], enabled: boolean
 function CardFloat({ card, close, jump, index = 0 }: { card: LocalCard; close: () => void; jump: () => void; index?: number }) {
   const [offset, setOffset] = useState({ x: 0, y: 0 });
   const drag = useRef<{ x: number; y: number; baseX: number; baseY: number } | null>(null);
-  const text = new DOMParser().parseFromString(card.body, "text/html").body.textContent;
   return <article className="card-floating" style={isTauri() ? undefined : { right: 12 + index * 20 - offset.x, top: 110 + index * 35 + offset.y }}>
     <header onPointerDown={(e) => {
       if (e.button !== 0 || (e.target as HTMLElement).closest("button")) return;
@@ -282,7 +283,7 @@ function CardFloat({ card, close, jump, index = 0 }: { card: LocalCard; close: (
         <div key={i} className={`float-line${line.done ? " done" : ""}`}>
           <span className="float-check" role="img" aria-label={line.done ? "已完成" : "未完成"}>{line.done ? "✓" : ""}</span>
           <span>{line.text}</span>
-        </div>) : text}
+        </div>) : <ReadOnlyNote html={card.body} />}
       {card.reminderAt && <div className="float-reminder">提醒 {new Intl.DateTimeFormat("zh-CN", {
         month: "long", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false,
       }).format(card.reminderAt)}</div>}

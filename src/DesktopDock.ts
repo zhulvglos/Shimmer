@@ -1,4 +1,5 @@
 import type { PointerEvent as ReactPointerEvent } from "react";
+import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { availableMonitors, currentMonitor, cursorPosition, getCurrentWindow, type Monitor } from "@tauri-apps/api/window";
 
@@ -10,6 +11,8 @@ const widthOfStrip = 248;
 let attach: { label: string; left: boolean } | undefined;
 let dock: Dock | undefined;
 let moving = false;
+let collapsed = false;
+let generation = 0;
 let hiding = false;
 let timeout = 0;
 let transition: Promise<void> = Promise.resolve();
@@ -106,46 +109,75 @@ function setPeek(side?: Side) {
   window.dispatchEvent(new Event("shimmer-dock-change"));
 }
 
-export async function revealDockedWindow() {
+function cancelHide() {
   window.clearTimeout(timeout);
-  const previous = dock;
-  if (!previous) return;
-  dock = undefined;
+  generation += 1;
+}
+
+export async function revealDockedWindow() {
+  cancelHide();
+  const anchor = dock;
+  if (!anchor || !collapsed) return;
+  collapsed = false;
+  hiding = true;
   transition = transition.then(async () => {
     const start = await getCurrentWindow().outerPosition();
-    await animate([start.x, start.y], previous.home);
+    await animate([start.x, start.y], anchor.home);
   }).catch(async () => {
-    await positionAttachedWindows(previous.home).catch(() => {});
+    await positionAttachedWindows(anchor.home).catch(() => {});
   }).finally(() => {
     hiding = false;
     setPeek();
+    scheduleDock(anchor.side, true);
   });
   await transition;
 }
 
-function scheduleDock(preferred: Side) {
-  window.clearTimeout(timeout);
-  timeout = window.setTimeout(() => {
-    void dockNearEdge(preferred).then(async (candidate) => {
+async function pointerInside() {
+  const win = getCurrentWindow();
+  const [cursor, origin, size] = await Promise.all([cursorPosition(), win.innerPosition(), win.innerSize()]);
+  const inRect = (x: number, y: number, width: number, height: number) =>
+    cursor.x >= x && cursor.x < x + width && cursor.y >= y && cursor.y < y + height;
+  if (inRect(origin.x, origin.y, size.width, size.height)) return true;
+  const strip = attach && await WebviewWindow.getByLabel(attach.label);
+  if (!strip || !await strip.isVisible()) return false;
+  const [edge, scale, edgeSize] = await Promise.all([strip.innerPosition(), strip.scaleFactor(), strip.innerSize()]);
+  const width = Math.round(112 * scale);
+  return inRect(attach?.left ? edge.x + edgeSize.width - width : edge.x, edge.y, width, edgeSize.height);
+}
+
+function scheduleDock(preferred: Side, returning = false) {
+  cancelHide();
+  const request = generation;
+  timeout = window.setTimeout(async () => {
+    try {
       const win = getCurrentWindow();
-      if (!candidate || !await win.isVisible() || await win.isMinimized() || moving) return;
+      const candidate = dock ?? await dockNearEdge(preferred);
+      if (!candidate || !await win.isVisible() || await win.isMinimized() || await win.isMaximized()) return;
+      if (returning && await pointerInside()) {
+        if (request === generation && dock === candidate && !moving) scheduleDock(preferred, true);
+        return;
+      }
+      if (request !== generation || moving || hiding || collapsed) return;
       dock = candidate;
+      collapsed = true;
       hiding = true;
       setPeek(candidate.side);
       transition = win.outerPosition()
         .then((start) => animate([start.x, start.y], candidate.hidden))
         .catch(async () => {
           dock = undefined;
+          collapsed = false;
           await positionAttachedWindows(candidate.home).catch(() => {});
           setPeek();
         })
         .finally(() => { hiding = false; });
-    }).catch(() => {});
+    } catch { /* A closed window can no longer dock. */ }
   }, 500);
 }
 
 export function beginWindowDrag(event: ReactPointerEvent<HTMLElement>) {
-  if (!isTauri() || event.button !== 0 || moving || hiding || dock ||
+  if (!isTauri() || event.button !== 0 || moving || hiding || collapsed ||
       (event.target as HTMLElement).closest("button, input, select, textarea, a")) return;
   const win = getCurrentWindow();
   const target = event.currentTarget;
@@ -158,7 +190,7 @@ export function beginWindowDrag(event: ReactPointerEvent<HTMLElement>) {
   let ended = false;
   let inFlight: Promise<void> = Promise.resolve();
   target.setPointerCapture(pointerId);
-  window.clearTimeout(timeout);
+  cancelHide();
   moving = true;
 
   const moveNative = async () => {
@@ -174,6 +206,7 @@ export function beginWindowDrag(event: ReactPointerEvent<HTMLElement>) {
     if (ev.pointerId !== pointerId || ended) return;
     screen = { x: ev.screenX, y: ev.screenY };
     if (!sent && Math.hypot(screen.x - screenX, screen.y - screenY) < 3) return;
+    if (!sent) dock = undefined;
     sent = true;
     if (!frame) frame = requestAnimationFrame(() => {
       inFlight = moveNative().catch(() => {}).finally(() => { frame = 0; });
@@ -196,6 +229,7 @@ export function beginWindowDrag(event: ReactPointerEvent<HTMLElement>) {
         const dy = ev.screenY - screenY;
         scheduleDock(-dy > Math.abs(dx) ? "top" : dx < 0 ? "left" : "right");
       }
+      if (dock && !collapsed) scheduleDock(dock.side, true);
       window.dispatchEvent(new Event("shimmer-drag-end"));
     });
   };

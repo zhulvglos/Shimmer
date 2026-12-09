@@ -236,7 +236,29 @@ function Verify-ScreenDock($Window, $Side) {
     Write-Host ("Expected restored position ({0}, {1}), observed ({2}, {3})" -f $expectedX, $expectedY, $bounds.Left, $bounds.Top)
     throw
   }
-  Write-Host "The $Side edge preserved a dwell period, left a visible handle, and restored on hover."
+  $outsideX = [int]($area.Left + $area.Width / 2)
+  $outsideY = [int]($area.Top + $area.Height / 2)
+  if ($Side -eq 'left') { $outsideX = $area.Right - 32 }
+  if ($Side -eq 'right') { $outsideX = $area.Left + 32 }
+  if ($Side -eq 'top') { $outsideX = if ($expectedX -gt $area.Left + 32) { $area.Left + 16 } else { $area.Right - 16 } }
+  $null = [ShimmerMouse]::SetCursorPos($outsideX, $outsideY)
+  $null = Wait-For "$Side automatic second hide" {
+    $bounds = Client-Bounds $Window
+    $remaining = switch ($Side) {
+      'left' { $bounds.Right - $area.Left }
+      'right' { $area.Right - $bounds.Left }
+      'top' { $bounds.Bottom - $area.Top }
+    }
+    $remaining -ge 7 -and $remaining -le 20
+  }
+  $null = [ShimmerMouse]::SetCursorPos($peekX, $peekY)
+  Start-Sleep -Milliseconds 80
+  $null = [ShimmerMouse]::SetCursorPos(($peekX + [int]($Side -eq 'top')), ($peekY + [int]($Side -ne 'top')))
+  $null = Wait-For "$Side second hover recovery" {
+    $bounds = Client-Bounds $Window
+    [Math]::Abs($bounds.Left - $expectedX) -le 16 -and [Math]::Abs($bounds.Top - $expectedY) -le 16
+  }
+  Write-Host "The $Side edge hid again after pointer exit and reopened on the second hover."
 }
 
 $app = Join-Path $env:ProgramFiles '闪念\shimmer.exe'
@@ -252,7 +274,15 @@ try {
   }
   Click $main "数据存本地*"
   Click $main "新建数据文件夹*"
+  $workspaceRoot = Join-Path $env:RUNNER_TEMP "shimmer-account"
+  Click $main "选择存储位置"
+  [System.Windows.Forms.SendKeys]::SendWait("^a")
+  [System.Windows.Forms.SendKeys]::SendWait($workspaceRoot)
   Click $main "开始使用"
+  $manifest = Wait-For "local account data file" {
+    Get-ChildItem -LiteralPath $workspaceRoot -Filter shimmer.json -Recurse -File -ErrorAction SilentlyContinue |
+      Select-Object -First 1
+  }
   Type-Text $main "便签标题" "Shimmer Windows memo"
   Type-Text $main "清单第 1 行" "Restart proof"
   Click $main "收起卡片"
@@ -289,6 +319,14 @@ try {
   Click $main "新建笔记"
   Type-Text $main "笔记标题" "Shimmer Windows note"
   Type-Text $main "笔记正文" "A note survives a restart"
+  $clipboardImage = [System.Drawing.Bitmap]::FromFile((Join-Path $env:RUNNER_TEMP 'windows-edge.png'))
+  try {
+    [System.Windows.Forms.Clipboard]::SetImage($clipboardImage)
+    [System.Windows.Forms.SendKeys]::SendWait("^v")
+    $null = Wait-For "clipboard image persisted in selected folder" {
+      (Get-Content -LiteralPath $manifest.FullName -Raw) -match 'data:image/png;base64,'
+    }
+  } finally { $clipboardImage.Dispose() }
   Click $main "收起卡片"
 } finally {
   if (!$process.HasExited) {

@@ -26,8 +26,11 @@
     "core:tray:default",
     "core:image:allow-from-path",
     "core:path:allow-resolve",
+    "core:path:allow-resolve-directory",
     "autostart:default",
     "dialog:allow-open",
+    "dialog:allow-save",
+    "dialog:allow-message",
     "sql:default"
   ],
   "windows": [

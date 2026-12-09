@@ -939,3 +939,40 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .settings-body .engine-actions { gap: 6px; margin-top: 9px; }
 .settings-body .engine-actions .btn-ghost:not(:disabled) { border-color: var(--accent); background: var(--surface); color: var(--accent); font-weight: 700; }
 .settings-body .engine-actions .btn-primary { border-color: var(--accent); background: var(--accent); color: white; font-weight: 700; }
+
+.note-image-chip {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+  gap: 6px;
+  max-width: 100%;
+  padding: 1px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--tint);
+  color: var(--text);
+  user-select: none;
+}
+.note-image-chip img { width: 14px; height: 14px; border-radius: 2px; object-fit: cover; }
+.note-image-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.note-image-preview {
+  position: fixed;
+  z-index: 1000;
+  width: min(264px, calc(100vw - 16px));
+  padding: 5px;
+  border-radius: 10px;
+  background: #fffaf4;
+  color: #655c52;
+  box-shadow: 0 5px 20px #0004;
+  pointer-events: none;
+}
+.note-image-preview img {
+  display: block;
+  width: 100%;
+  height: min(194px, calc(100vh - 45px));
+  border-radius: 6px;
+  object-fit: contain;
+  background: #f2ede6;
+}
+.note-image-preview small { display: block; margin: 4px 2px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.float-note-content p { margin: 0 0 .4em; }

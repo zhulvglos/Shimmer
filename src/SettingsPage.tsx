@@ -124,6 +124,9 @@ export function SettingsPage({
   recFolder,
   onRecFolder,
   showToast,
+  backupBusy,
+  onBackup,
+  onRestore,
 }: {
   theme: string;
   onTheme: (id: string) => void;
@@ -148,6 +151,9 @@ export function SettingsPage({
   recFolder: string;
   onRecFolder: (v: string) => void;
   showToast: (text: string, ms?: number) => void;
+  backupBusy: boolean;
+  onBackup: () => void;
+  onRestore: () => void;
 }) {
   const [expanded, setExpanded] = useState<string[]>([]);
   const [capturing, setCapturing] = useState<string | null>(null);
@@ -330,6 +336,7 @@ export function SettingsPage({
               onClick={() => showToast("没有内容可以导出")}>{scope}</button>)}
           </div>
           <p className="engine-note">一起导出合成一个文件。</p>
+          <button type="button" className="btn-ghost import-pick" disabled={backupBusy} onClick={onBackup}>备份完整数据</button>
         </SetRow>
 
         <SetRow
@@ -381,6 +388,7 @@ export function SettingsPage({
           >
             确认合并导入
           </button>
+          <button type="button" className="btn-ghost import-pick" disabled={backupBusy} onClick={onRestore}>从备份恢复</button>
         </SetRow>
 
         <SetRow

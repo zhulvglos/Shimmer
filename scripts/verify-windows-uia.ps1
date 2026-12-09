@@ -468,27 +468,49 @@ try {
   }
 }
 
-# Register through the installed app using a persisted reminder, then let Windows
-# deliver it after every Shimmer process has exited.
+# Exercise real Windows notifications with the app foregrounded, minimized,
+# and completely exited. Each phase receives a separately identifiable toast.
+function Wait-ForToast($Manager, $Title, $TimeoutSeconds) {
+  $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+  do {
+    $toast = $Manager::History.GetHistory("com.shimmer.app") | Where-Object { $_.Content.GetXml().Contains($Title) }
+    if ($toast) { return $toast }
+    Start-Sleep -Milliseconds 450
+  } until ((Get-Date) -gt $deadline)
+  throw "Windows notification history did not contain '$Title'."
+}
+
 $account = Get-Content -LiteralPath $manifest.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
-$notificationTitle = "Shimmer Windows reminder $([Guid]::NewGuid().ToString('N').Substring(0, 8))"
-$reminderCard = $account.cards | Where-Object { $_.title -eq "Shimmer Windows memo" } | Select-Object -First 1
-$reminderCard.title = $notificationTitle
-$reminderCard | Add-Member -NotePropertyName reminderAt -NotePropertyValue ([DateTimeOffset]::UtcNow.AddSeconds(35).ToUnixTimeMilliseconds()) -Force
+$prefix = "Shimmer reminder $([Guid]::NewGuid().ToString('N').Substring(0, 8))"
+$now = [DateTimeOffset]::UtcNow
+$scheduledTests = @(
+  @{ name = "foreground"; seconds = 20 },
+  @{ name = "background"; seconds = 40 },
+  @{ name = "exited"; seconds = 65 }
+)
+foreach ($spec in $scheduledTests) {
+  $due = $now.AddSeconds($spec.seconds).ToUnixTimeMilliseconds()
+  $account.cards += [pscustomobject]@{
+    id = [Guid]::NewGuid().ToString(); title = "$prefix $($spec.name)"; kind = "memos"
+    reminderAt = $due; createdAt = $now.ToUnixTimeMilliseconds(); updatedAt = $now.ToUnixTimeMilliseconds()
+    lines = @(); body = ""; tags = @()
+  }
+}
 [System.IO.File]::WriteAllText($manifest.FullName, ($account | ConvertTo-Json -Depth 30))
 $manager = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType=WindowsRuntime]
 $notifier = $manager::CreateToastNotifier("com.shimmer.app")
+Write-Host "Windows notification setting for Shimmer: $($notifier.Setting)"
 $process = Start-Process -FilePath $app -PassThru
 try {
   $main = Window-Of $process "闪念 Shimmer"
   $null = Wait-For "Windows native reminder registration" {
-    $notifier.GetScheduledToastNotifications() | Where-Object { $_.Content.GetXml().Contains($notificationTitle) }
+    @($notifier.GetScheduledToastNotifications() | Where-Object { $_.Content.GetXml().Contains($prefix) }).Count -eq 3
   }
+  $null = Wait-ForToast $manager "$prefix foreground" 30
+  Write-Host "Windows delivered a scheduled toast with Shimmer in the foreground."
   Click $main "最小化"
-  $null = Wait-For "reminder retained while Shimmer is minimized" {
-    $notifier.GetScheduledToastNotifications() | Where-Object { $_.Content.GetXml().Contains($notificationTitle) }
-  }
-  Write-Host "Windows kept the scheduled reminder when Shimmer moved to the background."
+  $null = Wait-ForToast $manager "$prefix background" 30
+  Write-Host "Windows delivered a scheduled toast with Shimmer minimized."
 } finally {
   if (!$process.HasExited) {
     $null = $process.CloseMainWindow()
@@ -496,12 +518,7 @@ try {
   }
 }
 $null = Wait-For "reminder retained after Shimmer exited" {
-  $notifier.GetScheduledToastNotifications() | Where-Object { $_.Content.GetXml().Contains($notificationTitle) }
+  $notifier.GetScheduledToastNotifications() | Where-Object { $_.Content.GetXml().Contains("$prefix exited") }
 }
-$deadline = (Get-Date).AddSeconds(65)
-do {
-  Start-Sleep -Milliseconds 400
-  $delivered = $manager::History.GetHistory("com.shimmer.app") | Where-Object { $_.Content.GetXml().Contains($notificationTitle) }
-} until ($delivered -or (Get-Date) -gt $deadline)
-if (!$delivered) { throw "Windows notification history did not contain the scheduled toast after Shimmer exited." }
-Write-Host "Windows delivered the scheduled toast after Shimmer exited."
+$null = Wait-ForToast $manager "$prefix exited" 40
+Write-Host "Windows delivered a scheduled toast after Shimmer exited."

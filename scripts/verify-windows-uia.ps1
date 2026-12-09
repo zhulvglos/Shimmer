@@ -346,6 +346,47 @@ function Verify-ScreenDock($Window, $Side) {
   Write-Host "The $Side edge hid again after pointer exit and reopened on the second hover."
 }
 
+function Verify-WorkspaceTransitions($main, $process, $Title) {
+  $mainHandle = [IntPtr]$main.Current.NativeWindowHandle
+  if ([ShimmerMouse]::FindProductWindow($process.Id, "闪念贴边条") -ne [IntPtr]::Zero) {
+    throw "The strip is a separate top-level window."
+  }
+  Move-ToInterior $main ([System.Windows.Forms.Screen]::FromHandle($mainHandle).WorkingArea)
+  Write-Host ("Enable system window animations: " + [ShimmerMouse]::EnableWindowAnimations())
+  Click-ForTransition (Element $main "最大化") "maximize"
+  $null = Wait-For "main maximized" { [ShimmerMouse]::IsZoomed($mainHandle) }
+  $null = Element $main "打开贴边卡片 $Title"
+  Save-Screenshot $main 'windows-maximized-strip'
+  Click-ForTransition (Element $main "还原") "restore-maximized"
+  $null = Wait-For "main restored" { ![ShimmerMouse]::IsZoomed($mainHandle) }
+  $null = Element $main "打开贴边卡片 $Title"
+  $taskbarHandle = [ShimmerMouse]::FindWindow("Shell_TrayWnd", $null)
+  $taskbar = [Windows.Automation.AutomationElement]::FromHandle($taskbarHandle)
+  $taskButton = Wait-For "Shimmer taskbar button" {
+    $taskbar.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition) |
+      Where-Object { $_.Current.Name -match '闪念' -and $_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and !$_.Current.IsOffscreen } |
+      Select-Object -First 1
+  }
+  $panelBefore = Client-Bounds $main
+  $stripBefore = (Element $main "打开贴边卡片 $Title").Current.BoundingRectangle
+  $leftBefore = $stripBefore.Right -le ($panelBefore.Left + 4)
+  Click-ForTransition $taskButton "taskbar-minimize"
+  $null = Wait-For "workspace minimized" { [ShimmerMouse]::IsIconic($mainHandle) }
+  Click-ForTransition $taskButton "taskbar-restore"
+  $null = Wait-For "workspace restored" { ![ShimmerMouse]::IsIconic($mainHandle) }
+  $panelAfter = Client-Bounds $main
+  $stripAfter = (Element $main "打开贴边卡片 $Title").Current.BoundingRectangle
+  if (($stripAfter.Right -le ($panelAfter.Left + 4)) -ne $leftBefore) {
+    throw "The strip switched sides on taskbar restore."
+  }
+  Click-ForTransition (Element $main "最小化") "titlebar-minimize"
+  $null = Wait-For "titlebar minimized" { [ShimmerMouse]::IsIconic($mainHandle) }
+  Click-ForTransition $taskButton "titlebar-restore"
+  $null = Wait-For "titlebar restored" { ![ShimmerMouse]::IsIconic($mainHandle) }
+  $null = Element $main "打开贴边卡片 $Title"
+  Write-Host "The strip stayed on its side during taskbar restore and shared the main window across both minimize controls, maximize and restore."
+}
+
 $app = Join-Path $env:ProgramFiles '闪念\shimmer.exe'
 $captureArgs = '--force-renderer-accessibility --remote-debugging-port=19346 --use-fake-device-for-media-stream --use-fake-ui-for-media-stream'
 $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = $captureArgs
@@ -420,6 +461,13 @@ try {
   }
   Type-Text $main "便签标题" "Shimmer Windows memo"
   Type-Text $main "清单第 1 行" "Restart proof"
+  if ($env:SHIMMER_VERIFY_TRANSITIONS_ONLY -eq '1') {
+    Click $main "贴边"
+    $null = Element $main "打开贴边卡片 Shimmer Windows memo"
+    Verify-WorkspaceTransitions $main $process "Shimmer Windows memo"
+    Stop-Process -Id $fixture.Id -ErrorAction SilentlyContinue
+    return
+  }
   Click $main "收起卡片"
   Click $main "导出便签"
   $savePath = Join-Path $env:RUNNER_TEMP "shimmer-selected.md"
@@ -713,44 +761,8 @@ try {
     $memo -and !$memo.pinned
   }
   Write-Host "The edge strip removed a pin through its hover close control."
+  Verify-WorkspaceTransitions $main $process "Shimmer Windows note"
   $mainHandle = [IntPtr]$main.Current.NativeWindowHandle
-  if ([ShimmerMouse]::FindProductWindow($process.Id, "闪念贴边条") -ne [IntPtr]::Zero) {
-    throw "The strip is a separate top-level window."
-  }
-  Move-ToInterior $main ([System.Windows.Forms.Screen]::FromHandle($mainHandle).WorkingArea)
-  Write-Host ("Enable system window animations: " + [ShimmerMouse]::EnableWindowAnimations())
-  Click-ForTransition (Element $main "最大化") "maximize"
-  $null = Wait-For "main maximized" { [ShimmerMouse]::IsZoomed($mainHandle) }
-  $null = Element $main "打开贴边卡片 Shimmer Windows note"
-  Save-Screenshot $main 'windows-maximized-strip'
-  Click-ForTransition (Element $main "还原") "restore-maximized"
-  $null = Wait-For "main restored" { ![ShimmerMouse]::IsZoomed($mainHandle) }
-  $null = Element $main "打开贴边卡片 Shimmer Windows note"
-  $taskbarHandle = [ShimmerMouse]::FindWindow("Shell_TrayWnd", $null)
-  $taskbar = [Windows.Automation.AutomationElement]::FromHandle($taskbarHandle)
-  $taskButton = Wait-For "Shimmer taskbar button" {
-    $taskbar.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition) |
-      Where-Object { $_.Current.Name -match '闪念' -and $_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and !$_.Current.IsOffscreen } |
-      Select-Object -First 1
-  }
-  $panelBefore = Client-Bounds $main
-  $stripBefore = (Element $main "打开贴边卡片 Shimmer Windows note").Current.BoundingRectangle
-  $leftBefore = $stripBefore.Right -le ($panelBefore.Left + 4)
-  Click-ForTransition $taskButton "taskbar-minimize"
-  $null = Wait-For "workspace minimized" { [ShimmerMouse]::IsIconic($mainHandle) }
-  Click-ForTransition $taskButton "taskbar-restore"
-  $null = Wait-For "workspace restored" { ![ShimmerMouse]::IsIconic($mainHandle) }
-  $panelAfter = Client-Bounds $main
-  $stripAfter = (Element $main "打开贴边卡片 Shimmer Windows note").Current.BoundingRectangle
-  if (($stripAfter.Right -le ($panelAfter.Left + 4)) -ne $leftBefore) {
-    throw "The strip switched sides on taskbar restore."
-  }
-  Click-ForTransition (Element $main "最小化") "titlebar-minimize"
-  $null = Wait-For "titlebar minimized" { [ShimmerMouse]::IsIconic($mainHandle) }
-  Click-ForTransition $taskButton "titlebar-restore"
-  $null = Wait-For "titlebar restored" { ![ShimmerMouse]::IsIconic($mainHandle) }
-  $null = Element $main "打开贴边卡片 Shimmer Windows note"
-  Write-Host "The strip stayed on its side during taskbar restore and shared the main window across both minimize controls, maximize and restore."
   $closeToTray = Element $main "最小化到托盘"
   try {
     # Invoke the app button directly because the CI console can cover the restored window.

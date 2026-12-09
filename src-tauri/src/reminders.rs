@@ -20,16 +20,27 @@ pub async fn sync_windows_reminders(
     #[cfg(windows)]
     {
         let app_id = window.app_handle().config().identifier.clone();
-        tauri::async_runtime::spawn_blocking(move || sync(&app_id, &scope, reminders))
-            .await
-            .map_err(|error| error.to_string())?
-            .map_err(|error| error.to_string())
+        tauri::async_runtime::spawn_blocking(move || {
+            register_app(&app_id).map_err(|error| error.to_string())?;
+            sync(&app_id, &scope, reminders).map_err(|error| error.to_string())
+        })
+        .await
+        .map_err(|error| error.to_string())?
     }
     #[cfg(not(windows))]
     {
         let _ = (scope, reminders);
         Ok(())
     }
+}
+
+#[cfg(windows)]
+fn register_app(app_id: &str) -> std::io::Result<()> {
+    use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+    let current_user = RegKey::predef(HKEY_CURRENT_USER);
+    let (app, _) = current_user.create_subkey(format!(r"Software\Classes\AppUserModelId\{app_id}"))?;
+    app.set_value("DisplayName", &"闪念")?;
+    Ok(())
 }
 
 #[cfg(windows)]

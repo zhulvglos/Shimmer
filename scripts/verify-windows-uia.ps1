@@ -216,6 +216,7 @@ function Verify-ScreenDock($Window, $Side) {
     'top' { $arrived.Bottom - $area.Top }
   }
   if ($onScreen -lt 100) { throw "$Side hid immediately, before the dwell timer" }
+  try {
   $null = Wait-For "$Side dock" {
     $bounds = Client-Bounds $Window
     $remaining = switch ($Side) {
@@ -224,6 +225,11 @@ function Verify-ScreenDock($Window, $Side) {
       'top' { $bounds.Bottom - $area.Top }
     }
     $remaining -ge 7 -and $remaining -le 20
+  }
+  } catch {
+    $end = Client-Bounds $Window
+    Write-Host ("Dock {0}: arrived {1},{2}; observed {3},{4}" -f $Side,$arrived.Left,$arrived.Top,$end.Left,$end.Top)
+    throw
   }
   $peek = Client-Bounds $Window
   $peekX = [int](($peek.Left + $peek.Right) / 2)
@@ -560,10 +566,13 @@ foreach ($spec in $scheduledTests) {
   }
 }
 [System.IO.File]::WriteAllText($manifest.FullName, ($account | ConvertTo-Json -Depth 30))
-Write-Host "Windows notification setting for Shimmer: $((Read-Notifications 'scheduled').setting)"
 $process = Start-Process -FilePath $app -PassThru
 try {
   $main = Window-Of $process "闪念 Shimmer"
+  $null = Wait-For "Shimmer Windows notification identity" {
+    Test-Path 'HKCU:\Software\Classes\AppUserModelId\com.shimmer.app'
+  }
+  Write-Host "Windows notification setting for Shimmer: $((Read-Notifications 'scheduled').setting)"
   $null = Wait-For "Windows native reminder registration" {
     @((Read-Notifications 'scheduled').entries | Where-Object { $_.Contains($prefix) }).Count -eq 3
   }

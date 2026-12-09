@@ -62,7 +62,7 @@ fn position_windows(
     use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         BeginDeferWindowPos, DeferWindowPos, EndDeferWindowPos, GetClientRect, GetWindowRect,
-        SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SWP_NOOWNERZORDER,
+        IsWindowVisible, ShowWindow, SW_HIDE, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SWP_NOOWNERZORDER,
     };
     let last_error = || std::io::Error::last_os_error().to_string();
     let main_handle = main.hwnd().map_err(|error| error.to_string())?.0;
@@ -101,6 +101,11 @@ fn position_windows(
         } else {
             None
         };
+        if let Some(handle) = edge_handle {
+            if hide_edge && IsWindowVisible(handle) != 0 {
+                ShowWindow(handle, SW_HIDE);
+            }
+        }
         let mut batch = BeginDeferWindowPos(2);
         let flags = SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER;
         if !batch.is_null() && position.is_some() {
@@ -108,7 +113,7 @@ fn position_windows(
         }
         if let Some((handle, x, y)) = strip {
             if !batch.is_null() {
-                batch = DeferWindowPos(batch, handle, null_mut(), x, y, 0, 0, flags | if hide_edge { SWP_HIDEWINDOW } else { 0 });
+                batch = DeferWindowPos(batch, handle, null_mut(), x, y, 0, 0, flags);
             }
         }
         if batch.is_null() || EndDeferWindowPos(batch) == 0 {

@@ -573,8 +573,21 @@ function Wait-ForToast($Title, $TimeoutSeconds) {
 }
 
 function Observe-Toast($Title, $Due) {
-  $deadline = [DateTimeOffset]::FromUnixTimeMilliseconds($Due).AddSeconds(8)
+  $deliveryTime = [DateTimeOffset]::FromUnixTimeMilliseconds($Due)
+  $deadline = $deliveryTime.AddSeconds(8)
+  $captured = $false
   do {
+    if (!$captured -and [DateTimeOffset]::UtcNow -ge $deliveryTime.AddMilliseconds(650)) {
+      $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+      $shot = [System.Drawing.Bitmap]::new($bounds.Width, $bounds.Height)
+      $gr = [System.Drawing.Graphics]::FromImage($shot)
+      try {
+        $gr.CopyFromScreen($bounds.Left, $bounds.Top, 0, 0, $bounds.Size)
+        $phase = ($Title -split ' ')[-1]
+        $shot.Save((Join-Path $env:RUNNER_TEMP "windows-reminder-$phase.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+      } finally { $gr.Dispose(); $shot.Dispose() }
+      $captured = $true
+    }
     if ((Read-Notifications 'history').entries | Where-Object { $_.Contains($Title) }) {
       Write-Host "Windows notification history recorded '$Title'."
       return $true

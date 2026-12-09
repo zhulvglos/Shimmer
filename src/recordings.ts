@@ -146,8 +146,9 @@ export function useRecording(folder: string | null, output: string, mic: string,
     busy.current = true;
     let stream: MediaStream | undefined;
     try {
-      const mimeType = "audio/webm;codecs=opus";
-      if (!MediaRecorder.isTypeSupported(mimeType)) { notice("此设备暂不支持 WebM 录音"); return; }
+      if (!navigator.mediaDevices?.getUserMedia) { notice("当前 WebView 无法访问麦克风，请更新 WebView2"); return; }
+      const mimeType = ["audio/webm;codecs=opus", "audio/webm"].find((mime) => MediaRecorder.isTypeSupported(mime));
+      if (!mimeType) { notice("此设备暂不支持 WebM 录音"); return; }
       stream = await navigator.mediaDevices.getUserMedia({
         audio: !mic || mic === "default" || mic === "mic-array" ? true : { deviceId: { exact: mic } },
       });
@@ -161,9 +162,13 @@ export function useRecording(folder: string | null, output: string, mic: string,
       setElapsed(0);
       setPhase("recording");
       window.dispatchEvent(new Event("shimmer-microphones"));
-    } catch {
+    } catch (error) {
       stream?.getTracks().forEach((track) => track.stop());
-      notice("无法打开麦克风，请检查设备和 Windows 麦克风权限");
+      const name = error instanceof DOMException ? error.name : "";
+      if (name === "NotAllowedError" || name === "SecurityError") notice("麦克风访问被拒绝，请在 Windows 设置允许桌面应用访问麦克风");
+      else if (name === "NotFoundError" || name === "OverconstrainedError") notice("找不到所选麦克风，请连接麦克风或切换为系统默认");
+      else if (name === "NotReadableError") notice("麦克风暂时无法读取，请检查设备是否被占用");
+      else notice("无法启动录音，请检查麦克风和 WebView2");
     } finally { busy.current = false; }
   };
 

@@ -41,9 +41,9 @@ export function WorkspaceFrame({ children, cards, jump, unpin }: {
     };
     const orientation = async () => {
       try {
-        const [position, monitor] = await Promise.all([win.innerPosition(), currentMonitor()]);
+        const [position, monitor, minimized] = await Promise.all([win.innerPosition(), currentMonitor(), win.isMinimized()]);
         const rect = node.querySelector(".app-shell")?.getBoundingClientRect();
-        if (done || !monitor || !rect) return;
+        if (done || minimized || !monitor || !rect) return;
         const area = monitor.workArea;
         const leftSpace = position.x + rect.left * monitor.scaleFactor - area.position.x;
         const rightSpace = area.position.x + area.size.width - position.x - rect.right * monitor.scaleFactor;
@@ -62,7 +62,7 @@ export function WorkspaceFrame({ children, cards, jump, unpin }: {
     window.addEventListener("resize", shape);
     window.addEventListener("shimmer-dock-change", shape);
     window.addEventListener("shimmer-drag-end", orientation);
-    const listeners = [win.onMoved(orientation), win.onScaleChanged(() => { void orientation(); shape(); })];
+    const resizeListener = win.onScaleChanged(() => { void orientation(); shape(); });
     shape();
     void orientation();
     return () => {
@@ -73,7 +73,7 @@ export function WorkspaceFrame({ children, cards, jump, unpin }: {
       window.removeEventListener("resize", shape);
       window.removeEventListener("shimmer-dock-change", shape);
       window.removeEventListener("shimmer-drag-end", orientation);
-      for (const handle of listeners) void handle.then((unlisten) => unlisten()).catch(() => {});
+      void resizeListener.then((unlisten) => unlisten()).catch(() => {});
     };
   }, [unified, left, pins]);
 

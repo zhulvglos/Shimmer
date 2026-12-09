@@ -538,9 +538,20 @@ try {
   $null = [ShimmerMouse]::ShowWindow($mainHandle, 9)
   $null = Wait-For "attached strip restored with its owner" { [ShimmerMouse]::IsWindowVisible($edgeHandle) }
   Write-Host "The attached strip minimized and restored with the main Windows window."
-  Click $main "最小化到托盘"
-  $null = Wait-For "main window and attached strip simultaneously hidden to tray" {
-    ![ShimmerMouse]::IsWindowVisible($mainHandle) -and ![ShimmerMouse]::IsWindowVisible($edgeHandle)
+  # Allow WebView2 to process the native restore before sending pointer input.
+  Start-Sleep -Milliseconds 850
+  $closeToTray = Element $main "最小化到托盘"
+  try {
+    Save-Screenshot $main 'windows-before-tray'
+    Click-Node $closeToTray
+    $null = Wait-For "main window and attached strip simultaneously hidden to tray" {
+      ![ShimmerMouse]::IsWindowVisible($mainHandle) -and ![ShimmerMouse]::IsWindowVisible($edgeHandle)
+    } 6
+  } catch {
+    Write-Host ("Tray visibility after close click: main={0}, strip={1}" -f
+      [ShimmerMouse]::IsWindowVisible($mainHandle), [ShimmerMouse]::IsWindowVisible($edgeHandle))
+    Save-Screenshot $main 'windows-tray-failure'
+    throw
   }
   Write-Host "Hiding the main window to the tray also hid its strip."
   Write-Host "The installed app opened independent edge and floating windows and recovered saved cards after restart."

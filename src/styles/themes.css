@@ -982,7 +982,10 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .float-note-content p { margin: 0 0 .4em; }
 
 .rec-discard-overlay { align-items: flex-start; padding-top: 102px; }
-.rec-discard { width: calc(100% - 22px); }
+.rec-discard { width: calc(100% - 22px); text-align: left; }
+.rec-discard .confirm-title { margin-bottom: 6px; }
+.rec-discard .confirm-text { margin: 6px 0 2px; }
+.rec-discard .btn-ghost { font-weight: 700; }
 .rec-discard .modal-actions { display: grid; grid-template-columns: 1fr 1fr; }
 .rec-discard .btn-danger { background: var(--danger-bg, #a73d32); color: white; border: 0; border-radius: 7px; font-weight: 700; }
 .stable-card-meta { height: 34px; }

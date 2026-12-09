@@ -92,11 +92,11 @@ function Type-Text($Window, $Name, $Text) {
   Start-Sleep -Milliseconds 200
 }
 
-function Window-Of($Process, $Title) {
+function Window-Of($Process, $Title, $TimeoutSeconds = 15) {
   return Wait-For $Title {
     $handle = [ShimmerMouse]::FindProductWindow($Process.Id, $Title)
     if ($handle -ne [IntPtr]::Zero) { [Windows.Automation.AutomationElement]::FromHandle($handle) }
-  }
+  } $TimeoutSeconds
 }
 
 function Save-Screenshot($Window, $Name) {
@@ -304,12 +304,7 @@ $interfaceError = $null
 try {
 $process = Start-Process -FilePath $app -PassThru
 try {
-  $main = Wait-For "Shimmer main window" {
-    $process.Refresh()
-    if ($process.MainWindowHandle -ne 0) {
-      [Windows.Automation.AutomationElement]::FromHandle($process.MainWindowHandle)
-    }
-  }
+  $main = Window-Of $process "闪念 Shimmer" 60
   if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') {
     Write-Host "Allowing extra time for the emulated WebView2 welcome screen."
     try {

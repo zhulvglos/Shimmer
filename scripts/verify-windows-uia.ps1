@@ -593,6 +593,38 @@ try {
   } catch {
     if (Test-Path $env:SHIMMER_REMINDER_TEST_LOG) { Get-Content $env:SHIMMER_REMINDER_TEST_LOG | Write-Host }
     dotnet $script:notificationProbeDll control | Write-Host
+    if (Get-Command cargo -ErrorAction SilentlyContinue) {
+      $nativeRoot = Join-Path $env:RUNNER_TEMP 'shimmer-rust-notification-probe'
+      $null = New-Item -ItemType Directory -Path (Join-Path $nativeRoot 'src') -Force
+@'
+[package]
+name = "shimmer-notification-probe"
+version = "0.1.0"
+edition = "2021"
+[dependencies]
+windows = { version = "0.61", features = ["Foundation", "Foundation_Collections", "Data_Xml_Dom", "UI_Notifications", "Win32_System_WinRT"] }
+winreg = "0.55"
+'@ | Set-Content (Join-Path $nativeRoot 'Cargo.toml')
+      $implementation = Get-Content 'src-tauri/src/reminders.rs' -Raw -Encoding UTF8
+      $implementation = $implementation.Substring($implementation.IndexOf('fn register_app'))
+@'
+struct Reminder {
+    id: String,
+    title: String,
+    at: i64,
+}
+fn main() {
+    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64 + 60_000;
+    let sample = Reminder { at, id: "sample".into(), title: "Shimmer Rust scheduling control".into() };
+    let result = register_app("com.shimmer.app").map_err(|e| e.to_string())
+        .and_then(|()| sync("com.shimmer.app", "ci-rust-control", vec![sample]));
+    println!("Rust scheduling control: {:?}", result);
+}
+'@ + [Environment]::NewLine + $implementation | Set-Content (Join-Path $nativeRoot 'src\main.rs') -Encoding UTF8
+      cargo run --offline --manifest-path (Join-Path $nativeRoot 'Cargo.toml')
+      if ($LASTEXITCODE -ne 0) { cargo run --manifest-path (Join-Path $nativeRoot 'Cargo.toml') }
+      Write-Host ("Native queue after Rust control: " + ((Read-Notifications 'scheduled').entries -join ', '))
+    }
     Click $main "便签"
     $screen = $main.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition) |
       Where-Object { $_.Current.Name -like "*$prefix*" -or $_.Current.Name -like "*Windows*提醒*" } |

@@ -26,11 +26,17 @@ public static class ShimmerMouse {
     return match;
   }
   [DllImport("user32.dll")] public static extern bool ShowWindow(System.IntPtr window, int command);
+  [DllImport("user32.dll")] public static extern bool BringWindowToTop(System.IntPtr window);
+  [DllImport("user32.dll")] private static extern System.IntPtr WindowFromPoint(Point point);
+  [DllImport("user32.dll")] private static extern System.IntPtr GetAncestor(System.IntPtr window, uint flags);
   [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint x, uint y, uint data, System.UIntPtr extraInfo);
   [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
   [StructLayout(LayoutKind.Sequential)] private struct Point { public int X, Y; }
   [DllImport("user32.dll")] private static extern bool GetClientRect(System.IntPtr window, out Rect rect);
   [DllImport("user32.dll")] private static extern bool ClientToScreen(System.IntPtr window, ref Point point);
+  public static System.IntPtr RootAt(int x, int y) {
+    return GetAncestor(WindowFromPoint(new Point { X = x, Y = y }), 2);
+  }
   public static Rect ClientBounds(System.IntPtr window) {
     Rect rect;
     var point = new Point();
@@ -538,10 +544,14 @@ try {
   $null = [ShimmerMouse]::ShowWindow($mainHandle, 9)
   $null = Wait-For "attached strip restored with its owner" { [ShimmerMouse]::IsWindowVisible($edgeHandle) }
   Write-Host "The attached strip minimized and restored with the main Windows window."
-  # Allow WebView2 to process the native restore before sending pointer input.
-  Start-Sleep -Milliseconds 850
   $closeToTray = Element $main "最小化到托盘"
   try {
+    # ShowWindow restores the window without reliably raising it over the CI console.
+    $null = [ShimmerMouse]::BringWindowToTop($mainHandle)
+    $null = Wait-For "Shimmer titlebar unobstructed" {
+      $rect = $closeToTray.Current.BoundingRectangle
+      [ShimmerMouse]::RootAt([int]($rect.Left + $rect.Width / 2), [int]($rect.Top + $rect.Height / 2)) -eq $mainHandle
+    } 6
     Save-Screenshot $main 'windows-before-tray'
     Click-Node $closeToTray
     $null = Wait-For "main window and attached strip simultaneously hidden to tray" {

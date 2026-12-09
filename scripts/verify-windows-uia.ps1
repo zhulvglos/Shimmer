@@ -733,12 +733,24 @@ try {
       Where-Object { $_.Current.Name -match '闪念' -and $_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and !$_.Current.IsOffscreen } |
       Select-Object -First 1
   }
+  $panelBefore = Client-Bounds $main
+  $stripBefore = (Element $main "打开贴边卡片 Shimmer Windows note").Current.BoundingRectangle
+  $leftBefore = $stripBefore.Right -le ($panelBefore.Left + 4)
   Click-ForTransition $taskButton "taskbar-minimize"
   $null = Wait-For "workspace minimized" { [ShimmerMouse]::IsIconic($mainHandle) }
   Click-ForTransition $taskButton "taskbar-restore"
   $null = Wait-For "workspace restored" { ![ShimmerMouse]::IsIconic($mainHandle) }
+  $panelAfter = Client-Bounds $main
+  $stripAfter = (Element $main "打开贴边卡片 Shimmer Windows note").Current.BoundingRectangle
+  if (($stripAfter.Right -le ($panelAfter.Left + 4)) -ne $leftBefore) {
+    throw "The strip switched sides on taskbar restore."
+  }
+  Click-ForTransition (Element $main "最小化") "titlebar-minimize"
+  $null = Wait-For "titlebar minimized" { [ShimmerMouse]::IsIconic($mainHandle) }
+  Click-ForTransition $taskButton "titlebar-restore"
+  $null = Wait-For "titlebar restored" { ![ShimmerMouse]::IsIconic($mainHandle) }
   $null = Element $main "打开贴边卡片 Shimmer Windows note"
-  Write-Host "The strip shared the main window across maximize, minimize and restore."
+  Write-Host "The strip stayed on its side during taskbar restore and shared the main window across both minimize controls, maximize and restore."
   $closeToTray = Element $main "最小化到托盘"
   try {
     # Invoke the app button directly because the CI console can cover the restored window.

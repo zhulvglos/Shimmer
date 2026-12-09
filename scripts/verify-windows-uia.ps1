@@ -333,14 +333,30 @@ try {
   Click $main "新建笔记"
   Type-Text $main "笔记标题" "Shimmer Windows note"
   Type-Text $main "笔记正文" "A note survives a restart"
-  $clipboardImage = [System.Drawing.Bitmap]::FromFile((Join-Path $env:RUNNER_TEMP 'windows-edge.png'))
+  $clipboardFile = Join-Path $env:RUNNER_TEMP 'windows-edge.png'
+  $clipboardImage = [System.Drawing.Bitmap]::FromFile($clipboardFile)
+  $clipboardPng = [System.IO.MemoryStream]::new([System.IO.File]::ReadAllBytes($clipboardFile))
   try {
-    [System.Windows.Forms.Clipboard]::SetImage($clipboardImage)
-    [System.Windows.Forms.SendKeys]::SendWait("^v")
+    $formats = [System.Windows.Forms.DataObject]::new()
+    $formats.SetImage($clipboardImage)
+    $formats.SetData('PNG', $false, $clipboardPng)
+    [System.Windows.Forms.Clipboard]::SetDataObject($formats, $true, 5, 100)
+    [System.Windows.Forms.SendKeys]::SendWait("^{END}^v")
     $null = Wait-For "clipboard image persisted in selected folder" {
-      (Get-Content -LiteralPath $manifest.FullName -Raw) -match 'data:image/png;base64,'
+      $data = Get-Content -LiteralPath $manifest.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
+      $note = $data.cards | Where-Object { $_.title -eq "Shimmer Windows note" } | Select-Object -First 1
+      $note.body -match 'data:image/(png|jpeg|gif|webp|bmp);base64,'
     }
-  } finally { $clipboardImage.Dispose() }
+    Save-Screenshot $main 'windows-note-image'
+  } catch {
+    Write-Host ("Persisted note body length: " + $note.body.Length)
+    Write-Host ("Clipboard formats: " + [string]::Join(", ", [System.Windows.Forms.Clipboard]::GetDataObject().GetFormats()))
+    Save-Screenshot $main 'windows-note-image-failure'
+    throw
+  } finally {
+    $clipboardPng.Dispose()
+    $clipboardImage.Dispose()
+  }
   Click $main "收起卡片"
 } finally {
   if (!$process.HasExited) {

@@ -333,7 +333,7 @@ function Verify-ScreenDock($Window, $Side) {
 
 $app = Join-Path $env:ProgramFiles '闪念\shimmer.exe'
 $sample = (Resolve-Path 'src-tauri/audio/connection-test.wav').Path
-$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--force-renderer-accessibility --use-fake-device-for-media-stream --use-fake-ui-for-media-stream --use-file-for-fake-audio-capture="' + $sample + '"'
+$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--force-renderer-accessibility --remote-debugging-port=19346 --use-fake-device-for-media-stream --use-fake-ui-for-media-stream --use-file-for-fake-audio-capture="' + $sample + '"'
 $fixture = Start-Process node -ArgumentList 'scripts/recording-model-fixture.cjs' -PassThru
 try {
   $null = Wait-For "local model fixture" { (Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:19345/health').StatusCode -eq 200 }
@@ -427,8 +427,11 @@ try {
   Write-Host "Export All saved the list through the native Windows Save As dialog."
   $recordingError = $null
   try {
+    node scripts/provision-recording-test.cjs
+    if ($LASTEXITCODE -ne 0) { throw "Could not grant permission to the simulated microphone." }
     Click $main "录音"
     Click $main "开始录音*"
+    try { Save-Screenshot $main 'windows-recording-start.png' } catch {}
     try { $null = Element $main "暂停" } catch {
       Save-Screenshot $main 'windows-recording-start-failure'
       $main.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition) |

@@ -522,10 +522,10 @@ var notifier = ToastNotificationManager.CreateToastNotifier(appId);
 if (args[0] == "control") {
     var xml = new Windows.Data.Xml.Dom.XmlDocument();
     xml.LoadXml("<toast><visual><binding template=\"ToastGeneric\"><text>Shimmer Windows scheduling control</text></binding></visual></toast>");
-    var scheduled = new ScheduledToastNotification(xml, DateTimeOffset.UtcNow.AddMinutes(1)) { Id = "shimmer-control1" };
+    var scheduled = new ScheduledToastNotification(xml, DateTimeOffset.UtcNow.AddMinutes(1)) { Id = "shimmer-control" };
     try {
         notifier.AddToSchedule(scheduled);
-        Console.WriteLine("Native control scheduled: " + notifier.GetScheduledToastNotifications().Any(x => x.Id == "shimmer-control1"));
+        Console.WriteLine("Native control scheduled: " + notifier.GetScheduledToastNotifications().Any(x => x.Id == "shimmer-control"));
         notifier.RemoveFromSchedule(scheduled);
     } catch (Exception error) {
         Console.WriteLine($"Native control failed: 0x{error.HResult:X8} {error}");

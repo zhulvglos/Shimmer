@@ -60,8 +60,12 @@ fn sync(app_id: &str, scope: &str, reminders: Vec<Reminder>) -> Result<(), Strin
         UI::Notifications::{ScheduledToastNotification, ToastNotificationManager},
         Win32::System::WinRT::{RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED},
     };
-    fn hash(value: &str) -> u32 {
-        value.bytes().fold(2_166_136_261u32, |hash, byte| (hash ^ u32::from(byte)).wrapping_mul(16_777_619))
+    fn identifier_part(value: &str) -> String {
+        const ALPHABET: &[u8] = b"0123456789abcdefghijklmnopqrstuv";
+        let hash = value.bytes().fold(2_166_136_261u32, |hash, byte| {
+            (hash ^ u32::from(byte)).wrapping_mul(16_777_619)
+        });
+        (0..7).rev().map(|index| char::from(ALPHABET[((hash >> (5 * index)) & 31) as usize])).collect()
     }
     fn text(value: &str) -> String {
         value.chars().filter(|character| !character.is_control()).take(160).collect::<String>()
@@ -77,11 +81,11 @@ fn sync(app_id: &str, scope: &str, reminders: Vec<Reminder>) -> Result<(), Strin
 
     // Windows owns the scheduled toast after registration, even when Shimmer exits.
     let notifier = ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(app_id)).map_err(|e| format!("打开 Windows 通知: {e}"))?;
-    let prefix = format!("{:08x}", hash(scope));
+    let prefix = identifier_part(scope);
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as i64;
     let mut desired: HashMap<_, _> = reminders.into_iter()
         .filter(|item| item.at > now && item.at < 253_402_300_799_000)
-        .map(|item| (format!("{prefix}{:08x}", hash(&format!("{}:{}:{}", item.id, item.at, item.title))), item))
+        .map(|item| (format!("{prefix}{}", identifier_part(&format!("{}:{}:{}", item.id, item.at, item.title))), item))
         .collect();
     for scheduled in notifier.GetScheduledToastNotifications().map_err(|e| format!("读取 Windows 提醒计划: {e}"))? {
         let id = scheduled.Id().map_err(|e| format!("读取提醒标识: {e}"))?.to_string();

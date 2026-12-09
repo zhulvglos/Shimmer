@@ -152,8 +152,28 @@ function Verify-DesktopDrag($Window, $Rail) {
   Write-Host "The title strip shared the edge at every sampled drag position before releasing the mouse."
 }
 
+function Move-ToInterior($Window, $Area) {
+  $frame = Client-Bounds $Window
+  $centerX = $Area.Left + [int](($Area.Width - ($frame.Right - $frame.Left)) / 2)
+  $centerY = $Area.Top + 50
+  $grab = Start-TitleDrag $Window
+  try {
+    for ($i = 1; $i -le 10; $i++) {
+      $null = [ShimmerMouse]::SetCursorPos([int]($grab.X + ($centerX - $frame.Left) * $i / 10),
+        [int]($grab.Y + ($centerY - $frame.Top) * $i / 10))
+      Start-Sleep -Milliseconds 45
+    }
+  } finally { [ShimmerMouse]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero) }
+  Start-Sleep -Milliseconds 760
+  $frame = Client-Bounds $Window
+  if ([Math]::Abs($frame.Left - $centerX) -gt 15 -or [Math]::Abs($frame.Top - $centerY) -gt 15) {
+    throw "Could not move the window away from the screen borders"
+  }
+}
+
 function Verify-ScreenDock($Window, $Side) {
   $area = [System.Windows.Forms.Screen]::FromHandle([IntPtr]$Window.Current.NativeWindowHandle).WorkingArea
+  Move-ToInterior $Window $area
   $start = Client-Bounds $Window
   $grab = Start-TitleDrag $Window
   $targetX = $grab.X

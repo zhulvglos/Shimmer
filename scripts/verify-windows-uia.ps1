@@ -427,10 +427,16 @@ try {
   Write-Host "Export All saved the list through the native Windows Save As dialog."
   Click $main "录音"
   Click $main "开始录音*"
-  $null = Element $main "录音中"
+  try { $null = Element $main "暂停" } catch {
+    Save-Screenshot $main 'windows-recording-start-failure'
+    $main.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition) |
+      Where-Object { $_.Current.Name -match '录音|音频|麦克风|WebM|桌面版' } |
+      ForEach-Object { Write-Host "Recording surface: $($_.Current.Name)" }
+    throw
+  }
   Start-Sleep -Milliseconds 400
   Click $main "暂停"
-  $null = Element $main "已暂停"
+  $null = Element $main "继续"
   Click $main "继续"
   Start-Sleep -Milliseconds 800
   Click $main "停止"

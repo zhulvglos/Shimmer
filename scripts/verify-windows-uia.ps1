@@ -425,74 +425,81 @@ try {
     (Test-Path $allPath) -and ((Get-Content $allPath -Raw -Encoding UTF8) -match "Restart proof")
   }
   Write-Host "Export All saved the list through the native Windows Save As dialog."
-  Click $main "录音"
-  Click $main "开始录音*"
-  try { $null = Element $main "暂停" } catch {
-    Save-Screenshot $main 'windows-recording-start-failure'
-    $main.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition) |
-      Where-Object { $_.Current.Name -match '录音|音频|麦克风|WebM|桌面版' } |
-      ForEach-Object { Write-Host "Recording surface: $($_.Current.Name)" }
-    throw
-  }
-  Start-Sleep -Milliseconds 400
-  Click $main "暂停"
-  $null = Element $main "继续"
-  Click $main "继续"
-  Start-Sleep -Milliseconds 800
-  Click $main "停止"
-  $recordingIndex = Join-Path $manifest.Directory.FullName 'recordings-index'
-  $recorded = Wait-For "saved WebM recording" {
-    $metadata = Get-ChildItem -LiteralPath $recordingIndex -Filter '*.json' -File -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($metadata) {
-      $row = Get-Content -LiteralPath $metadata.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
-      $audioFile = if ([IO.Path]::IsPathRooted($row.path)) { $row.path } else { Join-Path $manifest.Directory.FullName $row.path }
-      if ((Test-Path -LiteralPath $audioFile) -and (Get-Item -LiteralPath $audioFile).Length -gt 200) { $metadata }
+  $recordingError = $null
+  try {
+    Click $main "录音"
+    Click $main "开始录音*"
+    try { $null = Element $main "暂停" } catch {
+      Save-Screenshot $main 'windows-recording-start-failure'
+      $main.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition) |
+        Where-Object { $_.Current.Name -match '录音|音频|麦克风|WebM|桌面版' } |
+        ForEach-Object { Write-Host "Recording surface: $($_.Current.Name)" }
+      throw
     }
+    Start-Sleep -Milliseconds 400
+    Click $main "暂停"
+    $null = Element $main "继续"
+    Click $main "继续"
+    Start-Sleep -Milliseconds 800
+    Click $main "停止"
+    $recordingIndex = Join-Path $manifest.Directory.FullName 'recordings-index'
+    $recorded = Wait-For "saved WebM recording" {
+      $metadata = Get-ChildItem -LiteralPath $recordingIndex -Filter '*.json' -File -ErrorAction SilentlyContinue | Select-Object -First 1
+      if ($metadata) {
+        $row = Get-Content -LiteralPath $metadata.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
+        $audioFile = if ([IO.Path]::IsPathRooted($row.path)) { $row.path } else { Join-Path $manifest.Directory.FullName $row.path }
+        if ((Test-Path -LiteralPath $audioFile) -and (Get-Item -LiteralPath $audioFile).Length -gt 200) { $metadata }
+      }
+    }
+    $savedRecording = Get-Content -LiteralPath $recorded.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
+    $audioFile = if ([IO.Path]::IsPathRooted($savedRecording.path)) { $savedRecording.path } else { Join-Path $manifest.Directory.FullName $savedRecording.path }
+    $title = Element $main "录音 *"
+    Click-Node $title
+    Click $main "播放原录音"
+    $null = Element $main "原录音播放器"
+    Save-Screenshot $main 'windows-recording-playback'
+    Write-Host "The Windows WebView recorded a test source, saved a playable file, and exposed its player."
+    Click $main "设置"
+    Click $main "转写引擎*"
+    Type-Text $main "API 地址" "http://127.0.0.1:19345/v1"
+    $modelField = Element $main "模型 ID"
+    Click-Node $modelField
+    [System.Windows.Forms.SendKeys]::SendWait("^areject-audio")
+    Type-Text $main "API Key" "shimmer-test-key"
+    Click $main "保存密钥"
+    Click $main "转写引擎*"
+    Click $main "设置"
+    Click $main "转写"
+    Click (Window-Of $process "在线转写") "上传并转写"
+    $null = Wait-For "model error retained the original recording" {
+      (Get-Content -LiteralPath $recorded.FullName -Raw -Encoding UTF8 | ConvertFrom-Json).transcribeFailed -and
+        (Test-Path -LiteralPath $audioFile)
+    }
+    Click $main "设置"
+    Click $main "转写引擎*"
+    Click-Node (Element $main "模型 ID")
+    [System.Windows.Forms.SendKeys]::SendWait("^atest-asr")
+    Click $main "测试连接"
+    $null = Element $main "连接成功 · Connection voice sample received"
+    Click $main "转写引擎*"
+    Click $main "摘要引擎*"
+    Type-Text $main "API 地址" "http://127.0.0.1:19345/v1"
+    Type-Text $main "API Key" "shimmer-test-key"
+    Click $main "测试连接"
+    $null = Element $main "连接成功 · Shimmer recording summary"
+    Click $main "设置"
+    Click $main "重试转写"
+    Click (Window-Of $process "在线转写") "上传并转写"
+    $null = Element $main "Shimmer recording transcript"
+    Click $main "生成摘要"
+    $null = Element $main "Shimmer recording summary"
+    Save-Screenshot $main 'windows-recording-summary'
+    Write-Host "Both online model probes called the HTTP service. The original recording survived an injected API error, then transcribed and summarized."
+  } catch {
+    $recordingError = $_
+    Write-Host ("Recording check failed: " + $_.Exception.Message)
+    try { Save-Screenshot $main 'windows-recording-check-failure' } catch {}
   }
-  $savedRecording = Get-Content -LiteralPath $recorded.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
-  $audioFile = if ([IO.Path]::IsPathRooted($savedRecording.path)) { $savedRecording.path } else { Join-Path $manifest.Directory.FullName $savedRecording.path }
-  $title = Element $main "录音 *"
-  Click-Node $title
-  Click $main "播放原录音"
-  $null = Element $main "原录音播放器"
-  Save-Screenshot $main 'windows-recording-playback'
-  Write-Host "The Windows WebView recorded a test source, saved a playable file, and exposed its player."
-  Click $main "设置"
-  Click $main "转写引擎*"
-  Type-Text $main "API 地址" "http://127.0.0.1:19345/v1"
-  $modelField = Element $main "模型 ID"
-  Click-Node $modelField
-  [System.Windows.Forms.SendKeys]::SendWait("^areject-audio")
-  Type-Text $main "API Key" "shimmer-test-key"
-  Click $main "保存密钥"
-  Click $main "转写引擎*"
-  Click $main "设置"
-  Click $main "转写"
-  Click (Window-Of $process "在线转写") "上传并转写"
-  $null = Wait-For "model error retained the original recording" {
-    (Get-Content -LiteralPath $recorded.FullName -Raw -Encoding UTF8 | ConvertFrom-Json).transcribeFailed -and
-      (Test-Path -LiteralPath $audioFile)
-  }
-  Click $main "设置"
-  Click $main "转写引擎*"
-  Click-Node (Element $main "模型 ID")
-  [System.Windows.Forms.SendKeys]::SendWait("^atest-asr")
-  Click $main "测试连接"
-  $null = Element $main "连接成功 · Connection voice sample received"
-  Click $main "转写引擎*"
-  Click $main "摘要引擎*"
-  Type-Text $main "API 地址" "http://127.0.0.1:19345/v1"
-  Type-Text $main "API Key" "shimmer-test-key"
-  Click $main "测试连接"
-  $null = Element $main "连接成功 · Shimmer recording summary"
-  Click $main "设置"
-  Click $main "重试转写"
-  Click (Window-Of $process "在线转写") "上传并转写"
-  $null = Element $main "Shimmer recording transcript"
-  Click $main "生成摘要"
-  $null = Element $main "Shimmer recording summary"
-  Save-Screenshot $main 'windows-recording-summary'
-  Write-Host "Both online model probes called the HTTP service. The original recording survived an injected API error, then transcribed and summarized."
   Click $main "便签"
   Click $main "展开 Shimmer Windows memo"
   Click $main "贴边"
@@ -574,9 +581,11 @@ try {
 $process = Start-Process -FilePath $app -PassThru
 try {
   $main = Window-Of $process "闪念 Shimmer"
-  Click $main "录音"
-  $null = Element $main "录音 *"
-  Click $main "笔记"
+  if ($recorded) {
+    Click $main "录音"
+    $null = Element $main "录音 *"
+    Click $main "笔记"
+  }
   Click $main "展开 Shimmer Windows note"
   $null = Element $main "笔记正文"
   Click $main "贴边"
@@ -709,6 +718,7 @@ try {
 Stop-Process -Id $fixture.Id -ErrorAction SilentlyContinue
 if ($env:SHIMMER_VERIFY_INTERACTIONS_ONLY -eq '1') {
   if ($interfaceError) { throw $interfaceError }
+  if ($recordingError) { throw $recordingError }
   Write-Host "Interaction checks completed. Scheduled reminder delivery is a separate check."
   return
 }

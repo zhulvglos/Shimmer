@@ -69,6 +69,8 @@ export function useRecording(folder: string | null, output: string, mic: string,
   const pending = useRef<Pending | null>(null);
   const busy = useRef(false);
   const alive = useRef(true);
+  const currentFolder = useRef(folder);
+  currentFolder.current = folder;
   const [phase, setPhase] = useState<"idle" | "recording" | "paused" | "saving" | "failed">("idle");
   const [elapsed, setElapsed] = useState(0);
   const [recordings, setRecordings] = useState<SavedRecording[]>([]);
@@ -77,9 +79,9 @@ export function useRecording(folder: string | null, output: string, mic: string,
     if (!isTauri() || !folder) return;
     try {
       const entries = await invoke<SavedRecording[]>("list_recordings", { folder });
-      if (alive.current) { setRecordings(entries); setLoadError(""); }
+      if (alive.current && currentFolder.current === folder) { setRecordings(entries); setLoadError(""); }
     } catch (error) {
-      if (alive.current) setLoadError(audioError(error, "无法读取录音列表，请重试"));
+      if (alive.current && currentFolder.current === folder) setLoadError(audioError(error, "无法读取录音列表，请重试"));
     }
   };
   useEffect(() => {
@@ -149,7 +151,7 @@ export function useRecording(folder: string | null, output: string, mic: string,
       stream = await navigator.mediaDevices.getUserMedia({
         audio: !mic || mic === "default" || mic === "mic-array" ? true : { deviceId: { exact: mic } },
       });
-      if (!alive.current) { stream.getTracks().forEach((track) => track.stop()); return; }
+      if (!alive.current || currentFolder.current !== folder) { stream.getTracks().forEach((track) => track.stop()); return; }
       const recorder = new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 48000 });
       const now = Date.now();
       const session = { recorder, stream, chunks: [] as Blob[], createdAt: now, runningAt: now, elapsed: 0 };

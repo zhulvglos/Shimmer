@@ -289,14 +289,15 @@ $app = Join-Path $env:ProgramFiles '闪念\shimmer.exe'
 $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--force-renderer-accessibility'
 # The CI desktop is disposable. Exercise delivery with the same notification
 # permissions a signed-in user explicitly enables in Windows settings.
-$toastPolicy = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\PushNotifications'
-$null = New-Item $toastPolicy -Force
-$null = New-ItemProperty $toastPolicy -Name ToastEnabled -PropertyType DWord -Value 1 -Force
-$shimmerToastSettings = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings\com.shimmer.app'
-$null = New-Item $shimmerToastSettings -Force
+$currentUserRegistry = [Microsoft.Win32.Registry]::CurrentUser
+$toastPolicy = $currentUserRegistry.CreateSubKey('Software\Microsoft\Windows\CurrentVersion\PushNotifications')
+$toastPolicy.SetValue('ToastEnabled', 1, [Microsoft.Win32.RegistryValueKind]::DWord)
+$toastPolicy.Dispose()
+$shimmerToastSettings = $currentUserRegistry.CreateSubKey('Software\Microsoft\Windows\CurrentVersion\Notifications\Settings\com.shimmer.app')
 foreach ($name in @('Enabled', 'ShowBanner', 'ShowInActionCenter')) {
-  $null = New-ItemProperty $shimmerToastSettings -Name $name -PropertyType DWord -Value 1 -Force
+  $shimmerToastSettings.SetValue($name, 1, [Microsoft.Win32.RegistryValueKind]::DWord)
 }
+$shimmerToastSettings.Dispose()
 $env:SHIMMER_REMINDER_TEST_LOG = Join-Path $env:RUNNER_TEMP 'shimmer-reminder-test.log'
 $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $env:RUNNER_TEMP 'shimmer-uia-profile'
 $interfaceError = $null

@@ -287,6 +287,7 @@ function Verify-ScreenDock($Window, $Side) {
 
 $app = Join-Path $env:ProgramFiles '闪念\shimmer.exe'
 $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--force-renderer-accessibility'
+$env:SHIMMER_REMINDER_TEST_LOG = Join-Path $env:RUNNER_TEMP 'shimmer-reminder-test.log'
 $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $env:RUNNER_TEMP 'shimmer-uia-profile'
 $interfaceError = $null
 try {
@@ -521,10 +522,10 @@ var notifier = ToastNotificationManager.CreateToastNotifier(appId);
 if (args[0] == "control") {
     var xml = new Windows.Data.Xml.Dom.XmlDocument();
     xml.LoadXml("<toast><visual><binding template=\"ToastGeneric\"><text>Shimmer Windows scheduling control</text></binding></visual></toast>");
-    var scheduled = new ScheduledToastNotification(xml, DateTimeOffset.UtcNow.AddMinutes(1)) { Id = "shimmer-control" };
+    var scheduled = new ScheduledToastNotification(xml, DateTimeOffset.UtcNow.AddMinutes(1)) { Id = "shimmer-control1" };
     try {
         notifier.AddToSchedule(scheduled);
-        Console.WriteLine("Native control scheduled: " + notifier.GetScheduledToastNotifications().Any(x => x.Id == "shimmer-control"));
+        Console.WriteLine("Native control scheduled: " + notifier.GetScheduledToastNotifications().Any(x => x.Id == "shimmer-control1"));
         notifier.RemoveFromSchedule(scheduled);
     } catch (Exception error) {
         Console.WriteLine($"Native control failed: 0x{error.HResult:X8} {error}");
@@ -590,6 +591,7 @@ try {
       @((Read-Notifications 'scheduled').entries | Where-Object { $_.Contains($prefix) }).Count -eq 3
     }
   } catch {
+    if (Test-Path $env:SHIMMER_REMINDER_TEST_LOG) { Get-Content $env:SHIMMER_REMINDER_TEST_LOG | Write-Host }
     dotnet $script:notificationProbeDll control | Write-Host
     Click $main "便签"
     $screen = $main.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition) |

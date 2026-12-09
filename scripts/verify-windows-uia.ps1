@@ -44,8 +44,8 @@ public static class ShimmerMouse {
 '@
 $null = [ShimmerMouse]::SetProcessDPIAware()
 
-function Wait-For($Label, $Probe) {
-  $deadline = (Get-Date).AddSeconds(15)
+function Wait-For($Label, $Probe, $TimeoutSeconds = 15) {
+  $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
   do {
     try {
       $value = & $Probe
@@ -309,6 +309,20 @@ try {
     if ($process.MainWindowHandle -ne 0) {
       [Windows.Automation.AutomationElement]::FromHandle($process.MainWindowHandle)
     }
+  }
+  if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') {
+    Write-Host "Allowing extra time for the emulated WebView2 welcome screen."
+    try {
+      $null = Wait-For "WebView2 welcome document" {
+        $welcome = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Document)
+        $main.FindFirst([Windows.Automation.TreeScope]::Descendants, $welcome)
+      } 75
+    } catch {
+      try { Save-Screenshot $main 'windows-arm-first-launch' } catch {}
+      Get-Process -Name shimmer,msedgewebview2 -ErrorAction SilentlyContinue | Select-Object Id,ProcessName,Path | Format-Table -AutoSize | Out-String | Write-Host
+      throw
+    }
+    Save-Screenshot $main 'windows-arm-first-launch'
   }
   Click $main "数据存本地*"
   Click $main "新建数据文件夹*"

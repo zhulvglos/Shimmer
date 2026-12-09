@@ -275,13 +275,27 @@ try {
   Click $main "数据存本地*"
   Click $main "新建数据文件夹*"
   $workspaceRoot = Join-Path $env:RUNNER_TEMP "shimmer-account"
-  Click $main "选择存储位置"
-  [System.Windows.Forms.SendKeys]::SendWait("^a")
-  [System.Windows.Forms.SendKeys]::SendWait($workspaceRoot)
+  $directoryInput = Wait-For "editable data directory" {
+    $edit = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Edit)
+    $main.FindAll([Windows.Automation.TreeScope]::Descendants, $edit) |
+      Where-Object { $_.Current.Name -eq '选择存储位置' } | Select-Object -First 1
+  }
+  Click-Node $directoryInput
+  [System.Windows.Forms.Clipboard]::SetText($workspaceRoot)
+  [System.Windows.Forms.SendKeys]::SendWait("^a^v")
+  $null = Wait-For "data directory typed by automation" {
+    $value = $directoryInput.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
+    $value.Current.Value -eq $workspaceRoot
+  }
   Click $main "开始使用"
-  $manifest = Wait-For "local account data file" {
-    Get-ChildItem -LiteralPath $workspaceRoot -Filter shimmer.json -Recurse -File -ErrorAction SilentlyContinue |
-      Select-Object -First 1
+  try {
+    $manifest = Wait-For "local account data file" {
+      Get-ChildItem -LiteralPath $workspaceRoot -Filter shimmer.json -Recurse -File -ErrorAction SilentlyContinue |
+        Select-Object -First 1
+    }
+  } catch {
+    Save-Screenshot $main 'windows-account-setup'
+    throw
   }
   Type-Text $main "便签标题" "Shimmer Windows memo"
   Type-Text $main "清单第 1 行" "Restart proof"

@@ -421,9 +421,13 @@ try {
   Click $main "收起卡片"
   Click $main "导出便签"
   $savePath = Join-Path $env:RUNNER_TEMP "shimmer-selected.md"
-  $checks = $main.FindAll([Windows.Automation.TreeScope]::Descendants,
-    (New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::CheckBox)))
-  Click-Node ($checks | Select-Object -First 1)
+  $check = Wait-For "export selection checkbox" {
+    $main.FindAll([Windows.Automation.TreeScope]::Descendants,
+      (New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::CheckBox))) |
+      Where-Object { $_.Current.BoundingRectangle.Width -gt 0 -and !$_.Current.IsOffscreen } |
+      Select-Object -First 1
+  }
+  Click-Node $check
   Click $main "导出选中"
   $saveDialog = Window-Of $process "导出便签"
   Save-Screenshot $saveDialog 'windows-export-save-as'
@@ -478,7 +482,9 @@ try {
           ($_.CommandLine -match '--use-fake-device-for-media-stream'), ($_.CommandLine -match '--remote-debugging-port=19346'))
       }
     Click $main "录音"
-    Click $main "开始录音*"
+    $startRecording = Element $main "开始录音*"
+    $startAction = $startRecording.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)
+    $startAction.Invoke()
     Start-Sleep -Milliseconds 300
     try { Save-Screenshot $main 'windows-recording-start.png' } catch {}
     try { $null = Element $main "暂停" } catch {

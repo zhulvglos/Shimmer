@@ -350,7 +350,9 @@ $app = Join-Path $env:ProgramFiles '闪念\shimmer.exe'
 $captureArgs = '--force-renderer-accessibility --remote-debugging-port=19346 --use-fake-device-for-media-stream --use-fake-ui-for-media-stream'
 $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = $captureArgs
 $webviewPolicy = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments')
-$webviewPolicy.SetValue('shimmer.exe', $captureArgs, [Microsoft.Win32.RegistryValueKind]::String)
+forEach ($appId in @('com.shimmer.app', 'shimmer.exe', '*')) {
+  $webviewPolicy.SetValue($appId, $captureArgs, [Microsoft.Win32.RegistryValueKind]::String)
+}
 $webviewPolicy.Dispose()
 $fixture = Start-Process node -ArgumentList 'scripts/recording-model-fixture.cjs' -PassThru
 try {
@@ -483,8 +485,10 @@ try {
       }
     Click $main "录音"
     $startRecording = Element $main "开始录音*"
-    $startAction = $startRecording.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)
-    $startAction.Invoke()
+    try {
+      $startAction = $startRecording.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+      $startAction.Toggle()
+    } catch { Click-Node $startRecording }
     Start-Sleep -Milliseconds 300
     try { Save-Screenshot $main 'windows-recording-start.png' } catch {}
     try { $null = Element $main "暂停" } catch {
@@ -762,7 +766,7 @@ try {
 }
 
 Stop-Process -Id $fixture.Id -ErrorAction SilentlyContinue
-Remove-ItemProperty -Path 'HKCU:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments' -Name 'shimmer.exe' -ErrorAction SilentlyContinue
+Remove-ItemProperty -Path 'HKCU:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments' -Name @('com.shimmer.app', 'shimmer.exe', '*') -ErrorAction SilentlyContinue
 if ($env:SHIMMER_VERIFY_INTERACTIONS_ONLY -eq '1') {
   if ($interfaceError) { throw $interfaceError }
   if ($modelError) { throw $modelError }

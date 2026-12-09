@@ -286,7 +286,7 @@ function Verify-ScreenDock($Window, $Side) {
 }
 
 $app = Join-Path $env:ProgramFiles '闪念\shimmer.exe'
-$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--force-renderer-accessibility --remote-debugging-port=9227'
+$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--force-renderer-accessibility'
 $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $env:RUNNER_TEMP 'shimmer-uia-profile'
 $interfaceError = $null
 try {
@@ -518,6 +518,20 @@ using System.Text.Json;
 using Windows.UI.Notifications;
 var appId = "com.shimmer.app";
 var notifier = ToastNotificationManager.CreateToastNotifier(appId);
+if (args[0] == "control") {
+    var xml = new Windows.Data.Xml.Dom.XmlDocument();
+    xml.LoadXml("<toast><visual><binding template=\"ToastGeneric\"><text>Shimmer Windows scheduling control</text></binding></visual></toast>");
+    var scheduled = new ScheduledToastNotification(xml, DateTimeOffset.UtcNow.AddMinutes(1)) { Id = "shimmer-control" };
+    try {
+        notifier.AddToSchedule(scheduled);
+        Console.WriteLine("Native control scheduled: " + notifier.GetScheduledToastNotifications().Any(x => x.Id == "shimmer-control"));
+        notifier.RemoveFromSchedule(scheduled);
+    } catch (Exception error) {
+        Console.WriteLine($"Native control failed: 0x{error.HResult:X8} {error}");
+    }
+    return;
+}
+
 Console.WriteLine(JsonSerializer.Serialize(new {
     entries = args[0] == "history"
         ? ToastNotificationManager.History.GetHistory(appId).Select(x => x.Content.GetXml()).ToArray()
@@ -533,27 +547,6 @@ function Read-Notifications($Mode) {
   $json | ConvertFrom-Json
 }
 
-@'
-const targets = await (await fetch("http://127.0.0.1:9227/json/list")).json();
-const target = targets.find((entry) => entry.type === "page" && !entry.url.includes("cardWindow"));
-const page = new WebSocket(target.webSocketDebuggerUrl);
-await new Promise((resolve, reject) => { page.onopen = resolve; page.onerror = reject; });
-const result = await new Promise((resolve) => {
-  page.onmessage = ({data}) => { const message=JSON.parse(data); if (message.id===1) resolve(message); };
-  page.send(JSON.stringify({id:1,method:"Runtime.evaluate",params:{awaitPromise:true,returnByValue:true,expression:`(async () => {
-    const state = { url: location.href, text: document.body.innerText.slice(0, 240), agent: navigator.userAgent };
-    try {
-      await window.__TAURI_INTERNALS__.invoke("sync_windows_reminders", {
-        scope: "diagnostic",
-        reminders: [{ id: "diagnostic", title: "Shimmer diagnostic", at: Date.now()+60000 }]
-      });
-      return {...state, result: "registered"};
-    } catch(error) { return {...state, error: String(error)}; }
-  })()`}}));
-});
-console.log(JSON.stringify(result));
-page.close();
-'@ | Set-Content (Join-Path $probeRoot 'Diagnose.mjs')
 function Wait-ForToast($Title, $TimeoutSeconds) {
   $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
   do {
@@ -597,7 +590,13 @@ try {
       @((Read-Notifications 'scheduled').entries | Where-Object { $_.Contains($prefix) }).Count -eq 3
     }
   } catch {
-    node (Join-Path $probeRoot 'Diagnose.mjs')
+    dotnet $script:notificationProbeDll control | Write-Host
+    Click $main "便签"
+    $screen = $main.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition) |
+      Where-Object { $_.Current.Name -like "*$prefix*" -or $_.Current.Name -like "*Windows*提醒*" } |
+      ForEach-Object { $_.Current.Name }
+    Write-Host ("Reminders visible in Shimmer: " + ($screen -join ', '))
+    Save-Screenshot $main 'windows-reminder-registration-failure'
     throw
   }
   $null = Wait-ForToast "$prefix foreground" 30

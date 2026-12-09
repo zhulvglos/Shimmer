@@ -31,6 +31,14 @@ public static class ShimmerMouse {
   }
   [DllImport("user32.dll")] public static extern bool ShowWindow(System.IntPtr window, int command);
   [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint x, uint y, uint data, System.UIntPtr extraInfo);
+  [StructLayout(LayoutKind.Sequential)] private struct Animation { public uint Size; public int MinAnimate; }
+  [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW")]
+  private static extern bool SetAnimation(uint action, uint size, ref Animation animation, uint flags);
+  public static bool EnableWindowAnimations() {
+    var size = (uint)Marshal.SizeOf(typeof(Animation));
+    var animation = new Animation { Size = size, MinAnimate = 1 };
+    return SetAnimation(0x0049, size, ref animation, 3);
+  }
   [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
   [StructLayout(LayoutKind.Sequential)] private struct Point { public int X, Y; }
   [DllImport("user32.dll")] private static extern bool GetClientRect(System.IntPtr window, out Rect rect);
@@ -697,6 +705,7 @@ try {
     throw "The strip is a separate top-level window."
   }
   Move-ToInterior $main ([System.Windows.Forms.Screen]::FromHandle($mainHandle).WorkingArea)
+  Write-Host ("Enable system window animations: " + [ShimmerMouse]::EnableWindowAnimations())
   Click-ForTransition (Element $main "最大化") "maximize"
   $null = Wait-For "main maximized" { [ShimmerMouse]::IsZoomed($mainHandle) }
   $null = Element $main "打开贴边卡片 Shimmer Windows note"

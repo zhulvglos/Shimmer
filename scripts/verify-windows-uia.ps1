@@ -526,9 +526,9 @@ Console.WriteLine(JsonSerializer.Serialize(new {
 '@ | Set-Content (Join-Path $probeRoot 'Program.cs')
 dotnet build (Join-Path $probeRoot 'Probe.csproj') --nologo -o (Join-Path $probeRoot 'out')
 if ($LASTEXITCODE -ne 0) { throw "Could not build the Windows notification test reader." }
-$probe = Join-Path $probeRoot 'out\Probe.dll'
+$script:notificationProbeDll = Join-Path $probeRoot 'out\Probe.dll'
 function Read-Notifications($Mode) {
-  $json = dotnet $probe $Mode
+  $json = dotnet $script:notificationProbeDll $Mode
   if ($LASTEXITCODE -ne 0) { throw "Windows notification reader failed for $Mode." }
   $json | ConvertFrom-Json
 }
@@ -547,8 +547,8 @@ $account = Get-Content -LiteralPath $manifest.FullName -Raw -Encoding UTF8 | Con
 $prefix = "Shimmer reminder $([Guid]::NewGuid().ToString('N').Substring(0, 8))"
 $now = [DateTimeOffset]::UtcNow
 $scheduledTests = @(
-  @{ name = "foreground"; seconds = 20 },
-  @{ name = "background"; seconds = 40 },
+  @{ name = "foreground"; seconds = 25 },
+  @{ name = "background"; seconds = 43 },
   @{ name = "exited"; seconds = 65 }
 )
 foreach ($spec in $scheduledTests) {

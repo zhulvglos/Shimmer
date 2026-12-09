@@ -426,6 +426,7 @@ try {
   $null = Element $float "浮贴笔记标题"
   Click $float "笔记正文"
   [System.Windows.Forms.SendKeys]::SendWait("^{END}{ENTER}Floating update")
+  $null = Element $float "Floating update"
   if ((Get-Content -LiteralPath $manifest.FullName -Raw -Encoding UTF8) -match "Floating update") {
     throw "The floating note persisted without Ctrl+S."
   }
@@ -614,7 +615,7 @@ struct Reminder {
     at: i64,
 }
 fn main() {
-    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64 + 60_000;
+    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64 + 12_000;
     let sample = Reminder { at, id: "sample".into(), title: "Shimmer Rust scheduling control".into() };
     let result = register_app("com.shimmer.app").map_err(|e| e.to_string())
         .and_then(|()| sync("com.shimmer.app", "ci-rust-control", vec![sample]));
@@ -623,7 +624,11 @@ fn main() {
 '@ + [Environment]::NewLine + $implementation | Set-Content (Join-Path $nativeRoot 'src\main.rs') -Encoding UTF8
       cargo run --offline --manifest-path (Join-Path $nativeRoot 'Cargo.toml')
       if ($LASTEXITCODE -ne 0) { cargo run --manifest-path (Join-Path $nativeRoot 'Cargo.toml') }
-      Write-Host ("Native queue after Rust control: " + ((Read-Notifications 'scheduled').entries -join ', '))
+      $rustScheduled = (Read-Notifications 'scheduled').entries | Where-Object { $_.Contains("Shimmer Rust scheduling control") }
+      if ($rustScheduled) {
+        $null = Wait-ForToast "Shimmer Rust scheduling control" 30
+        Write-Host "Windows delivered the isolated Rust reminder after the scheduling process exited."
+      }
     }
     Click $main "便签"
     $screen = $main.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition) |

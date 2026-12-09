@@ -347,11 +347,28 @@ try {
   Type-Text $main "便签标题" "Shimmer Windows memo"
   Type-Text $main "清单第 1 行" "Restart proof"
   Click $main "收起卡片"
+  Click $main "导出便签"
+  $savePath = Join-Path $env:RUNNER_TEMP "shimmer-selected.md"
+  [System.Windows.Forms.SendKeys]::SendWait("{TAB}")
+  $checks = $main.FindAll([Windows.Automation.TreeScope]::Descendants,
+    (New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::CheckBox)))
+  Click-Node ($checks | Select-Object -First 1)
+  Click $main "导出选中"
+  $null = Wait-For "native Save As dialog" {
+    [ShimmerMouse]::FindProductWindow($process.Id, "导出便签") -ne [IntPtr]::Zero
+  }
+  [System.Windows.Forms.Clipboard]::SetText($savePath)
+  [System.Windows.Forms.SendKeys]::SendWait("^a^v{ENTER}")
+  $null = Wait-For "native contents exported" {
+    (Test-Path $savePath) -and ((Get-Content $savePath -Raw -Encoding UTF8) -match "Restart proof")
+  }
+  Write-Host "Selected content was saved through the native Windows Save As dialog."
   Click $main "展开 Shimmer Windows memo"
   Click $main "贴边"
   $edge = Window-Of $process '闪念贴边条'
   $null = Element $edge "打开贴边卡片 Shimmer Windows memo"
   Save-Screenshot $edge 'windows-edge'
+  Click $main "置顶窗口"
   Click $main "置顶浮贴"
   $float = Window-Of $process '闪念浮贴'
   $null = Element $float "Shimmer Windows memo"
@@ -374,6 +391,7 @@ try {
   Write-Host "The floating window moved on pointer drag."
   Save-Screenshot $float 'windows-floating'
   Click $float "收回浮贴"
+  Click $main "取消置顶"
   Click $main "取消贴边"
   Click $main "收起卡片"
   Click $main "笔记"
@@ -430,6 +448,7 @@ try {
   Click $main "贴边"
   $edge = Window-Of $process '闪念贴边条'
   $null = Element $edge "打开贴边卡片 Shimmer Windows note"
+  Click $main "置顶窗口"
   Click $main "置顶浮贴"
   $float = Window-Of $process '闪念浮贴'
   $null = Element $float "Shimmer Windows note"
@@ -465,6 +484,7 @@ try {
   $null = Element $float "A note survives a restart"
   Write-Host "The edge strip showed both saved cards while the floating window kept the selected note."
   Click $float "收回浮贴"
+  Click $main "取消置顶"
   Verify-DesktopDrag $main $edge
   Verify-ScreenDock $main 'left'
   Verify-ScreenDock $main 'right'
@@ -519,6 +539,12 @@ try {
   Write-Host ("Interface check failed: " + $_.Exception.Message)
   if ($main) { try { Save-Screenshot $main 'windows-interface-failure' } catch {} }
   if (!$manifest -and $env:PROCESSOR_ARCHITECTURE -ne "ARM64") { throw }
+}
+
+if ($env:SHIMMER_VERIFY_INTERACTIONS_ONLY -eq '1') {
+  if ($interfaceError) { throw $interfaceError }
+  Write-Host "Interaction checks completed. Scheduled reminder delivery is a separate check."
+  return
 }
 
 # Exercise real Windows notifications with the app foregrounded, minimized,

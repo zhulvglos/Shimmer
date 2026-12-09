@@ -15,6 +15,10 @@ on:
       verify_artifact_run:
         description: Existing installer run ID for Windows accessibility verification
         type: string
+      verify_interactions_only:
+        description: Run the desktop interaction checks without the independent notification delivery test
+        type: boolean
+        default: false
       verify_runner:
         description: Windows image for installer verification
         type: choice
@@ -141,6 +145,8 @@ jobs:
           if ($install.ExitCode -notin @(0, 3010)) { throw "MSI installation failed with code $($install.ExitCode)." }
       - name: Verify the installed app with Windows UI Automation
         shell: powershell
+        env:
+          SHIMMER_VERIFY_INTERACTIONS_ONLY: ${{ inputs.verify_interactions_only && '1' || '0' }}
         run: ./scripts/verify-windows-uia.ps1
       - name: Upload native window screenshots
         if: always()

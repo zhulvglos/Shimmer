@@ -618,7 +618,7 @@ function Verify-WorkspaceGeometry($main) {
   Save-Screenshot $main 'windows-pinned-show-desktop'
   Press-ShowDesktop
   Start-Sleep -Milliseconds 700
-  Click $main "取消置顶"
+  # Keep the workspace pinned for the following physical clicks so the runner console cannot cover it.
   Write-Host "Maximize covered the work area; Win+D hid the unpinned workspace and kept the pinned workspace visible."
 }
 

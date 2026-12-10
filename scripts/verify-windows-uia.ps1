@@ -398,6 +398,10 @@ function Verify-ReleaseFixes($main, $process) {
     [System.Windows.Forms.Clipboard]::SetDataObject($formats, $true, 5, 100)
     Click $main "笔记正文"
     [System.Windows.Forms.SendKeys]::SendWait("^v")
+    $null = Wait-For "pasted image in the note editor" {
+      $main.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition) |
+        Where-Object { $_.Current.Name -match '^图片-.+\.png$' } | Select-Object -First 1
+    }
     [System.Windows.Forms.SendKeys]::SendWait("^s")
     $null = Wait-For "clipboard note persisted" {
       $data = Get-Content -LiteralPath $manifest.FullName -Raw -Encoding UTF8 | ConvertFrom-Json

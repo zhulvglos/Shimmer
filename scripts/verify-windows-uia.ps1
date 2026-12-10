@@ -634,7 +634,7 @@ function Verify-WorkspaceGeometry($main) {
         $inFront = [ShimmerMouse]::WorkspaceInFront($handle, $center, ($box.Top + 90))
         if ($iconic -or !$visible -or !$inFront -or
             $next.Left -ne $box.Left -or $next.Top -ne $box.Top -or $next.Right -ne $box.Right -or $next.Bottom -ne $box.Bottom) {
-          Save-Screenshot $main 'windows-pinned-show-desktop-failure'
+          try { Save-Screenshot $main 'windows-pinned-show-desktop-failure' } catch {}
           throw ("Pinned workspace changed on Win+D press {0}, sample {1}: iconic={2}, visible={3}, inFront={4}, bounds={5},{6},{7},{8} expected {9},{10},{11},{12}." -f
             $press, $sample, $iconic, $visible, $inFront, $next.Left, $next.Top, $next.Right, $next.Bottom,
             $box.Left, $box.Top, $box.Right, $box.Bottom)

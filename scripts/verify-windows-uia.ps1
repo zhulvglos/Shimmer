@@ -501,6 +501,13 @@ function Verify-ReleaseFixes($main, $process) {
   Click $main "置顶浮贴"
   $float = Window-Of $process '闪念浮贴'
   $null = Element $float "收回浮贴"
+  $floatHandle = [IntPtr]$float.Current.NativeWindowHandle
+  $floatArea = [System.Windows.Forms.Screen]::FromHandle($floatHandle).WorkingArea
+  # Give the smoke test room to drag in both directions on small CI monitors.
+  if (![ShimmerMouse]::SetWindowPos($floatHandle, [IntPtr](-1), ($floatArea.Left + 110), ($floatArea.Top + 90), 0, 0, 17)) {
+    throw "Could not position the floating card for the resize test."
+  }
+  Start-Sleep -Milliseconds 250
   $before = Client-Bounds $float
   $x = $before.Right - 6
   $y = $before.Bottom - 6

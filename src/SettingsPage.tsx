@@ -1,4 +1,3 @@
-import { RecordingStorage } from "./RecordingStorage";
 import { useEffect, useRef, useState } from "react";
 import {
   enable as enableAutostart,
@@ -12,7 +11,7 @@ import {
   comboOf,
   deviceLabel,
 } from "./App";
-import type { AsrProvider, DeviceOpt, OnlineEngine } from "./App";
+import { DOUBAO_ASR_DEFAULTS, type AsrProvider, type DeviceOpt, type OnlineEngine } from "./App";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { ModelConnection } from "./ModelConnection";
@@ -117,6 +116,8 @@ export function SettingsPage({
   onEngineDefault,
   onlineAsr,
   onOnlineAsr,
+  autoTranscribe,
+  onAutoTranscribe,
   asrProvider,
   onAsrProvider,
   summary,
@@ -146,6 +147,8 @@ export function SettingsPage({
   onEngineDefault: (v: "online" | "local") => void;
   onlineAsr: OnlineEngine;
   onOnlineAsr: (v: OnlineEngine) => void;
+  autoTranscribe: boolean;
+  onAutoTranscribe: (value: boolean) => void;
   asrProvider: AsrProvider;
   onAsrProvider: (provider: AsrProvider) => void;
   summary: OnlineEngine;
@@ -445,11 +448,11 @@ export function SettingsPage({
               <span>接口类型</span>
               <select className="device-select" value={asrProvider} onChange={(event) => onAsrProvider(event.target.value as AsrProvider)}>
                 <option value="openai">OpenAI 兼容</option>
-                <option value="doubao-file-v2">豆包录音文件识别 2.0 · 标准版</option>
+                <option value="doubao-file-v2">豆包录音文件识别 2.0 · 极速版</option>
               </select>
             </label>
             <p className="engine-note">{asrProvider === "doubao-file-v2"
-              ? "测试连接使用固定样本。正式转写从你配置的私有存储临时读取录音。"
+              ? "录完后直接将录音发送给豆包。测试连接使用内置语音，需要开通极速版权限。"
               : "选在线会上传录音，测试使用内置语音。"}</p>
             <label className="engine-field">
               <span>API 地址</span>
@@ -457,7 +460,6 @@ export function SettingsPage({
                 type="text"
                 placeholder="在此填入接口地址"
                 value={onlineAsr.apiUrl}
-                readOnly={asrProvider === "doubao-file-v2"}
                 onChange={(e) => onOnlineAsr({ ...onlineAsr, apiUrl: e.target.value })}
               />
             </label>
@@ -465,13 +467,18 @@ export function SettingsPage({
               <span>{asrProvider === "doubao-file-v2" ? "资源 ID" : "模型 ID"}</span>
               <input
                 type="text"
-                readOnly={asrProvider === "doubao-file-v2"}
                 value={onlineAsr.modelId}
                 onChange={(e) => onOnlineAsr({ ...onlineAsr, modelId: e.target.value })}
               />
             </label>
+            {asrProvider === "doubao-file-v2" && <div className="engine-actions">
+              <button type="button" className="btn-ghost" onClick={() => onOnlineAsr(DOUBAO_ASR_DEFAULTS)}>恢复默认</button>
+              <label className="engine-note auto-transcribe">
+                <input type="checkbox" checked={autoTranscribe} onChange={(event) => onAutoTranscribe(event.target.checked)} />
+                <span>停止后自动转写</span>
+              </label>
+            </div>}
             <ModelConnection key={asrProvider} engine="asr" config={onlineAsr} />
-            {asrProvider === "doubao-file-v2" && <RecordingStorage />}
             {engineDefault !== "online" && <button type="button" className="btn-primary"
               onClick={() => onEngineDefault("online")}>设为默认引擎</button>}
           </div>

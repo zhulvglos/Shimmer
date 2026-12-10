@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { DeviceOpt, OnlineEngine } from "./App";
+import { audioBase64, readRecordingAudio, recordingWav } from "./recordingAudio";
 
 export const DEFAULT_RECORDINGS = "数据文件夹 / recordings";
 
@@ -67,7 +68,8 @@ function asBase64(blob: Blob) {
   });
 }
 
-export function useRecording(folder: string | null, output: string, mic: string, notice: (message: string) => void) {
+export function useRecording(folder: string | null, output: string, mic: string, notice: (message: string, milliseconds?: number) => void,
+  chooseAutoTranscription: () => Promise<OnlineEngine | undefined>) {
   const capture = useRef<Capture | null>(null);
   const pending = useRef<Pending | null>(null);
   const busy = useRef(false);
@@ -78,6 +80,9 @@ export function useRecording(folder: string | null, output: string, mic: string,
   const [elapsed, setElapsed] = useState(0);
   const [recordings, setRecordings] = useState<SavedRecording[]>([]);
   const [loadError, setLoadError] = useState("");
+  const jobs = useRef(new Set<string>());
+  const [transcribing, setTranscribing] = useState<ReadonlySet<string>>(new Set());
+  const autoPending = useRef(false);
   const reload = async () => {
     if (!isTauri() || !folder) return;
     try {
@@ -109,6 +114,49 @@ export function useRecording(folder: string | null, output: string, mic: string,
     return () => window.clearInterval(timer);
   }, [phase]);
 
+  const transcribe = async (id: string, config: OnlineEngine) => {
+    if (!folder || jobs.current.has(id)) return false;
+    jobs.current.add(id);
+    setTranscribing(new Set(jobs.current));
+    try {
+      let wav: string | undefined;
+      if (config.provider === "doubao-file-v2") {
+        const pcm = await recordingWav(await readRecordingAudio(folder, id), true);
+        if (pcm.byteLength > 96 * 1024 * 1024) throw new Error("录音转换后超过 96 MB");
+        wav = await audioBase64(pcm);
+      }
+      if (!alive.current || currentFolder.current !== folder) return false;
+      const saved = await invoke<SavedRecording>("transcribe_recording", { id, folder, config: modelRequest(config), wav });
+      if (alive.current && currentFolder.current === folder) {
+        setRecordings((items) => items.map((item) => item.id === saved.id ? saved : item));
+        notice("录音已转写");
+      }
+      return true;
+    } catch (error) {
+      await reload();
+      throw error;
+    } finally {
+      jobs.current.delete(id);
+      if (alive.current) setTranscribing(new Set(jobs.current));
+    }
+  };
+
+  const afterSave = async (id: string) => {
+    autoPending.current = true;
+    try {
+      const config = await chooseAutoTranscription();
+      autoPending.current = false;
+      if (config && alive.current && currentFolder.current === folder) {
+        notice("录音已保存，正在转写…");
+        await transcribe(id, config);
+      }
+    } catch (error) {
+      if (alive.current && currentFolder.current === folder) {
+        notice(`原录音已保存：${audioError(error, "转写失败，可以重试")}`, 5200);
+      }
+    } finally { autoPending.current = false; }
+  };
+
   const save = async () => {
     if (!pending.current || !folder || busy.current) return;
     busy.current = true;
@@ -119,10 +167,12 @@ export function useRecording(folder: string | null, output: string, mic: string,
       const saved = await invoke<SavedRecording>("save_recording", {
         ...entry, audio, folder, output: output === DEFAULT_RECORDINGS ? null : output,
       });
+      if (!alive.current || currentFolder.current !== folder) return;
       setRecordings((items) => [saved, ...items.filter((item) => item.id !== saved.id)]);
       pending.current = null;
       setPhase("idle");
       notice("录音已保存");
+      void afterSave(saved.id);
     } catch (error) {
       setPhase("failed");
       notice(audioError(error, "保存录音失败，请重试"));
@@ -144,7 +194,7 @@ export function useRecording(folder: string | null, output: string, mic: string,
       }
       return;
     }
-    if (busy.current || pending.current) return;
+    if (busy.current || pending.current || autoPending.current) return;
     if (!isTauri() || !folder) { notice("请在闪念桌面版打开本地数据目录后录音"); return; }
     busy.current = true;
     let stream: MediaStream | undefined;
@@ -194,7 +244,7 @@ export function useRecording(folder: string | null, output: string, mic: string,
   return {
     active: phase === "recording" || phase === "paused", paused: phase === "paused",
     time: recordingDuration(elapsed), toggle, end, phase, recordings, reload, loadError, saving: phase === "saving",
-    retry: save,
+    retry: save, transcribe, transcribing,
     discard: () => { pending.current = null; setPhase("idle"); },
   };
 }

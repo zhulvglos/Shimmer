@@ -8,7 +8,6 @@ mod recordings;
 mod model_service;
 mod model_download;
 mod note_clipboard;
-mod recording_storage;
 
 #[tauri::command]
 fn exit_shimmer(window: tauri::WebviewWindow, app: tauri::AppHandle) -> Result<(), String> {
@@ -45,8 +44,6 @@ fn main() {
             model_download::open_model_download,
             model_download::check_local_model_file,
             model_service::set_model_key,
-            recording_storage::read_recording_storage,
-            recording_storage::save_recording_storage,
             model_service::has_model_key,
             model_service::test_model_connection,
             model_service::transcribe_recording,

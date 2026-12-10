@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent } from "react";
-import { listen } from "@tauri-apps/api/event";
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { invoke } from "@tauri-apps/api/core";
 import { confirm } from "@tauri-apps/plugin-dialog";
-import { audioBase64, readRecordingAudio, recordingWav } from "./recordingAudio";
+import { readRecordingAudio, recordingWav } from "./recordingAudio";
 import { FigIcon, type OnlineEngine } from "./App";
 import { audioError, modelRequest, recordingDuration, type SavedRecording, type useRecording } from "./recordings";
 
@@ -86,7 +85,10 @@ function RecordingPlayback({ item, player, folder, onError }: {
       }}
       onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)} />
     <button type="button" className="recording-play" aria-label={playing ? "暂停播放" : "播放原录音"} disabled={loading}
-      onClick={() => void play()}><span aria-hidden="true">{playing ? "Ⅱ" : "▶"}</span></button>
+      onClick={() => void play()}><svg aria-hidden="true" viewBox="0 0 16 16" fill="currentColor">
+        {playing ? <><rect x="4.5" y="3.5" width="2.2" height="9" rx="0.75" /><rect x="9.3" y="3.5" width="2.2" height="9" rx="0.75" /></>
+          : <path d="M5 3.5 12 8 5 12.5Z" />}
+      </svg></button>
     <input type="range" className="recording-seek" aria-label="播放进度" min={0} max={duration || 1} step={0.1} value={Math.min(time, duration)}
       onChange={(event) => seek(Number(event.target.value))} />
     <span className="recording-clock">{recordingDuration(time * 1000)} / {recordingDuration(duration * 1000)}</span>
@@ -238,13 +240,6 @@ export function RecordingList({ recording, folder, sub, asr, summary, engine, no
   const [progress, setProgress] = useState("");
   const [error, setError] = useState<{ id: string; message: string } | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
-  useEffect(() => {
-    if (!isTauri() || !doubao) return;
-    const stop = listen<string>("shimmer-asr-progress", (event) => {
-      if (busyRef.current) setProgress(event.payload);
-    });
-    return () => { void stop.then((cancel) => cancel()).catch(() => {}); };
-  }, [doubao]);
   const entries = recording.recordings.filter((item) => sub === "recycle" ? item.deleted : !item.deleted &&
     (sub === "transcribed" ? !!item.transcript : sub === "untranscribed" ? !item.transcript : true));
 
@@ -256,31 +251,21 @@ export function RecordingList({ recording, folder, sub, asr, summary, engine, no
     try {
       if (command === "transcribe_recording") {
         if (engine !== "online") throw new Error("请在设置中将在线语音识别设为默认引擎");
-        const message = doubao ? "闪念会将当前录音转换为 WAV，临时上传到你配置的私有存储供豆包读取。继续转写吗？"
+        const message = doubao ? "闪念会将当前录音直接发送给豆包极速版进行转写。继续吗？"
           : "此次转写会把这份原录音上传到你配置的语音识别服务。继续吗？";
         if (!await confirm(message, {
           title: params.confirmAgain ? "重新转写？" : "在线转写", okLabel: "开始转写", cancelLabel: "取消",
         })) return false;
-        delete params.confirmAgain;
-        if (doubao) {
-          const storage = await invoke("read_recording_storage");
-          if (!storage) throw new Error("请先在设置 → 转写引擎配置豆包录音暂存");
-          setProgress("正在转换当前录音并提交豆包…");
-          const wav = await recordingWav(await readRecordingAudio(folder, id), true);
-          if (wav.byteLength > 96 * 1024 * 1024) throw new Error("录音转换后超过 96 MB");
-          params.wav = await audioBase64(wav);
-        } else setProgress("正在转写…");
+        return await recording.transcribe(id, asr);
       } else if (command === "summarize_recording") {
         setProgress("正在生成纪要…");
       }
       await invoke(command, { id, folder, ...params });
       await recording.reload();
-      if (command === "transcribe_recording") notice("录音已转写");
       if (command === "summarize_recording") notice("纪要已生成");
       return true;
     } catch (error) {
       setError({ id, message: audioError(error, "操作失败，请重试") });
-      if (command === "transcribe_recording") await recording.reload();
       return false;
     } finally { busyRef.current = false; setProgress(""); setBusy(null); }
   };
@@ -300,7 +285,8 @@ export function RecordingList({ recording, folder, sub, asr, summary, engine, no
     {entries.length === 0 && <p className="empty-card">{sub ? "这里还没有录音" : "还没有录音，点上方的话筒图标开始录"}</p>}
     {folder && entries.map((item) => <RecordingCard key={item.id} item={item} open={selected === item.id}
       toggle={() => { setError(null); setSelected(selected === item.id ? null : item.id); }}
-      folder={folder} busy={!!busy} progress={busy === item.id ? progress : ""}
+      folder={folder} busy={!!busy || recording.transcribing.has(item.id)}
+      progress={recording.transcribing.has(item.id) ? "正在发送录音，等待转写结果…" : busy === item.id ? progress : ""}
       error={error?.id === item.id ? error.message : ""} asr={asr} summary={summary}
       act={(command, params) => act(item.id, command, params)} onError={(message) => setError(message ? { id: item.id, message } : null)}
       exportNote={() => item.transcript && saveNote(recordingTitle(item), item.transcript)} />)}

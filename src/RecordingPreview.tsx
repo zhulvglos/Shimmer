@@ -36,8 +36,8 @@ export function RecordingPreview({ recording, mic, devices, onMic, icon, compact
       </div>
     </div>
   </div>;
-  const status = <div className="rec-status" role="status"><i />{paused ? "已暂停" : "录音中"}</div>;
-  if (compact) return <div className={`rec-compact${paused ? " paused" : ""}`}>{status}<strong>{time}</strong>{actions}{confirmation}</div>;
+  const status = <div className="rec-status" role="status"><i />{compact && <strong>{time}</strong>}{paused ? "已暂停" : "录音中"}</div>;
+  if (compact) return <div className={`rec-compact${paused ? " paused" : ""}`}>{status}{actions}{confirmation}</div>;
   const label = (device: Device) => device.virtual ? `${device.label}（虚拟）` : device.label;
   const selectedDevice = devices.find((device) => device.id === mic) ?? devices[0];
   return <section className={`rec-hero${paused ? " paused" : " recording"}`} aria-label="录音面板">

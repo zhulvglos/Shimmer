@@ -237,46 +237,104 @@ pub fn set_workspace_shape(window: tauri::WebviewWindow, rects: Vec<[i32; 4]>, r
     Ok(())
 }
 
+#[cfg(windows)]
+mod show_desktop {
+    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+    use std::sync::OnceLock;
+    use std::time::{Duration, Instant};
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows_sys::Win32::UI::{
+        Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LWIN, VK_RWIN},
+        Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
+        WindowsAndMessaging::{
+            IsIconic, IsWindow, IsWindowVisible, GWL_STYLE, SC_MINIMIZE, SC_RESTORE,
+            STYLESTRUCT, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+            WINDOWPOS, WM_NCDESTROY, WM_STYLECHANGING, WM_SYSCOMMAND, WM_WINDOWPOSCHANGING,
+            WS_MAXIMIZE, WS_MINIMIZE, WS_VISIBLE,
+        },
+    };
+
+    const SUBCLASS_ID: usize = 1;
+    static GENERATION: AtomicUsize = AtomicUsize::new(0);
+    static GUARD_UNTIL: AtomicU64 = AtomicU64::new(0);
+
+    fn milliseconds() -> u64 {
+        static START: OnceLock<Instant> = OnceLock::new();
+        START.get_or_init(Instant::now).elapsed().as_millis() as u64
+    }
+
+    fn chord_down() -> bool {
+        let down = |key| unsafe { GetAsyncKeyState(key) < 0 };
+        down(i32::from(b'D')) && (down(i32::from(VK_LWIN)) || down(i32::from(VK_RWIN)))
+    }
+
+    fn workspace_visible(hwnd: HWND) -> bool {
+        unsafe { IsWindowVisible(hwnd) != 0 && IsIconic(hwnd) == 0 }
+    }
+
+    unsafe extern "system" fn prevent_shell_minimize(
+        hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM, _: usize, _: usize,
+    ) -> LRESULT {
+        if message == WM_NCDESTROY {
+            RemoveWindowSubclass(hwnd, Some(prevent_shell_minimize), SUBCLASS_ID);
+        }
+
+        // Protect the current position and state before Windows starts its animation.
+        // Keep the guard briefly after key-up because the shell posts the request asynchronously.
+        if chord_down() && workspace_visible(hwnd) {
+            GUARD_UNTIL.store(milliseconds() + 500, Ordering::Relaxed);
+        }
+        if milliseconds() < GUARD_UNTIL.load(Ordering::Relaxed) {
+            match message {
+                WM_SYSCOMMAND if matches!((wparam & 0xfff0) as u32, SC_MINIMIZE | SC_RESTORE) => return 0,
+                WM_STYLECHANGING if wparam as i32 == GWL_STYLE && lparam != 0 => {
+                    let style = &mut *(lparam as *mut STYLESTRUCT);
+                    let state = WS_MINIMIZE | WS_MAXIMIZE | WS_VISIBLE;
+                    style.styleNew = (style.styleNew & !state) | (style.styleOld & state);
+                }
+                WM_WINDOWPOSCHANGING if lparam != 0 => {
+                    let change = &mut *(lparam as *mut WINDOWPOS);
+                    change.flags = (change.flags & !SWP_HIDEWINDOW) |
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
+                }
+                _ => {}
+            }
+        }
+        DefSubclassProc(hwnd, message, wparam, lparam)
+    }
+
+    pub fn set(handle: usize, enabled: bool) {
+        let hwnd = handle as HWND;
+        let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+        GUARD_UNTIL.store(0, Ordering::Relaxed);
+        if !enabled {
+            unsafe { RemoveWindowSubclass(hwnd, Some(prevent_shell_minimize), SUBCLASS_ID); }
+            return;
+        }
+        if unsafe { SetWindowSubclass(hwnd, Some(prevent_shell_minimize), SUBCLASS_ID, 0) } == 0 { return; }
+
+        std::thread::spawn(move || {
+            let hwnd = handle as HWND;
+            let mut pressed = false;
+            while GENERATION.load(Ordering::SeqCst) == generation && unsafe { IsWindow(hwnd) != 0 } {
+                let down = chord_down();
+                if down && !pressed && workspace_visible(hwnd) {
+                    GUARD_UNTIL.store(milliseconds() + 500, Ordering::Relaxed);
+                }
+                pressed = down;
+                std::thread::sleep(Duration::from_millis(8));
+            }
+        });
+    }
+}
+
 #[tauri::command]
 pub fn keep_visible_on_show_desktop(window: tauri::WebviewWindow, enabled: bool) -> Result<(), String> {
     crate::folder_data::check_main(&window)?;
     #[cfg(windows)]
     {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        use std::time::{Duration, Instant};
-        use windows_sys::Win32::UI::{
-            Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LWIN, VK_RWIN},
-            WindowsAndMessaging::{IsIconic, IsWindow, IsWindowVisible, SetWindowPos, ShowWindowAsync,
-                HWND_TOPMOST, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE},
-        };
-        static GENERATION: AtomicUsize = AtomicUsize::new(0);
-        let id = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
-        if enabled {
-            let handle = window.hwnd().map_err(|error| error.to_string())?.0 as usize;
-            std::thread::spawn(move || {
-                let window = handle as windows_sys::Win32::Foundation::HWND;
-                let mut pressed = false;
-                let mut restore_until = None;
-                let mut was_visible = false;
-                while GENERATION.load(Ordering::SeqCst) == id && unsafe { IsWindow(window) != 0 } {
-                    let down = |key| unsafe { GetAsyncKeyState(key) < 0 };
-                    let show_desktop = down(i32::from(b'D')) && (down(i32::from(VK_LWIN)) || down(i32::from(VK_RWIN)));
-                    let visible = unsafe { IsWindowVisible(window) != 0 && IsIconic(window) == 0 };
-                    if show_desktop && !pressed && (visible || was_visible) {
-                        restore_until = Some(Instant::now() + Duration::from_millis(550));
-                    }
-                    pressed = show_desktop;
-                    if restore_until.is_some_and(|deadline| Instant::now() < deadline) && !visible {
-                        unsafe {
-                            ShowWindowAsync(window, SW_SHOWNOACTIVATE);
-                            SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
-                        }
-                    }
-                    was_visible = visible;
-                    std::thread::sleep(Duration::from_millis(12));
-                }
-            });
-        }
+        let handle = window.hwnd().map_err(|error| error.to_string())?.0 as usize;
+        window.run_on_main_thread(move || show_desktop::set(handle, enabled)).map_err(|error| error.to_string())?;
     }
     #[cfg(not(windows))]
     let _ = enabled;

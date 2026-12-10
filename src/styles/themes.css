@@ -1043,8 +1043,6 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .recording-actions { margin-top: 7px; display: flex; flex-wrap: wrap; gap: 5px; }
 .recording-actions button { min-height: 28px; padding-inline: 6px; }
 .recording-actions .recording-primary { background: var(--accent); color: white; border-radius: 7px; padding-inline: 10px; }
-.recording-storage { margin-top: 8px; border-top: 1px solid var(--border); padding-top: 8px; }
-.recording-storage > summary { cursor: pointer; font-size: var(--font-sm); color: var(--accent-hover); font-weight: 700; }
 .recording-text { overflow-wrap: anywhere; white-space: pre-wrap; }
 
 .workspace-frame { position: relative; width: 100%; height: 100%; padding-inline: 110px; }
@@ -1083,3 +1081,12 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .workspace-resize-southwest, .workspace-resize-southeast { bottom: 0; width: 14px; height: 14px; }
 .workspace-resize-southwest { left: 110px; cursor: nesw-resize; }
 .workspace-resize-southeast { right: 110px; cursor: nwse-resize; }
+
+.app-shell > .rec-compact { flex: none; margin: 4px 10px 0; min-height: 46px; padding: 6px 9px; background: #241d38; color: white; }
+.app-shell > .rec-compact .rec-status { color: white; font-weight: 400; }
+.app-shell > .rec-compact strong { font-size: var(--font-base); font-variant-numeric: tabular-nums; }
+.app-shell > .rec-compact .rec-cancel { color: white; background: transparent; border-color: #bcb4cc; }
+.app-shell > .rec-compact .rec-actions button { padding-inline: 6px; }
+.app-shell > .rec-compact .rec-actions button svg { width: 10px; height: 10px; }
+.auto-transcribe { display: inline-flex; align-items: center; gap: 3px; }
+.recording-play svg { width: 16px; height: 16px; }

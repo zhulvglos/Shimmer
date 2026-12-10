@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
-import { listen } from "@tauri-apps/api/event";
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { invoke } from "@tauri-apps/api/core";
 import type { OnlineEngine } from "./App";
 import { audioError, modelRequest } from "./recordings";
 
@@ -16,11 +15,6 @@ export function ModelConnection({ engine, config }: { engine: "asr" | "summary";
     void invoke<boolean>("has_model_key", { engine: credential }).then((exists) => { if (live) setSaved(exists); }).catch(() => {});
     return () => { live = false; };
   }, [credential]);
-  useEffect(() => {
-    if (!doubao || !isTauri()) return;
-    const stop = listen<string>("shimmer-asr-test-progress", (event) => setMessage(event.payload));
-    return () => { void stop.then((cancel) => cancel()).catch(() => {}); };
-  }, [doubao]);
   const save = async (secret: string) => {
     await invoke("set_model_key", { engine: credential, secret });
     setSaved(!!secret.trim());
@@ -33,6 +27,10 @@ export function ModelConnection({ engine, config }: { engine: "asr" | "summary";
       if (mode === "clear") { await save(""); setMessage("已清除保存的密钥"); return; }
       if (key.trim()) await save(key);
       if (mode === "save") { setMessage("密钥已保存到 Windows 凭据管理器"); return; }
+      if (doubao && (!config.apiUrl.trim() || !config.modelId.trim())) {
+        setMessage("请填写 API 地址和资源 ID，或恢复默认配置。");
+        return;
+      }
       const result = await invoke<string>("test_model_connection", { engine, config: modelRequest(config) });
       setMessage(`连接成功 · ${result}`);
     } catch (error) { setMessage(audioError(error, "操作失败，请在 Windows 版检查模型设置")); }

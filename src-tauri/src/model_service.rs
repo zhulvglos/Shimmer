@@ -1,7 +1,6 @@
-use crate::{folder_data::check_main, recording_storage, recordings::{self, Recording, TranscriptSegment, Transcription}};
+use crate::{folder_data::check_main, recordings::{self, Recording, TranscriptSegment, Transcription}};
 use base64::{engine::general_purpose::STANDARD, Engine};
-use tauri::Emitter;
-use reqwest::{multipart, Client, Response, Url};
+use reqwest::{multipart, Client, Request, Response, Url};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -20,7 +19,6 @@ fn purpose(engine: &str) -> Result<&str> {
     match engine {
         "asr" => Ok("asr"),
         "asr-doubao" => Ok("asr-doubao"),
-        "asr-storage" => Ok("asr-storage"),
         "summary" => Ok("summary"),
         _ => Err("未知模型用途".into()),
     }
@@ -60,7 +58,7 @@ pub fn has_model_key(window: tauri::WebviewWindow, engine: String) -> Result<boo
     Ok(stored_key(&engine)?.is_some())
 }
 
-pub(crate) fn stored_key(engine: &str) -> Result<Option<String>> {
+fn stored_key(engine: &str) -> Result<Option<String>> {
     purpose(engine)?;
     #[cfg(windows)]
     {
@@ -140,80 +138,62 @@ async fn transcribe(config: &ModelConfig, key: &str, audio: Vec<u8>, test: bool)
     text_at(&result, "/text")
 }
 
-const DOUBAO_SUBMIT: &str = "https://openspeech.bytedance.com/api/v3/auc/bigmodel/submit";
-const DOUBAO_QUERY: &str = "https://openspeech.bytedance.com/api/v3/auc/bigmodel/query";
-const DOUBAO_RESOURCE: &str = "volc.seedasr.auc";
-const DOUBAO_SAMPLE: &str = "https://raw.githubusercontent.com/ggml-org/whisper.cpp/master/samples/jfk.wav";
+const MAX_DOUBAO_WAV: usize = 96 * 1024 * 1024;
 
 fn is_doubao(config: &ModelConfig) -> bool {
     config.provider.as_deref() == Some("doubao-file-v2")
 }
 
-fn doubao_status(response: &Response) -> Result<&str> {
-    let code = response.headers().get("X-Api-Status-Code").and_then(|value| value.to_str().ok());
-    if !response.status().is_success() {
-        return Err(format!("豆包返回 HTTP {}。请检查 API Key、模型权限和额度。", response.status().as_u16()));
-    }
-    match code {
-        Some(status @ ("20000000" | "20000001" | "20000002")) => Ok(status),
-        Some("20000003") => Err("豆包未检测到人声".into()),
-        Some("45000151") => Err("豆包无法识别音频格式，请用闪念导出的 WAV".into()),
-        Some("45000132") => Err("音频超过豆包的文件大小限制".into()),
-        Some("55000031" | "45000002") => Err("豆包未读到有效音频，请检查 WAV 链接和有效期".into()),
-        Some(status) => Err(format!("豆包任务失败（{status}），请检查音频链接、模型服务和额度")),
-        None => Err("豆包接口未返回任务状态".into()),
-    }
-}
-
-async fn transcribe_doubao(window: &tauri::WebviewWindow, key: &str, audio_url: &str, test: bool) -> Result<Transcription> {
-    let audio_url = Url::parse(audio_url)
-        .map_err(|_| "请提供豆包服务可直接访问的 HTTPS WAV 链接")?;
-    if audio_url.scheme() != "https" || audio_url.host_str().is_none()
-        || !audio_url.username().is_empty() || audio_url.password().is_some() || audio_url.fragment().is_some()
+fn doubao_request(client: &Client, config: &ModelConfig, key: &str, audio: String) -> Result<Request> {
+    let url = Url::parse(config.api_url.trim()).map_err(|_| "请填写豆包极速版的 HTTPS API 地址")?;
+    if url.scheme() != "https" || url.host_str() != Some("openspeech.bytedance.com")
+        || !url.username().is_empty() || url.password().is_some() || url.query().is_some() || url.fragment().is_some()
+        || url.port().is_some() || url.path() != "/api/v3/auc/bigmodel/recognize/flash"
     {
-        return Err("请提供有效的 HTTPS WAV 链接".into());
+        return Err("请填写官方豆包极速版 API 地址，或在设置中恢复默认".into());
     }
-    let client = client(18)?;
-    let request_id = uuid::Uuid::new_v4().to_string();
-    let request = |url: &'static str| client.post(url)
+    let resource = config.model_id.trim();
+    if resource.is_empty() { return Err("请填写豆包极速版资源 ID".into()); }
+    client.post(url)
         .header("X-Api-Key", key)
-        .header("X-Api-Resource-Id", DOUBAO_RESOURCE)
-        .header("X-Api-Request-Id", request_id.as_str());
-    let response = request(DOUBAO_SUBMIT).header("X-Api-Sequence", "-1")
+        .header("X-Api-Resource-Id", resource)
+        .header("X-Api-Request-Id", uuid::Uuid::new_v4().to_string())
+        .header("X-Api-Sequence", "-1")
         .json(&json!({
             "user": { "uid": "shimmer" },
-            "audio": { "url": audio_url.as_str(), "format": "wav", "codec": "raw", "rate": 16000, "bits": 16, "channel": 1 },
+            "audio": { "data": audio },
             "request": { "model_name": "bigmodel", "enable_itn": true, "show_utterances": true, "enable_speaker_info": true }
         }))
-        .send().await.map_err(network_error)?;
-    if doubao_status(&response)? != "20000000" { return Err("豆包未确认提交任务".into()); }
+        .build().map_err(|_| "无法构造豆包极速版请求".into())
+}
 
-    let event = if test { "shimmer-asr-test-progress" } else { "shimmer-asr-progress" };
-    let _ = window.emit(event, "任务已提交，等待豆包返回转写结果…");
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(if test { 90 } else { 300 });
-    while tokio::time::Instant::now() < deadline {
-        tokio::time::sleep(Duration::from_secs(2)).await;
-        let response = request(DOUBAO_QUERY).json(&json!({})).send().await.map_err(network_error)?;
-        if doubao_status(&response)? == "20000000" {
-            let result = body(response).await?;
-            let sections = result.pointer("/result/utterances").and_then(Value::as_array);
-            let segments = sections.into_iter().flatten().filter_map(|item| {
-                let speaker = item.pointer("/additions/speaker").or_else(|| item.get("speaker"))
-                    .and_then(|speaker| speaker.as_str().map(str::to_owned).or_else(|| speaker.as_u64().map(|id| id.to_string())));
-                Some(TranscriptSegment {
-                    text: item.get("text")?.as_str()?.to_owned(),
-                    start_ms: item.get("start_time")?.as_u64()?,
-                    speaker,
-                })
-            }).collect();
-            return Ok(Transcription { text: text_at(&result, "/result/text")?, model: "豆包录音文件识别 2.0 · 标准版".into(), segments });
-        }
-    }
-    if test {
-        Err(format!("测试已提交，豆包尚未返回转写结果（任务 ID {request_id}）"))
-    } else {
-        Err(format!("豆包尚未返回转写结果（任务 ID {request_id}），原录音已保留，可重试"))
-    }
+async fn transcribe_doubao(config: &ModelConfig, key: &str, audio: String, test: bool) -> Result<Transcription> {
+    let client = client(if test { 45 } else { 300 })?;
+    let request = doubao_request(&client, config, key, audio)?;
+    let response = client.execute(request).await.map_err(network_error)?;
+    let api_status = response.headers().get("X-Api-Status-Code").and_then(|value| value.to_str().ok());
+    let failure = match (response.status().as_u16(), api_status) {
+        (401 | 403, _) => Some("请检查 API Key，以及是否已开通豆包录音文件识别极速版权限".into()),
+        (413, _) | (_, Some("45000132")) => Some("音频超过豆包极速版的大小限制".into()),
+        (429, _) => Some("豆包服务繁忙或额度不足，请稍后重试并检查额度".into()),
+        (_, Some("20000003")) => Some("豆包未检测到人声".into()),
+        (_, Some("45000151" | "45000002" | "55000031")) => Some("豆包无法读取录音，请检查音频内容后重试".into()),
+        (_, Some("20000000")) if response.status().is_success() => None,
+        (_, Some(code)) => Some(format!("豆包极速版返回错误（{code}），请检查权限和额度或稍后重试")),
+        (status, _) => Some(format!("豆包极速版未返回有效结果（HTTP {status}）")),
+    };
+    if let Some(message) = failure { return Err(message); }
+    let result = body(response).await?;
+    let segments = result.pointer("/result/utterances").and_then(Value::as_array).into_iter().flatten().filter_map(|item| {
+        let speaker = item.pointer("/additions/speaker").or_else(|| item.get("speaker"))
+            .and_then(|speaker| speaker.as_str().map(str::to_owned).or_else(|| speaker.as_u64().map(|id| id.to_string())));
+        Some(TranscriptSegment {
+            text: item.get("text")?.as_str()?.to_owned(),
+            start_ms: item.get("start_time")?.as_u64()?,
+            speaker,
+        })
+    }).collect();
+    Ok(Transcription { text: text_at(&result, "/result/text")?, model: "豆包录音文件识别 2.0 · 极速版".into(), segments })
 }
 
 async fn summarize(config: &ModelConfig, key: &str, transcript: &str, test: bool) -> Result<String> {
@@ -232,7 +212,8 @@ async fn summarize(config: &ModelConfig, key: &str, transcript: &str, test: bool
 pub async fn test_model_connection(window: tauri::WebviewWindow, engine: String, config: ModelConfig) -> Result<String> {
     check_main(&window)?;
     if engine == "asr" && is_doubao(&config) {
-        return transcribe_doubao(&window, &model_key("asr-doubao")?, DOUBAO_SAMPLE, true).await.map(|result| result.text);
+        let sample = STANDARD.encode(include_bytes!("../audio/connection-test.wav"));
+        return transcribe_doubao(&config, &model_key("asr-doubao")?, sample, true).await.map(|result| result.text);
     }
     let key = model_key(&engine)?;
     match engine.as_str() {
@@ -250,13 +231,11 @@ pub async fn transcribe_recording(window: tauri::WebviewWindow, folder: String, 
             recordings::check_recording_available(&folder, &id).await?;
             let key = model_key("asr-doubao")?;
             let encoded = wav.ok_or("没有收到转写用音频")?;
-            if encoded.len() > 128 * 1024 * 1024 { return Err("录音转换后超过 96 MB".into()); }
-            let audio = STANDARD.decode(encoded).map_err(|_| "无法读取转写用音频")?;
+            if encoded.len() > MAX_DOUBAO_WAV / 3 * 4 { return Err("录音转换后超过 96 MB".into()); }
+            let audio = STANDARD.decode(&encoded).map_err(|_| "无法读取转写用音频")?;
             if !(audio.starts_with(b"RIFF") && audio.get(8..12) == Some(&b"WAVE"[..])) { return Err("转写用 WAV 格式无效".into()); }
-            let temporary = recording_storage::upload(audio).await?;
-            let response = transcribe_doubao(&window, &key, temporary.url.as_str(), false).await;
-            temporary.clear().await;
-            return response;
+            drop(audio);
+            return transcribe_doubao(&config, &key, encoded, false).await;
         }
         let key = model_key("asr")?;
         let bytes = recordings::load_audio(folder.clone(), id.clone()).await?;

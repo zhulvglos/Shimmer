@@ -617,16 +617,33 @@ function Verify-WorkspaceGeometry($main) {
   Click $main "置顶窗口"
   $null = Element $main "取消置顶"
   Start-Sleep -Milliseconds 200
-  Press-ShowDesktop
-  Start-Sleep -Milliseconds 700
   $box = Client-Bounds $main
-  if ([ShimmerMouse]::IsIconic($handle) -or ![ShimmerMouse]::IsWindowVisible($handle) -or
-      ![ShimmerMouse]::WorkspaceInFront($handle, [int](($box.Left + $box.Right) / 2), ($box.Top + 90))) {
-    throw "Win+D hid the pinned workspace or covered it with the desktop."
+  $center = [int](($box.Left + $box.Right) / 2)
+  for ($press = 1; $press -le 4; $press++) {
+    [ShimmerMouse]::keybd_event(0x5B, 0, 0, [UIntPtr]::Zero)
+    [ShimmerMouse]::keybd_event(0x44, 0, 0, [UIntPtr]::Zero)
+    try {
+      for ($sample = 0; $sample -lt 45; $sample++) {
+        if ($sample -eq 5) {
+          [ShimmerMouse]::keybd_event(0x44, 0, 2, [UIntPtr]::Zero)
+          [ShimmerMouse]::keybd_event(0x5B, 0, 2, [UIntPtr]::Zero)
+        }
+        $next = Client-Bounds $main
+        if ([ShimmerMouse]::IsIconic($handle) -or ![ShimmerMouse]::IsWindowVisible($handle) -or
+            ![ShimmerMouse]::WorkspaceInFront($handle, $center, ($box.Top + 90)) -or
+            $next.Left -ne $box.Left -or $next.Top -ne $box.Top -or $next.Right -ne $box.Right -or $next.Bottom -ne $box.Bottom) {
+          throw "Pinned workspace was hidden, covered, moved or resized on Win+D press $press at sample $sample."
+        }
+        Start-Sleep -Milliseconds 18
+      }
+    } finally {
+      if ($sample -lt 5) {
+        [ShimmerMouse]::keybd_event(0x44, 0, 2, [UIntPtr]::Zero)
+        [ShimmerMouse]::keybd_event(0x5B, 0, 2, [UIntPtr]::Zero)
+      }
+    }
+    if ($press -eq 1) { Save-Screenshot $main 'windows-pinned-show-desktop' }
   }
-  Save-Screenshot $main 'windows-pinned-show-desktop'
-  Press-ShowDesktop
-  Start-Sleep -Milliseconds 700
   # Keep the workspace pinned for the following physical clicks so the runner console cannot cover it.
   Write-Host "Maximize covered the work area; Win+D hid the unpinned workspace and kept the pinned workspace visible."
 }

@@ -1357,10 +1357,10 @@ export interface OnlineEngine {
   provider?: AsrProvider;
 }
 
-const doubaoAsr: OnlineEngine = {
+export const DOUBAO_ASR_DEFAULTS: OnlineEngine = {
   provider: "doubao-file-v2",
-  apiUrl: "https://openspeech.bytedance.com/api/v3/auc/bigmodel/submit",
-  modelId: "volc.seedasr.auc",
+  apiUrl: "https://openspeech.bytedance.com/api/v3/auc/bigmodel/recognize/flash",
+  modelId: "volc.bigasr.auc_turbo",
 };
 
 /* ---------- 各页内容区（P0：全部为空态，不编造内容） ---------- */
@@ -1667,7 +1667,6 @@ function TabContent({
 
   return (
     <div className="tab-content" data-tab={tab}>
-      {tab !== "recording" && recordingPanel(true)}
       <div className={tab === "notes" || tab === "news" ? "subnav subnav--3" : "subnav"}>
         {subnav.map((s) => {
           const btn = (
@@ -1925,6 +1924,8 @@ export default function App() {
     modelId: "",
   });
   const [asrProvider, setAsrProvider] = useStored<AsrProvider>("shimmer.asrProvider", "openai");
+  const [doubaoAsr, setDoubaoAsr] = useStored<OnlineEngine>("shimmer.doubaoAsr.flash", DOUBAO_ASR_DEFAULTS);
+  const [autoTranscribe, setAutoTranscribe] = useStored<"ask" | "on" | "off">("shimmer.autoTranscribe", "ask");
   const activeAsr = asrProvider === "doubao-file-v2" ? doubaoAsr : onlineAsr;
   const [summary, setSummary] = useStored<OnlineEngine>("shimmer.summary", {
     apiUrl: "",
@@ -1948,7 +1949,26 @@ export default function App() {
   const [speaker, setSpeaker] = useStored("shimmer.speaker", "spk-realtek");
   const [recFolder, setRecFolder] = useStored("shimmer.recFolder", DEFAULT_RECORDINGS);
   const microphones = useMicrophones();
-  const recording = useRecording(boot === null && !loadingFolder ? activeFolder : null, recFolder, mic, showToast);
+  const chooseAutoTranscription = async () => {
+    if (engineDefault !== "online" || asrProvider !== "doubao-file-v2" || autoTranscribe === "off") return;
+    if (!activeAsr.apiUrl.trim() || !activeAsr.modelId.trim()) {
+      showToast("录音已保存，请补齐豆包极速版配置", 4500);
+      return;
+    }
+    if (!await invoke<boolean>("has_model_key", { engine: "asr-doubao" })) {
+      showToast("录音已保存，请先配置豆包极速版 API Key", 4500);
+      return;
+    }
+    if (autoTranscribe === "ask") {
+      const agreed = await confirm("开启后，点击停止会先保存原录音，再把这段录音直接发送给豆包极速版。你可以在设置中关闭。", {
+        title: "停止后自动转写？", okLabel: "开启并转写", cancelLabel: "仅保存录音",
+      });
+      setAutoTranscribe(agreed ? "on" : "off");
+      if (!agreed) return;
+    }
+    return activeAsr;
+  };
+  const recording = useRecording(boot === null && !loadingFolder ? activeFolder : null, recFolder, mic, showToast, chooseAutoTranscription);
   const recordingPending = recording.phase !== "idle";
   const recordingActions = useRef(recording);
   recordingActions.current = recording;
@@ -2610,6 +2630,11 @@ export default function App() {
       </header>
       )}
 
+      {boot === null && recording.active && (settingsOpen || tab !== "recording") && (
+        <RecordingPreview recording={recording} mic={mic} devices={microphones} onMic={setMic}
+          icon={<FigIcon name="secondary-recording-mic" />} compact onEnd={recording.end} />
+      )}
+
       {boot === null && !settingsOpen && searchOpen && (
         <SearchBar
           cards={cards}
@@ -2680,7 +2705,14 @@ export default function App() {
                 engineDefault={engineDefault}
                 onEngineDefault={setEngineDefault}
                 onlineAsr={activeAsr}
-                onOnlineAsr={setOnlineAsr}
+                onOnlineAsr={asrProvider === "doubao-file-v2" ? setDoubaoAsr : setOnlineAsr}
+                autoTranscribe={autoTranscribe === "on"}
+                onAutoTranscribe={async (value) => {
+                  if (!value) { setAutoTranscribe("off"); return; }
+                  if (await confirm("开启后，停止录音时会先保存原录音，再把录音发送给豆包极速版。", {
+                    title: "停止后自动转写？", okLabel: "开启", cancelLabel: "取消",
+                  })) setAutoTranscribe("on");
+                }}
                 asrProvider={asrProvider}
                 onAsrProvider={setAsrProvider}
                 summary={summary}

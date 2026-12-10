@@ -253,7 +253,7 @@ function Verify-DesktopDrag($Window, $Rail) {
 function Move-ToInterior($Window, $Area) {
   $frame = Client-Bounds $Window
   $centerX = $Area.Left + [int](($Area.Width - ($frame.Right - $frame.Left)) / 2)
-  $centerY = $Area.Top + [Math]::Max(0, [Math]::Min(50, $Area.Height - ($frame.Bottom - $frame.Top) - 12))
+  $centerY = $Area.Top + [Math]::Max(24, [Math]::Min(50, $Area.Height - ($frame.Bottom - $frame.Top) - 12))
   $grab = Start-TitleDrag $Window
   try {
     for ($i = 1; $i -le 10; $i++) {

@@ -365,6 +365,15 @@ function Find-VisibleNamed($Root, $Name) {
     Select-Object -First 1
 }
 
+function Hide-MainToTray($main) {
+  $handle = [IntPtr]$main.Current.NativeWindowHandle
+  if (![ShimmerMouse]::IsWindowVisible($handle)) { return }
+  $button = Element $main "最小化到托盘"
+  $action = $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)
+  $action.Invoke()
+  $null = Wait-For "main window hidden to the tray" { ![ShimmerMouse]::IsWindowVisible($handle) } 6
+}
+
 function Verify-TrayExit($main, $process) {
   $tray = [Windows.Automation.AutomationElement]::FromHandle([ShimmerMouse]::FindWindow("Shell_TrayWnd", $null))
   $desktop = [Windows.Automation.AutomationElement]::RootElement
@@ -378,6 +387,7 @@ function Verify-TrayExit($main, $process) {
     Click-Node $overflow
     $trayIcon = Wait-For "Shimmer notification area icon" { Find-VisibleNamed $desktop "闪念*" } 6
   }
+  Write-Host ("Selected notification icon: " + $trayIcon.Current.Name)
   Right-Click-Node $trayIcon
   $entry = Wait-For "tray Exit menu item" { Find-VisibleNamed $desktop "退出" } 8
   Click-Node $entry
@@ -428,7 +438,7 @@ function Verify-ReleaseFixes($main, $process) {
   Click $main "展开 Floating resize check"
   Click $main "置顶浮贴"
   $float = Window-Of $process '闪念浮贴'
-  $null = Element $float "Floating resize check"
+  $null = Element $float "收回浮贴"
   $before = Client-Bounds $float
   $x = $before.Right - 3
   $y = $before.Bottom - 3
@@ -462,7 +472,7 @@ function Verify-ReleaseFixes($main, $process) {
   Save-Screenshot $float 'windows-float-resized'
   Write-Host "The floating card grew via both bottom-right and left-edge drags."
   Click $float "收回浮贴"
-  Click $main "最小化到托盘"
+  Hide-MainToTray $main
   Verify-TrayExit $main $process
 }
 
@@ -607,8 +617,7 @@ try {
       try { Save-Screenshot $main 'windows-release-fixes-failure' } catch {}
       if (!$process.HasExited) {
         try {
-          $trayButton = Find-VisibleNamed $main "最小化到托盘"
-          if ($trayButton) { Click-Node $trayButton }
+          Hide-MainToTray $main
           Verify-TrayExit $main $process
         } catch { Write-Warning $_ }
       }

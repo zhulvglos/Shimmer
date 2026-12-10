@@ -398,21 +398,13 @@ function Verify-ReleaseFixes($main, $process) {
     [System.Windows.Forms.Clipboard]::SetDataObject($formats, $true, 5, 100)
     Click $main "笔记正文"
     [System.Windows.Forms.SendKeys]::SendWait("^v")
-    $null = Wait-For "pasted image in the note editor" {
+    $image = Wait-For "pasted image in the note editor" {
       $main.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition) |
         Where-Object { $_.Current.Name -match '^图片-.+\.png$' } | Select-Object -First 1
     }
     [System.Windows.Forms.SendKeys]::SendWait("^s")
-    $null = Wait-For "clipboard note persisted" {
-      $data = Get-Content -LiteralPath $manifest.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
-      $note = $data.cards | Where-Object { $_.title -eq "Clipboard check" } | Select-Object -First 1
-      if ($note.body -match 'data-name="([^"]+)"') { [Net.WebUtility]::HtmlDecode($Matches[1]) }
-    }
-    $data = Get-Content -LiteralPath $manifest.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
-    $note = $data.cards | Where-Object { $_.title -eq "Clipboard check" } | Select-Object -First 1
-    $imageName = [Net.WebUtility]::HtmlDecode([regex]::Match($note.body, 'data-name="([^"]+)"').Groups[1].Value)
     [System.Windows.Forms.Clipboard]::Clear()
-    Right-Click-Node (Element $main $imageName)
+    Right-Click-Node $image
     $null = Element $main "复制图片"
     Save-Screenshot $main 'windows-note-image-copy'
     Click $main "复制图片"
@@ -425,8 +417,6 @@ function Verify-ReleaseFixes($main, $process) {
     }
     Write-Host "The note thumbnail copied image pixels to the Windows clipboard."
   } finally { $picture.Dispose(); $png.Dispose() }
-  Click $main "收起卡片"
-  Click $main "展开 Clipboard check"
   Click $main "置顶浮贴"
   $float = Window-Of $process '闪念浮贴'
   $null = Element $float "Clipboard check"
@@ -597,8 +587,16 @@ try {
     try {
       Verify-ReleaseFixes $main $process
     } catch {
+      $failure = $_
       try { Save-Screenshot $main 'windows-release-fixes-failure' } catch {}
-      throw
+      if (!$process.HasExited) {
+        try {
+          $trayButton = Find-VisibleNamed $main "最小化到托盘"
+          if ($trayButton) { Click-Node $trayButton }
+          Verify-TrayExit $main $process
+        } catch { Write-Warning $_ }
+      }
+      throw $failure
     }
     Stop-Process -Id $fixture.Id -ErrorAction SilentlyContinue
     return

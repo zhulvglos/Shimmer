@@ -551,12 +551,14 @@ function Verify-WorkspaceGeometry($main) {
   $area = [System.Windows.Forms.Screen]::FromHandle($handle).WorkingArea
   $outer = [ShimmerMouse+Rect]::new()
   $null = [ShimmerMouse]::GetWindowRect($handle, [ref]$outer)
-  if (($outer.Bottom - $outer.Top) -gt $area.Height - 100) {
-    $null = [ShimmerMouse]::SetWindowPos($handle, [IntPtr]::Zero, 0, 0,
-      ($outer.Right - $outer.Left), ($area.Height - 100), 22)
-    Start-Sleep -Milliseconds 380
+  $width = $outer.Right - $outer.Left
+  $height = [Math]::Min(($outer.Bottom - $outer.Top), ($area.Height - 100))
+  $x = $area.Left + [int](($area.Width - $width) / 2)
+  $y = $area.Top + 50
+  if (![ShimmerMouse]::SetWindowPos($handle, [IntPtr]::Zero, $x, $y, $width, $height, 16)) {
+    throw "Could not position workspace for the resize test."
   }
-  Move-ToInterior $main $area
+  Start-Sleep -Milliseconds 550
   $b = Client-Bounds $main
   if ([ShimmerMouse]::WindowRegionContains($handle, ($b.Left + 1), ($b.Top + 1)) -or
       [ShimmerMouse]::WindowRegionContains($handle, ($b.Right - 2), ($b.Top + 1)) -or

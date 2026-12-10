@@ -241,26 +241,26 @@ pub fn set_workspace_shape(window: tauri::WebviewWindow, rects: Vec<[i32; 4]>, r
 mod show_desktop {
     use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
     use std::sync::OnceLock;
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-    use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+    use windows_sys::Win32::System::{LibraryLoader::GetModuleHandleW, Threading::GetCurrentThreadId};
     use windows_sys::Win32::UI::{
         Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LWIN, VK_RWIN},
         Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
         WindowsAndMessaging::{
-            CallNextHookEx, IsIconic, IsWindow, IsWindowVisible, SetWindowsHookExW, UnhookWindowsHookEx,
-            GWL_STYLE, HCBT_MINMAX, HHOOK, SC_MINIMIZE, SC_RESTORE, STYLESTRUCT, SW_FORCEMINIMIZE, SW_MINIMIZE,
+            CallNextHookEx, IsIconic, IsWindowVisible, SetWindowsHookExW, UnhookWindowsHookEx,
+            GWL_STYLE, HC_ACTION, HCBT_MINMAX, HHOOK, KBDLLHOOKSTRUCT, SC_MINIMIZE, SC_RESTORE, STYLESTRUCT, SW_FORCEMINIMIZE, SW_MINIMIZE,
             SW_RESTORE, SW_SHOWMINIMIZED, SW_SHOWMINNOACTIVE, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE,
-            SWP_NOSIZE, SWP_NOZORDER, WH_CBT, WINDOWPOS, WM_NCDESTROY, WM_STYLECHANGING, WM_SYSCOMMAND,
-            WM_WINDOWPOSCHANGING, WS_MAXIMIZE, WS_MINIMIZE, WS_VISIBLE,
+            SWP_NOSIZE, SWP_NOZORDER, WH_CBT, WH_KEYBOARD_LL, WINDOWPOS, WM_KEYDOWN, WM_NCDESTROY,
+            WM_STYLECHANGING, WM_SYSCOMMAND, WM_SYSKEYDOWN, WM_WINDOWPOSCHANGING, WS_MAXIMIZE, WS_MINIMIZE, WS_VISIBLE,
         },
     };
 
     const SUBCLASS_ID: usize = 1;
-    static GENERATION: AtomicUsize = AtomicUsize::new(0);
     static GUARD_UNTIL: AtomicU64 = AtomicU64::new(0);
     static PINNED_WINDOW: AtomicUsize = AtomicUsize::new(0);
     static WINDOW_HOOK: AtomicUsize = AtomicUsize::new(0);
+    static SHORTCUT_HOOK: AtomicUsize = AtomicUsize::new(0);
 
     fn milliseconds() -> u64 {
         static START: OnceLock<Instant> = OnceLock::new();
@@ -282,6 +282,20 @@ mod show_desktop {
             GUARD_UNTIL.store(milliseconds() + 500, Ordering::Relaxed);
         }
         milliseconds() < GUARD_UNTIL.load(Ordering::Relaxed)
+    }
+
+    unsafe extern "system" fn before_show_desktop(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        if code == HC_ACTION as i32 && matches!(wparam as u32, WM_KEYDOWN | WM_SYSKEYDOWN) {
+            let key = (*(lparam as *const KBDLLHOOKSTRUCT)).vkCode;
+            let hwnd = PINNED_WINDOW.load(Ordering::Relaxed) as HWND;
+            // Observe Win+D before Explorer receives it; pass every keystroke to Windows.
+            if key == u32::from(b'D') && !hwnd.is_null() && workspace_visible(hwnd)
+                && (GetAsyncKeyState(i32::from(VK_LWIN)) < 0 || GetAsyncKeyState(i32::from(VK_RWIN)) < 0)
+            {
+                GUARD_UNTIL.store(milliseconds() + 500, Ordering::Relaxed);
+            }
+        }
+        CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam)
     }
 
     unsafe extern "system" fn before_window_transition(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -322,10 +336,11 @@ mod show_desktop {
 
     pub fn set(handle: usize, enabled: bool) {
         let hwnd = handle as HWND;
-        let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
         GUARD_UNTIL.store(0, Ordering::Relaxed);
-        let old_hook = WINDOW_HOOK.swap(0, Ordering::Relaxed) as HHOOK;
-        if !old_hook.is_null() { unsafe { UnhookWindowsHookEx(old_hook); } }
+        for handle in [&WINDOW_HOOK, &SHORTCUT_HOOK] {
+            let previous = handle.swap(0, Ordering::Relaxed) as HHOOK;
+            if !previous.is_null() { unsafe { UnhookWindowsHookEx(previous); } }
+        }
         PINNED_WINDOW.store(if enabled { handle } else { 0 }, Ordering::Relaxed);
         if !enabled {
             unsafe { RemoveWindowSubclass(hwnd, Some(prevent_shell_minimize), SUBCLASS_ID); }
@@ -336,18 +351,10 @@ mod show_desktop {
         WINDOW_HOOK.store(hook as usize, Ordering::Relaxed);
         unsafe { SetWindowSubclass(hwnd, Some(prevent_shell_minimize), SUBCLASS_ID, 0); }
 
-        std::thread::spawn(move || {
-            let hwnd = handle as HWND;
-            let mut pressed = false;
-            while GENERATION.load(Ordering::SeqCst) == generation && unsafe { IsWindow(hwnd) != 0 } {
-                let down = chord_down();
-                if down && !pressed && workspace_visible(hwnd) {
-                    GUARD_UNTIL.store(milliseconds() + 500, Ordering::Relaxed);
-                }
-                pressed = down;
-                std::thread::sleep(Duration::from_millis(8));
-            }
-        });
+        let shortcut = unsafe {
+            SetWindowsHookExW(WH_KEYBOARD_LL, Some(before_show_desktop), GetModuleHandleW(std::ptr::null()), 0)
+        };
+        SHORTCUT_HOOK.store(shortcut as usize, Ordering::Relaxed);
     }
 }
 

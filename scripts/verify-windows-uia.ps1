@@ -389,6 +389,14 @@ function Verify-TrayExit($main, $process) {
   }
   Write-Host ("Selected notification icon: " + $trayIcon.Current.Name)
   Right-Click-Node $trayIcon
+  Start-Sleep -Milliseconds 350
+  $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+  $bitmap = [System.Drawing.Bitmap]::new($screen.Width, $screen.Height)
+  $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+  try {
+    $graphics.CopyFromScreen($screen.Location, [System.Drawing.Point]::Empty, $screen.Size)
+    $bitmap.Save((Join-Path $env:RUNNER_TEMP 'windows-tray-menu.png'), [System.Drawing.Imaging.ImageFormat]::Png)
+  } finally { $graphics.Dispose(); $bitmap.Dispose() }
   $entry = Wait-For "tray Exit menu item" { Find-VisibleNamed $desktop "退出" } 8
   Click-Node $entry
   if (!$process.WaitForExit(8000)) { throw "Shimmer process remained after tray Exit." }
@@ -440,8 +448,8 @@ function Verify-ReleaseFixes($main, $process) {
   $float = Window-Of $process '闪念浮贴'
   $null = Element $float "收回浮贴"
   $before = Client-Bounds $float
-  $x = $before.Right - 3
-  $y = $before.Bottom - 3
+  $x = $before.Right - 6
+  $y = $before.Bottom - 6
   $null = [ShimmerMouse]::SetCursorPos($x, $y)
   [ShimmerMouse]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
   Start-Sleep -Milliseconds 180

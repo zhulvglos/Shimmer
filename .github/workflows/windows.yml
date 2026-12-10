@@ -19,6 +19,10 @@ on:
         description: Run the desktop interaction checks without the independent notification delivery test
         type: boolean
         default: false
+      verify_release_fixes:
+        description: Check 0.1.21 playback, clipboard, floating resize and tray
+        type: boolean
+        default: false
       verify_transitions_only:
         description: Capture and verify taskbar and titlebar transitions independently
         type: boolean
@@ -158,6 +162,7 @@ jobs:
         shell: powershell
         env:
           SHIMMER_VERIFY_INTERACTIONS_ONLY: ${{ inputs.verify_interactions_only && '1' || '0' }}
+          SHIMMER_VERIFY_RELEASE_FIXES: ${{ inputs.verify_release_fixes && '1' || '0' }}
           SHIMMER_VERIFY_TRANSITIONS_ONLY: ${{ inputs.verify_transitions_only && '1' || '0' }}
         run: ./scripts/verify-windows-uia.ps1
       - name: Upload native window screenshots

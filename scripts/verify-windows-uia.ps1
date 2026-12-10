@@ -346,6 +346,105 @@ function Verify-ScreenDock($Window, $Side) {
   Write-Host "The $Side edge hid again after pointer exit and reopened on the second hover."
 }
 
+function Right-Click-Node($Node) {
+  $rect = $Node.Current.BoundingRectangle
+  if ($rect.Width -le 0 -or $rect.Height -le 0) { throw "Right-click target has no bounds." }
+  $null = [ShimmerMouse]::SetCursorPos([int]($rect.Left + $rect.Width / 2), [int]($rect.Top + $rect.Height / 2))
+  [ShimmerMouse]::mouse_event(8, 0, 0, 0, [UIntPtr]::Zero)
+  [ShimmerMouse]::mouse_event(16, 0, 0, 0, [UIntPtr]::Zero)
+}
+
+function Find-VisibleNamed($Root, $Name) {
+  $condition = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty, $Name)
+  $Root.FindAll([Windows.Automation.TreeScope]::Descendants, $condition) |
+    Where-Object { $_.Current.BoundingRectangle.Width -gt 0 -and !$_.Current.IsOffscreen } | Select-Object -First 1
+}
+
+function Verify-TrayExit($main, $process) {
+  $tray = [Windows.Automation.AutomationElement]::FromHandle([ShimmerMouse]::FindWindow("Shell_TrayWnd", $null))
+  $desktop = [Windows.Automation.AutomationElement]::RootElement
+  $trayIcon = Find-VisibleNamed $tray "闪念"
+  if (!$trayIcon) {
+    $overflow = Wait-For "notification area overflow button" {
+      @("Show hidden icons", "显示隐藏的图标", "已隐藏的图标") | ForEach-Object { Find-VisibleNamed $tray $_ } | Select-Object -First 1
+    } 6
+    Click-Node $overflow
+    $trayIcon = Wait-For "Shimmer notification area icon" { Find-VisibleNamed $desktop "闪念" } 6
+  }
+  Right-Click-Node $trayIcon
+  $entry = Wait-For "tray Exit menu item" { Find-VisibleNamed $desktop "退出" } 8
+  Click-Node $entry
+  if (!$process.WaitForExit(8000)) { throw "Shimmer process remained after tray Exit." }
+  Write-Host "The system tray Exit menu ended the Shimmer process."
+}
+
+function Verify-ReleaseFixes($main, $process) {
+  Click $main "录音"
+  Click $main "录音 *"
+  Click $main "播放原录音"
+  $null = Element $main "原录音播放器"
+  Start-Sleep -Milliseconds 1600
+  Save-Screenshot $main 'windows-legacy-recording-playback'
+  Click $main "笔记"
+  Click $main "新建笔记"
+  Type-Text $main "笔记标题" "Clipboard check"
+  $pictureFile = Join-Path $env:RUNNER_TEMP 'windows-legacy-recording-playback.png'
+  $picture = [System.Drawing.Bitmap]::FromFile($pictureFile)
+  $png = [System.IO.MemoryStream]::new([System.IO.File]::ReadAllBytes($pictureFile))
+  try {
+    $formats = [System.Windows.Forms.DataObject]::new()
+    $formats.SetImage($picture)
+    $formats.SetData('PNG', $false, $png)
+    [System.Windows.Forms.Clipboard]::SetDataObject($formats, $true, 5, 100)
+    Click $main "笔记正文"
+    [System.Windows.Forms.SendKeys]::SendWait("^v")
+    [System.Windows.Forms.SendKeys]::SendWait("^s")
+    $null = Wait-For "clipboard note persisted" {
+      $data = Get-Content -LiteralPath $manifest.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
+      $note = $data.cards | Where-Object { $_.title -eq "Clipboard check" } | Select-Object -First 1
+      if ($note.body -match 'data-name="([^"]+)"') { [Net.WebUtility]::HtmlDecode($Matches[1]) }
+    }
+    $data = Get-Content -LiteralPath $manifest.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
+    $note = $data.cards | Where-Object { $_.title -eq "Clipboard check" } | Select-Object -First 1
+    $imageName = [Net.WebUtility]::HtmlDecode([regex]::Match($note.body, 'data-name="([^"]+)"').Groups[1].Value)
+    [System.Windows.Forms.Clipboard]::Clear()
+    Right-Click-Node (Element $main $imageName)
+    Click $main "复制图片"
+    $null = Wait-For "image pixels copied to Windows clipboard" {
+      $copied = [System.Windows.Forms.Clipboard]::GetImage()
+      if ($copied) {
+        try { $copied.Width -eq $picture.Width -and $copied.Height -eq $picture.Height }
+        finally { $copied.Dispose() }
+      }
+    }
+    Write-Host "The note thumbnail copied image pixels to the Windows clipboard."
+  } finally { $picture.Dispose(); $png.Dispose() }
+  Click $main "收起卡片"
+  Click $main "展开 Clipboard check"
+  Click $main "置顶浮贴"
+  $float = Window-Of $process '闪念浮贴'
+  $null = Element $float "Clipboard check"
+  $before = Client-Bounds $float
+  $x = $before.Right - 3
+  $y = $before.Bottom - 3
+  $null = [ShimmerMouse]::SetCursorPos($x, $y)
+  [ShimmerMouse]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+  Start-Sleep -Milliseconds 180
+  for ($i = 1; $i -le 6; $i++) {
+    $null = [ShimmerMouse]::SetCursorPos(($x + 9 * $i), ($y + 7 * $i))
+    Start-Sleep -Milliseconds 50
+  }
+  [ShimmerMouse]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+  $null = Wait-For "floating card grew via corner drag" {
+    $bounds = Client-Bounds $float
+    $bounds.Right -gt $before.Right + 25 -and $bounds.Bottom -gt $before.Bottom + 20
+  } 8
+  Save-Screenshot $float 'windows-float-resized'
+  Click $float "收回浮贴"
+  Click $main "最小化到托盘"
+  Verify-TrayExit $main $process
+}
+
 function Verify-WorkspaceTransitions($main, $process, $Title) {
   $mainHandle = [IntPtr]$main.Current.NativeWindowHandle
   if ([ShimmerMouse]::FindProductWindow($process.Id, "闪念贴边条") -ne [IntPtr]::Zero) {
@@ -458,6 +557,29 @@ try {
   } catch {
     Save-Screenshot $main 'windows-account-setup'
     throw
+  }
+  if ($env:SHIMMER_VERIFY_RELEASE_FIXES -eq '1') {
+    $clipId = 'bdb2f061-4b39-413c-a981-20200abbccdd'
+    $index = Join-Path $manifest.Directory.FullName 'recordings-index'
+    $recordings = Join-Path $manifest.Directory.FullName 'recordings'
+    $null = New-Item -ItemType Directory -Path $index, $recordings -Force
+    Copy-Item 'scripts/fixtures/recording-v020.webm' (Join-Path $recordings 'fixture.webm')
+    @{
+      id = $clipId; duration = 8000; createdAt = 1796866759250
+      path = 'recordings/fixture.webm'; deleted = $false; transcribeFailed = $false
+    } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $index "$clipId.json") -Encoding ASCII
+    $null = $process.CloseMainWindow()
+    if (!$process.WaitForExit(9000)) { throw "Shimmer failed to exit before legacy recording verification." }
+    $process = Start-Process -FilePath $app -PassThru
+    $main = Window-Of $process "闪念 Shimmer"
+    try {
+      Verify-ReleaseFixes $main $process
+    } catch {
+      try { Save-Screenshot $main 'windows-release-fixes-failure' } catch {}
+      throw
+    }
+    Stop-Process -Id $fixture.Id -ErrorAction SilentlyContinue
+    return
   }
   Type-Text $main "便签标题" "Shimmer Windows memo"
   Type-Text $main "清单第 1 行" "Restart proof"

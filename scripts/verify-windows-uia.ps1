@@ -246,7 +246,7 @@ function Verify-DesktopDrag($Window, $Rail) {
 function Move-ToInterior($Window, $Area) {
   $frame = Client-Bounds $Window
   $centerX = $Area.Left + [int](($Area.Width - ($frame.Right - $frame.Left)) / 2)
-  $centerY = $Area.Top + 50
+  $centerY = $Area.Top + [Math]::Max(0, [Math]::Min(50, $Area.Height - ($frame.Bottom - $frame.Top) - 12))
   $grab = Start-TitleDrag $Window
   try {
     for ($i = 1; $i -le 10; $i++) {
@@ -435,11 +435,28 @@ function Verify-TrayExit($main, $process) {
 
 function Verify-ReleaseFixes($main, $process) {
   Click $main "录音"
-  Click $main "展开 录音 *"
+  $recordingButton = Element $main "展开 录音 *"
+  $title = $recordingButton.Current.Name.Substring(3)
+  Click-Node $recordingButton
   Click $main "播放原录音"
   $null = Element $main "暂停播放"
   Start-Sleep -Milliseconds 1600
   Save-Screenshot $main 'windows-legacy-recording-playback'
+  $heading = Element $main $title
+  $bounds = $heading.Current.BoundingRectangle
+  $null = [ShimmerMouse]::SetCursorPos([int]($bounds.Left + $bounds.Width / 2), [int]($bounds.Top + $bounds.Height / 2))
+  for ($count = 0; $count -lt 2; $count++) {
+    [ShimmerMouse]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+    [ShimmerMouse]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 60
+  }
+  $null = Element $main "录音标题"
+  [System.Windows.Forms.SendKeys]::SendWait("Windows recording renamed{ENTER}")
+  $null = Wait-For "saved recording title in the original recording metadata" {
+    $indexPath = Join-Path $manifest.Directory.FullName 'recordings-index/bdb2f061-4b39-413c-a981-20200abbccdd.json'
+    (Get-Content -LiteralPath $indexPath -Raw -Encoding UTF8 | ConvertFrom-Json).title -eq "Windows recording renamed"
+  }
+  Save-Screenshot $main 'windows-recording-renamed'
   Click $main "笔记"
   Click $main "新建笔记"
   Type-Text $main "笔记标题" "Clipboard check"
@@ -522,7 +539,7 @@ function Press-ShowDesktop {
   [ShimmerMouse]::keybd_event(0x5B, 0, 2, [UIntPtr]::Zero)
 }
 
-function Verify-WorkspaceGeometry($main, $process) {
+function Verify-WorkspaceGeometry($main) {
   $handle = [IntPtr]$main.Current.NativeWindowHandle
   $area = [System.Windows.Forms.Screen]::FromHandle($handle).WorkingArea
   Move-ToInterior $main $area
@@ -724,7 +741,7 @@ try {
     $process = Start-Process -FilePath $app -PassThru
     $main = Window-Of $process "闪念 Shimmer"
     try {
-      Verify-WorkspaceGeometry $main $process
+      Verify-WorkspaceGeometry $main
       Verify-ReleaseFixes $main $process
     } catch {
       $failure = $_

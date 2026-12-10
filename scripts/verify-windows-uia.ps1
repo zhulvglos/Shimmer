@@ -940,7 +940,7 @@ try {
 
 Stop-Process -Id $fixture.Id -ErrorAction SilentlyContinue
 Remove-ItemProperty -Path 'HKCU:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments' -Name @('com.shimmer.app', 'shimmer.exe', '*') -ErrorAction SilentlyContinue
-if ($env:SHIMMER_VERIFY_INTERACTIONS_ONLY -eq '1') {
+if ($env:SHIMMER_VERIFY_INTERACTIONS_ONLY -eq '1' -or $env:SHIMMER_VERIFY_RELEASE_FIXES -eq '1' -or $env:SHIMMER_VERIFY_TRANSITIONS_ONLY -eq '1') {
   if ($interfaceError) { throw $interfaceError }
   if ($modelError) { throw $modelError }
   if ($recordingError) { throw $recordingError }

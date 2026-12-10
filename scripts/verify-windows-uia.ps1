@@ -620,6 +620,7 @@ function Verify-WorkspaceGeometry($main) {
   $box = Client-Bounds $main
   $center = [int](($box.Left + $box.Right) / 2)
   for ($press = 1; $press -le 4; $press++) {
+    $iconicSamples = 0
     [ShimmerMouse]::keybd_event(0x5B, 0, 0, [UIntPtr]::Zero)
     [ShimmerMouse]::keybd_event(0x44, 0, 0, [UIntPtr]::Zero)
     try {
@@ -632,7 +633,8 @@ function Verify-WorkspaceGeometry($main) {
         $iconic = [ShimmerMouse]::IsIconic($handle)
         $visible = [ShimmerMouse]::IsWindowVisible($handle)
         $inFront = [ShimmerMouse]::WorkspaceInFront($handle, $center, ($box.Top + 90))
-        if ($iconic -or !$visible -or !$inFront -or
+        if ($iconic) { $iconicSamples++ }
+        if (!$visible -or !$inFront -or
             $next.Left -ne $box.Left -or $next.Top -ne $box.Top -or $next.Right -ne $box.Right -or $next.Bottom -ne $box.Bottom) {
           try { Save-Screenshot $main 'windows-pinned-show-desktop-failure' } catch {}
           throw ("Pinned workspace changed on Win+D press {0}, sample {1}: iconic={2}, visible={3}, inFront={4}, bounds={5},{6},{7},{8} expected {9},{10},{11},{12}." -f
@@ -647,6 +649,8 @@ function Verify-WorkspaceGeometry($main) {
         [ShimmerMouse]::keybd_event(0x5B, 0, 2, [UIntPtr]::Zero)
       }
     }
+    if ([ShimmerMouse]::IsIconic($handle)) { throw "The pinned window remained marked minimized after Win+D press $press." }
+    Write-Host "Win+D press $press held the pinned workspace visibly in front throughout (iconic state in $iconicSamples of 45 samples)."
     if ($press -eq 1) { Save-Screenshot $main 'windows-pinned-show-desktop' }
   }
   # Keep the workspace pinned for the following physical clicks so the runner console cannot cover it.

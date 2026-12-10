@@ -355,9 +355,14 @@ function Right-Click-Node($Node) {
 }
 
 function Find-VisibleNamed($Root, $Name) {
-  $condition = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty, $Name)
+  $condition = if ($Name.EndsWith('*')) {
+    [Windows.Automation.Condition]::TrueCondition
+  } else {
+    New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty, $Name)
+  }
   $Root.FindAll([Windows.Automation.TreeScope]::Descendants, $condition) |
-    Where-Object { $_.Current.BoundingRectangle.Width -gt 0 -and !$_.Current.IsOffscreen } | Select-Object -First 1
+    Where-Object { $_.Current.Name -like $Name -and $_.Current.BoundingRectangle.Width -gt 0 -and !$_.Current.IsOffscreen } |
+    Select-Object -First 1
 }
 
 function Verify-TrayExit($main, $process) {

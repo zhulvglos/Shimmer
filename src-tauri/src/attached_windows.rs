@@ -197,12 +197,12 @@ pub fn set_workspace_visibility(
 }
 
 #[tauri::command]
-pub fn set_workspace_shape(window: tauri::WebviewWindow, rects: Vec<[i32; 4]>) -> Result<(), String> {
+pub fn set_workspace_shape(window: tauri::WebviewWindow, rects: Vec<[i32; 4]>, radius: Option<i32>) -> Result<(), String> {
     crate::folder_data::check_main(&window)?;
     #[cfg(windows)]
     {
         use windows_sys::Win32::Foundation::{POINT, RECT};
-        use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, CombineRgn, CreateRectRgn, DeleteObject, SetWindowRgn, RGN_OR};
+        use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, CombineRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, SetWindowRgn, RGN_OR};
         use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowRect;
         let handle = window.hwnd().map_err(|err| err.to_string())?.0;
         if rects.is_empty() || rects.len() > 512 { return Err("窗口区域无效".into()); }
@@ -215,8 +215,13 @@ pub fn set_workspace_shape(window: tauri::WebviewWindow, rects: Vec<[i32; 4]>) -
             let (x, y) = (client.x - bounds.left, client.y - bounds.top);
             let region = CreateRectRgn(0, 0, 0, 0);
             if region.is_null() { return Err("无法创建窗口区域".into()); }
-            for [left, top, right, bottom] in rects {
-                let part = CreateRectRgn(x + left, y + top, x + right, y + bottom);
+            for (index, [left, top, right, bottom]) in rects.into_iter().enumerate() {
+                let corner = radius.unwrap_or_default().clamp(0, 64) * 2;
+                let part = if index == 0 && corner > 0 {
+                    CreateRoundRectRgn(x + left, y + top, x + right, y + bottom, corner, corner)
+                } else {
+                    CreateRectRgn(x + left, y + top, x + right, y + bottom)
+                };
                 if part.is_null() { continue; }
                 CombineRgn(region, region, part, RGN_OR);
                 DeleteObject(part);
@@ -228,6 +233,52 @@ pub fn set_workspace_shape(window: tauri::WebviewWindow, rects: Vec<[i32; 4]>) -
         }
     }
     #[cfg(not(windows))]
-    let _ = rects;
+    let _ = (rects, radius);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn keep_visible_on_show_desktop(window: tauri::WebviewWindow, enabled: bool) -> Result<(), String> {
+    crate::folder_data::check_main(&window)?;
+    #[cfg(windows)]
+    {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::time::{Duration, Instant};
+        use windows_sys::Win32::UI::{
+            Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LWIN, VK_RWIN},
+            WindowsAndMessaging::{IsIconic, IsWindow, IsWindowVisible, SetWindowPos, ShowWindowAsync,
+                HWND_TOPMOST, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE},
+        };
+        static GENERATION: AtomicUsize = AtomicUsize::new(0);
+        let id = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+        if enabled {
+            let handle = window.hwnd().map_err(|error| error.to_string())?.0 as usize;
+            std::thread::spawn(move || {
+                let window = handle as windows_sys::Win32::Foundation::HWND;
+                let mut pressed = false;
+                let mut restore_until = None;
+                let mut was_visible = false;
+                while GENERATION.load(Ordering::SeqCst) == id && unsafe { IsWindow(window) != 0 } {
+                    let down = |key| unsafe { GetAsyncKeyState(key) < 0 };
+                    let show_desktop = down(i32::from(b'D')) && (down(i32::from(VK_LWIN)) || down(i32::from(VK_RWIN)));
+                    let visible = unsafe { IsWindowVisible(window) != 0 && IsIconic(window) == 0 };
+                    if show_desktop && !pressed && (visible || was_visible) {
+                        restore_until = Some(Instant::now() + Duration::from_millis(550));
+                    }
+                    pressed = show_desktop;
+                    if restore_until.is_some_and(|deadline| Instant::now() < deadline) && !visible {
+                        unsafe {
+                            ShowWindowAsync(window, SW_SHOWNOACTIVATE);
+                            SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
+                        }
+                    }
+                    was_visible = visible;
+                    std::thread::sleep(Duration::from_millis(12));
+                }
+            });
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = enabled;
     Ok(())
 }

@@ -1,3 +1,4 @@
+import { RecordingStorage } from "./RecordingStorage";
 import { useEffect, useRef, useState } from "react";
 import {
   enable as enableAutostart,
@@ -448,7 +449,7 @@ export function SettingsPage({
               </select>
             </label>
             <p className="engine-note">{asrProvider === "doubao-file-v2"
-              ? "豆包从你提供的 HTTPS WAV 地址获取音频。可在录音卡片中导出 WAV。"
+              ? "测试连接使用固定样本。正式转写从你配置的私有存储临时读取录音。"
               : "选在线会上传录音，测试使用内置语音。"}</p>
             <label className="engine-field">
               <span>API 地址</span>
@@ -470,6 +471,7 @@ export function SettingsPage({
               />
             </label>
             <ModelConnection key={asrProvider} engine="asr" config={onlineAsr} />
+            {asrProvider === "doubao-file-v2" && <RecordingStorage />}
             {engineDefault !== "online" && <button type="button" className="btn-primary"
               onClick={() => onEngineDefault("online")}>设为默认引擎</button>}
           </div>

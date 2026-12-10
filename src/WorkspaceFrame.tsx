@@ -5,8 +5,9 @@ import { EdgeCards } from "./CardWindows";
 import { isUnifiedWorkspace } from "./DesktopDock";
 import type { LocalCard } from "./cardStore";
 
-export function WorkspaceFrame({ children, cards, jump, unpin }: {
+export function WorkspaceFrame({ children, cards, jump, unpin, maximized }: {
   children: ReactNode;
+  maximized: boolean;
   cards: LocalCard[];
   jump: (id: string) => void;
   unpin: (id: string) => void;
@@ -36,7 +37,7 @@ export function WorkspaceFrame({ children, cards, jump, unpin }: {
           return [Math.floor(rect.left * scale), Math.floor(top * scale),
             Math.ceil(rect.right * scale), Math.ceil(bottom * scale)];
         }).filter(([left, top, right, bottom]) => left < right && top < bottom);
-        void invoke("set_workspace_shape", { rects }).catch(() => {});
+        void invoke("set_workspace_shape", { rects, radius: maximized ? 0 : Math.round(14 * window.devicePixelRatio) }).catch(() => {});
       });
     };
     const orientation = async () => {
@@ -75,11 +76,18 @@ export function WorkspaceFrame({ children, cards, jump, unpin }: {
       window.removeEventListener("shimmer-drag-end", orientation);
       void resizeListener.then((unlisten) => unlisten()).catch(() => {});
     };
-  }, [unified, left, pins]);
+  }, [unified, left, pins, maximized]);
 
   if (!unified) return <>{children}</>;
-  return <div className="workspace-frame" ref={frame}>
+  return <div className={`workspace-frame${maximized ? " workspace-maximized" : ""}`} ref={frame}>
     {children}
+    {!maximized && (["West", "East", "South", "SouthWest", "SouthEast"] as const).map((direction) =>
+      <span key={direction} className={`workspace-resize workspace-resize-${direction.toLowerCase()}`} aria-hidden="true"
+        onPointerDown={(event) => {
+          if (event.button !== 0) return;
+          event.preventDefault();
+          void getCurrentWindow().startResizeDragging(direction).catch(() => {});
+        }} />)}
     {pins > 0 && <div className={`workspace-rail ${left ? "workspace-rail-left" : "workspace-rail-right"}`}>
       <EdgeCards cards={cards} left={left} jump={jump} unpin={unpin} />
     </div>}

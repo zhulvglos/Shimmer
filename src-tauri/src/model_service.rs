@@ -1,4 +1,6 @@
-use crate::{folder_data::check_main, recordings::{self, Recording}};
+use crate::{folder_data::check_main, recording_storage, recordings::{self, Recording, TranscriptSegment, Transcription}};
+use base64::{engine::general_purpose::STANDARD, Engine};
+use tauri::Emitter;
 use reqwest::{multipart, Client, Response, Url};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -18,6 +20,7 @@ fn purpose(engine: &str) -> Result<&str> {
     match engine {
         "asr" => Ok("asr"),
         "asr-doubao" => Ok("asr-doubao"),
+        "asr-storage" => Ok("asr-storage"),
         "summary" => Ok("summary"),
         _ => Err("未知模型用途".into()),
     }
@@ -54,25 +57,25 @@ pub fn set_model_key(window: tauri::WebviewWindow, engine: String, secret: Strin
 #[tauri::command]
 pub fn has_model_key(window: tauri::WebviewWindow, engine: String) -> Result<bool> {
     check_main(&window)?;
-    purpose(&engine)?;
+    Ok(stored_key(&engine)?.is_some())
+}
+
+pub(crate) fn stored_key(engine: &str) -> Result<Option<String>> {
+    purpose(engine)?;
     #[cfg(windows)]
     {
-        match credential(&engine)?.get_password() {
-            Ok(key) => Ok(!key.is_empty()),
-            Err(keyring::Error::NoEntry) => Ok(false),
+        match credential(engine)?.get_password() {
+            Ok(value) => Ok(Some(value)),
+            Err(keyring::Error::NoEntry) => Ok(None),
             Err(_) => Err("无法读取 Windows 凭据".into()),
         }
     }
     #[cfg(not(windows))]
-    Ok(false)
+    Ok(None)
 }
 
 fn model_key(engine: &str) -> Result<String> {
-    purpose(engine)?;
-    #[cfg(windows)]
-    return credential(engine)?.get_password().map_err(|_| "请先在设置中保存 API Key".into());
-    #[cfg(not(windows))]
-    Err("请使用 Windows 安装版配置模型".into())
+    stored_key(engine)?.ok_or_else(|| "请先在 Windows 版设置中保存 API Key".into())
 }
 
 fn endpoint(config: &ModelConfig, engine: &str) -> Result<Url> {
@@ -140,6 +143,7 @@ async fn transcribe(config: &ModelConfig, key: &str, audio: Vec<u8>, test: bool)
 const DOUBAO_SUBMIT: &str = "https://openspeech.bytedance.com/api/v3/auc/bigmodel/submit";
 const DOUBAO_QUERY: &str = "https://openspeech.bytedance.com/api/v3/auc/bigmodel/query";
 const DOUBAO_RESOURCE: &str = "volc.seedasr.auc";
+const DOUBAO_SAMPLE: &str = "https://raw.githubusercontent.com/ggml-org/whisper.cpp/master/samples/jfk.wav";
 
 fn is_doubao(config: &ModelConfig) -> bool {
     config.provider.as_deref() == Some("doubao-file-v2")
@@ -161,8 +165,8 @@ fn doubao_status(response: &Response) -> Result<&str> {
     }
 }
 
-async fn transcribe_doubao(key: &str, audio_url: Option<&str>, test: bool) -> Result<String> {
-    let audio_url = Url::parse(audio_url.unwrap_or_default().trim())
+async fn transcribe_doubao(window: &tauri::WebviewWindow, key: &str, audio_url: &str, test: bool) -> Result<Transcription> {
+    let audio_url = Url::parse(audio_url)
         .map_err(|_| "请提供豆包服务可直接访问的 HTTPS WAV 链接")?;
     if audio_url.scheme() != "https" || audio_url.host_str().is_none()
         || !audio_url.username().is_empty() || audio_url.password().is_some() || audio_url.fragment().is_some()
@@ -179,21 +183,37 @@ async fn transcribe_doubao(key: &str, audio_url: Option<&str>, test: bool) -> Re
         .json(&json!({
             "user": { "uid": "shimmer" },
             "audio": { "url": audio_url.as_str(), "format": "wav", "codec": "raw", "rate": 16000, "bits": 16, "channel": 1 },
-            "request": { "model_name": "bigmodel", "enable_itn": true }
+            "request": { "model_name": "bigmodel", "enable_itn": true, "show_utterances": true, "enable_speaker_info": true }
         }))
         .send().await.map_err(network_error)?;
     if doubao_status(&response)? != "20000000" { return Err("豆包未确认提交任务".into()); }
 
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(if test { 45 } else { 300 });
+    let event = if test { "shimmer-asr-test-progress" } else { "shimmer-asr-progress" };
+    let _ = window.emit(event, "任务已提交，等待豆包返回转写结果…");
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(if test { 90 } else { 300 });
     while tokio::time::Instant::now() < deadline {
         tokio::time::sleep(Duration::from_secs(2)).await;
         let response = request(DOUBAO_QUERY).json(&json!({})).send().await.map_err(network_error)?;
         if doubao_status(&response)? == "20000000" {
             let result = body(response).await?;
-            return text_at(&result, "/result/text");
+            let sections = result.pointer("/result/utterances").and_then(Value::as_array);
+            let segments = sections.into_iter().flatten().filter_map(|item| {
+                let speaker = item.pointer("/additions/speaker").or_else(|| item.get("speaker"))
+                    .and_then(|speaker| speaker.as_str().map(str::to_owned).or_else(|| speaker.as_u64().map(|id| id.to_string())));
+                Some(TranscriptSegment {
+                    text: item.get("text")?.as_str()?.to_owned(),
+                    start_ms: item.get("start_time")?.as_u64()?,
+                    speaker,
+                })
+            }).collect();
+            return Ok(Transcription { text: text_at(&result, "/result/text")?, model: "豆包录音文件识别 2.0 · 标准版".into(), segments });
         }
     }
-    Err(format!("豆包任务仍在处理（任务 ID {request_id}），原录音已保留"))
+    if test {
+        Err(format!("测试已提交，豆包尚未返回转写结果（任务 ID {request_id}）"))
+    } else {
+        Err(format!("豆包尚未返回转写结果（任务 ID {request_id}），原录音已保留，可重试"))
+    }
 }
 
 async fn summarize(config: &ModelConfig, key: &str, transcript: &str, test: bool) -> Result<String> {
@@ -209,10 +229,10 @@ async fn summarize(config: &ModelConfig, key: &str, transcript: &str, test: bool
 }
 
 #[tauri::command]
-pub async fn test_model_connection(window: tauri::WebviewWindow, engine: String, config: ModelConfig, audio_url: Option<String>) -> Result<String> {
+pub async fn test_model_connection(window: tauri::WebviewWindow, engine: String, config: ModelConfig) -> Result<String> {
     check_main(&window)?;
     if engine == "asr" && is_doubao(&config) {
-        return transcribe_doubao(&model_key("asr-doubao")?, audio_url.as_deref(), true).await;
+        return transcribe_doubao(&window, &model_key("asr-doubao")?, DOUBAO_SAMPLE, true).await.map(|result| result.text);
     }
     let key = model_key(&engine)?;
     match engine.as_str() {
@@ -223,21 +243,30 @@ pub async fn test_model_connection(window: tauri::WebviewWindow, engine: String,
 }
 
 #[tauri::command]
-pub async fn transcribe_recording(window: tauri::WebviewWindow, folder: String, id: String, config: ModelConfig, audio_url: Option<String>) -> Result<Recording> {
+pub async fn transcribe_recording(window: tauri::WebviewWindow, folder: String, id: String, config: ModelConfig, wav: Option<String>) -> Result<Recording> {
     check_main(&window)?;
     let result = async {
         if is_doubao(&config) {
             recordings::check_recording_available(&folder, &id).await?;
-            return transcribe_doubao(&model_key("asr-doubao")?, audio_url.as_deref(), false).await;
+            let key = model_key("asr-doubao")?;
+            let encoded = wav.ok_or("没有收到转写用音频")?;
+            if encoded.len() > 128 * 1024 * 1024 { return Err("录音转换后超过 96 MB".into()); }
+            let audio = STANDARD.decode(encoded).map_err(|_| "无法读取转写用音频")?;
+            if !(audio.starts_with(b"RIFF") && audio.get(8..12) == Some(b"WAVE")) { return Err("转写用 WAV 格式无效".into()); }
+            let temporary = recording_storage::upload(audio).await?;
+            let response = transcribe_doubao(&window, &key, temporary.url.as_str(), false).await;
+            temporary.clear().await;
+            return response;
         }
         let key = model_key("asr")?;
         let bytes = recordings::load_audio(folder.clone(), id.clone()).await?;
-        transcribe(&config, &key, bytes, false).await
+        let text = transcribe(&config, &key, bytes, false).await?;
+        Ok(Transcription { text, model: config.model_id.clone(), segments: Vec::new() })
     }.await;
     match result {
-        Ok(text) => recordings::update(folder, id, "transcription", Some(text)).await,
+        Ok(text) => recordings::save_transcription(folder, id, Some(text)).await,
         Err(err) => {
-            let _ = recordings::update(folder, id, "transcription", None).await;
+            let _ = recordings::save_transcription(folder, id, None).await;
             Err(err)
         }
     }

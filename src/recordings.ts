@@ -9,7 +9,10 @@ export interface SavedRecording {
   createdAt: number;
   duration: number;
   path: string;
+  title?: string;
   transcript?: string;
+  transcriptModel?: string;
+  transcriptSegments?: { text: string; startMs: number; speaker?: string }[];
   summary?: string;
   transcribeFailed: boolean;
   deleted: boolean;

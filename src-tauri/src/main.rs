@@ -8,6 +8,7 @@ mod recordings;
 mod model_service;
 mod model_download;
 mod note_clipboard;
+mod recording_storage;
 
 #[tauri::command]
 fn exit_shimmer(window: tauri::WebviewWindow, app: tauri::AppHandle) -> Result<(), String> {
@@ -24,6 +25,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             attached_windows::position_with_edge,
             attached_windows::set_workspace_shape,
+            attached_windows::keep_visible_on_show_desktop,
             attached_windows::raise_floating_cards,
             attached_windows::set_workspace_visibility,
             folder_data::read_folder_data,
@@ -37,11 +39,14 @@ fn main() {
             recordings::save_recording,
             recordings::list_recordings,
             recordings::read_recording_audio,
+            recordings::rename_recording,
             recordings::export_recording_wav,
             recordings::move_recording_to_trash,
             model_download::open_model_download,
             model_download::check_local_model_file,
             model_service::set_model_key,
+            recording_storage::read_recording_storage,
+            recording_storage::save_recording_storage,
             model_service::has_model_key,
             model_service::test_model_connection,
             model_service::transcribe_recording,

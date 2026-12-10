@@ -2249,6 +2249,7 @@ export default function App() {
     try {
       if (isTauri()) {
         await getCurrentWindow().setAlwaysOnTop(next);
+        if (/Windows/.test(navigator.userAgent)) await invoke("keep_visible_on_show_desktop", { enabled: next }).catch(() => {});
         await raiseFloats().catch(() => {});
       }
       showToast(next ? "窗口已置顶" : "已取消置顶");
@@ -2405,6 +2406,20 @@ export default function App() {
       return false;
     }
   };
+  const saveRecordingNote = (title: string, text: string) => {
+    const now = Date.now();
+    const paragraphs = document.createElement("div");
+    for (const line of text.split(/\r?\n/)) {
+      const paragraph = document.createElement("p");
+      paragraph.textContent = line;
+      paragraphs.append(paragraph);
+    }
+    const card: LocalCard = {
+      id: crypto.randomUUID(), kind: "notes", title, body: paragraphs.innerHTML,
+      tags: [], lines: [], createdAt: now, updatedAt: now,
+    };
+    if (saveCard(card)) showToast("已保存为笔记");
+  };
   const toggleCardPin = (id: string) => {
     try { changeCard(cardsKey, id, (card) => card && { ...card, pinned: !card.pinned }); }
     catch { showToast("贴边状态保存失败"); }
@@ -2512,7 +2527,7 @@ export default function App() {
   const sub = onboardingLoginResult ? "new" : subByTab[tab] ?? (tab === "news" ? "interest" : "");
 
   return (
-    <WorkspaceFrame cards={boot === null ? cards : []} jump={jumpToCard} unpin={toggleCardPin}>
+    <WorkspaceFrame maximized={maximized} cards={boot === null ? cards : []} jump={jumpToCard} unpin={toggleCardPin}>
     <div className="app-shell" data-theme={theme} data-font-size={fontSize}>
       {(boot === null || showingLoginResult) && (
       <header
@@ -2701,7 +2716,7 @@ export default function App() {
                 microphones={microphones}
                 recording={recording}
                 recordingList={<RecordingList recording={recording} folder={activeFolder} sub={sub}
-                  asr={activeAsr} summary={summary} engine={engineDefault} notice={showToast} />}
+                  asr={activeAsr} summary={summary} engine={engineDefault} notice={showToast} saveNote={saveRecordingNote} />}
                 demoMemos={demoMemos && nutstoreAccount?.toLowerCase() === DEMO_SYNC_ACCOUNT}
                 localCards={(visibleTab === "memos" || visibleTab === "notes") &&
                   (sub !== "" || visibleTab !== "memos" || !demoMemos || nutstoreAccount?.toLowerCase() !== DEMO_SYNC_ACCOUNT || cards.some((card) => card.kind === "memos") || cardsFailed) ?

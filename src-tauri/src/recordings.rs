@@ -9,10 +9,30 @@ type Result<T> = std::result::Result<T, String>;
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct TranscriptSegment {
+    pub text: String,
+    pub start_ms: u64,
+    pub speaker: Option<String>,
+}
+
+pub struct Transcription {
+    pub text: String,
+    pub model: String,
+    pub segments: Vec<TranscriptSegment>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Recording {
     id: String,
     created_at: u64,
     duration: u64,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    transcript_model: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    transcript_segments: Vec<TranscriptSegment>,
     path: PathBuf,
     #[serde(default)]
     deleted: bool,
@@ -77,7 +97,7 @@ pub async fn save_recording(window: tauri::WebviewWindow, folder: String, output
         let path = output.join(format!("闪念-{created_at}-{id}.webm"));
         atomic_write(&folder.join(&path), &audio, false)?;
         let recording = Recording {
-            id, created_at, duration, path, deleted: false, transcript: None, summary: None, transcribe_failed: false,
+            id, created_at, duration, path, title: None, transcript_model: None, transcript_segments: Vec::new(), deleted: false, transcript: None, summary: None, transcribe_failed: false,
         };
         if let Err(error) = write(&folder, &recording, false) {
             let _ = fs::remove_file(folder.join(&recording.path));
@@ -158,21 +178,12 @@ pub async fn transcript(folder: &str, id: &str) -> Result<String> {
     }).await.map_err(|err| err.to_string())?
 }
 
-pub async fn update(folder: String, id: String, action: &'static str, content: Option<String>) -> Result<Recording> {
+async fn edit(folder: String, id: String, update: impl FnOnce(&mut Recording) -> Result<()> + Send + 'static) -> Result<Recording> {
     tauri::async_runtime::spawn_blocking(move || {
         let folder = absolute(folder)?;
         let _write = WRITES.lock().map_err(|_| "录音数据库暂时无法写入")?;
         let mut recording = read(&folder, &id)?;
-        match action {
-            "trash" => recording.deleted = true,
-            "restore" => recording.deleted = false,
-            "transcription" if !recording.deleted => {
-                recording.transcribe_failed = content.is_none();
-                if content.is_some() { recording.transcript = content; recording.summary = None; }
-            }
-            "summary" if !recording.deleted => recording.summary = content,
-            _ => return Err("录音状态已变更".into()),
-        }
+        update(&mut recording)?;
         write(&folder, &recording, true)?;
         Ok(with_absolute_path(&folder, recording))
     }).await.map_err(|err| err.to_string())?
@@ -182,4 +193,39 @@ pub async fn update(folder: String, id: String, action: &'static str, content: O
 pub async fn move_recording_to_trash(window: tauri::WebviewWindow, folder: String, id: String, restore: bool) -> Result<Recording> {
     check_main(&window)?;
     update(folder, id, if restore { "restore" } else { "trash" }, None).await
+}
+
+pub async fn save_transcription(folder: String, id: String, content: Option<Transcription>) -> Result<Recording> {
+    edit(folder, id, move |recording| {
+        if recording.deleted { return Err("录音已移到回收站".into()); }
+        recording.transcribe_failed = content.is_none();
+        if let Some(result) = content {
+            recording.transcript = Some(result.text);
+            recording.transcript_model = Some(result.model);
+            recording.transcript_segments = result.segments;
+            recording.summary = None;
+        }
+        Ok(())
+    }).await
+}
+
+pub async fn update(folder: String, id: String, action: &'static str, content: Option<String>) -> Result<Recording> {
+    edit(folder, id, move |recording| {
+        match action {
+            "trash" => recording.deleted = true,
+            "restore" => recording.deleted = false,
+            "summary" if !recording.deleted => recording.summary = content,
+            "rename" if !recording.deleted => recording.title = content,
+            _ => return Err("录音状态已变更".into()),
+        }
+        Ok(())
+    }).await
+}
+
+#[tauri::command]
+pub async fn rename_recording(window: tauri::WebviewWindow, folder: String, id: String, title: String) -> Result<Recording> {
+    check_main(&window)?;
+    let title = title.trim();
+    if title.is_empty() || title.chars().count() > 120 { return Err("请输入 1 到 120 个字符的录音标题".into()); }
+    update(folder, id, "rename", Some(title.to_owned())).await
 }

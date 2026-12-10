@@ -243,20 +243,24 @@ mod show_desktop {
     use std::sync::OnceLock;
     use std::time::{Duration, Instant};
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows_sys::Win32::System::Threading::GetCurrentThreadId;
     use windows_sys::Win32::UI::{
         Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LWIN, VK_RWIN},
         Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
         WindowsAndMessaging::{
-            IsIconic, IsWindow, IsWindowVisible, GWL_STYLE, SC_MINIMIZE, SC_RESTORE,
-            STYLESTRUCT, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-            WINDOWPOS, WM_NCDESTROY, WM_STYLECHANGING, WM_SYSCOMMAND, WM_WINDOWPOSCHANGING,
-            WS_MAXIMIZE, WS_MINIMIZE, WS_VISIBLE,
+            CallNextHookEx, IsIconic, IsWindow, IsWindowVisible, SetWindowsHookExW, UnhookWindowsHookEx,
+            GWL_STYLE, HCBT_MINMAX, HHOOK, SC_MINIMIZE, SC_RESTORE, STYLESTRUCT, SW_FORCEMINIMIZE, SW_MINIMIZE,
+            SW_RESTORE, SW_SHOWMINIMIZED, SW_SHOWMINNOACTIVE, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE,
+            SWP_NOSIZE, SWP_NOZORDER, WH_CBT, WINDOWPOS, WM_NCDESTROY, WM_STYLECHANGING, WM_SYSCOMMAND,
+            WM_WINDOWPOSCHANGING, WS_MAXIMIZE, WS_MINIMIZE, WS_VISIBLE,
         },
     };
 
     const SUBCLASS_ID: usize = 1;
     static GENERATION: AtomicUsize = AtomicUsize::new(0);
     static GUARD_UNTIL: AtomicU64 = AtomicU64::new(0);
+    static PINNED_WINDOW: AtomicUsize = AtomicUsize::new(0);
+    static WINDOW_HOOK: AtomicUsize = AtomicUsize::new(0);
 
     fn milliseconds() -> u64 {
         static START: OnceLock<Instant> = OnceLock::new();
@@ -272,6 +276,24 @@ mod show_desktop {
         unsafe { IsWindowVisible(hwnd) != 0 && IsIconic(hwnd) == 0 }
     }
 
+    fn guarded(hwnd: HWND) -> bool {
+        // The shell may post the window operation after the shortcut has been released.
+        if chord_down() && workspace_visible(hwnd) {
+            GUARD_UNTIL.store(milliseconds() + 500, Ordering::Relaxed);
+        }
+        milliseconds() < GUARD_UNTIL.load(Ordering::Relaxed)
+    }
+
+    unsafe extern "system" fn before_window_transition(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        if code == HCBT_MINMAX as i32 && wparam == PINNED_WINDOW.load(Ordering::Relaxed)
+            && matches!((lparam & 0xffff) as i32, SW_MINIMIZE | SW_SHOWMINIMIZED | SW_SHOWMINNOACTIVE | SW_FORCEMINIMIZE | SW_RESTORE)
+            && guarded(wparam as HWND)
+        {
+            return 1;
+        }
+        CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam)
+    }
+
     unsafe extern "system" fn prevent_shell_minimize(
         hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM, _: usize, _: usize,
     ) -> LRESULT {
@@ -279,12 +301,7 @@ mod show_desktop {
             RemoveWindowSubclass(hwnd, Some(prevent_shell_minimize), SUBCLASS_ID);
         }
 
-        // Protect the current position and state before Windows starts its animation.
-        // Keep the guard briefly after key-up because the shell posts the request asynchronously.
-        if chord_down() && workspace_visible(hwnd) {
-            GUARD_UNTIL.store(milliseconds() + 500, Ordering::Relaxed);
-        }
-        if milliseconds() < GUARD_UNTIL.load(Ordering::Relaxed) {
+        if guarded(hwnd) {
             match message {
                 WM_SYSCOMMAND if matches!((wparam & 0xfff0) as u32, SC_MINIMIZE | SC_RESTORE) => return 0,
                 WM_STYLECHANGING if wparam as i32 == GWL_STYLE && lparam != 0 => {
@@ -307,11 +324,17 @@ mod show_desktop {
         let hwnd = handle as HWND;
         let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
         GUARD_UNTIL.store(0, Ordering::Relaxed);
+        let old_hook = WINDOW_HOOK.swap(0, Ordering::Relaxed) as HHOOK;
+        if !old_hook.is_null() { unsafe { UnhookWindowsHookEx(old_hook); } }
+        PINNED_WINDOW.store(if enabled { handle } else { 0 }, Ordering::Relaxed);
         if !enabled {
             unsafe { RemoveWindowSubclass(hwnd, Some(prevent_shell_minimize), SUBCLASS_ID); }
             return;
         }
-        if unsafe { SetWindowSubclass(hwnd, Some(prevent_shell_minimize), SUBCLASS_ID, 0) } == 0 { return; }
+        // The UI thread hook can cancel ShowWindow-based minimization before it changes the HWND.
+        let hook = unsafe { SetWindowsHookExW(WH_CBT, Some(before_window_transition), std::ptr::null_mut(), GetCurrentThreadId()) };
+        WINDOW_HOOK.store(hook as usize, Ordering::Relaxed);
+        unsafe { SetWindowSubclass(hwnd, Some(prevent_shell_minimize), SUBCLASS_ID, 0); }
 
         std::thread::spawn(move || {
             let hwnd = handle as HWND;

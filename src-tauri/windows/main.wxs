@@ -91,7 +91,8 @@
             </DirectorySearch>
         </Property>
 
-        <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="下载离线语音模型（阿里云镜像，约 3.1 GB）" />
+        <Property Id="WIXUI_EXITDIALOGOPTIONALTEXT" Value="不依赖网络，免费语音转文字，但转写时占用内存。" />
+        <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="下载 Whisper large-v3 离线语音模型（约 3.1 GB）" />
         <CustomAction Id="LaunchApplication" Impersonate="yes" FileKey="Path" ExeCommand="[LAUNCHAPPARGS]" Return="asyncNoWait" />
         <CustomAction Id="LaunchWithModelDownload" Impersonate="yes" FileKey="Path" ExeCommand="--open-model-download" Return="asyncNoWait" />
 

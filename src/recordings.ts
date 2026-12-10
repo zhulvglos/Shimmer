@@ -24,11 +24,11 @@ export function recordingDuration(milliseconds: number) {
 }
 
 export function modelRequest(engine: OnlineEngine) {
-  return { apiUrl: engine.apiUrl.trim(), modelId: engine.modelId.trim() };
+  return { apiUrl: engine.apiUrl.trim(), modelId: engine.modelId.trim(), provider: engine.provider };
 }
 
 export function audioError(error: unknown, fallback: string) {
-  return typeof error === "string" ? error : fallback;
+  return typeof error === "string" ? error : error instanceof Error ? error.message : fallback;
 }
 
 export function useMicrophones() {

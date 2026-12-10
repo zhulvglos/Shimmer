@@ -7,6 +7,14 @@ mod reminders;
 mod recordings;
 mod model_service;
 mod model_download;
+mod note_clipboard;
+
+#[tauri::command]
+fn exit_shimmer(window: tauri::WebviewWindow, app: tauri::AppHandle) -> Result<(), String> {
+    folder_data::check_main(&window)?;
+    app.exit(0);
+    Ok(())
+}
 
 fn main() {
     if std::env::args_os().any(|arg| arg == "--open-model-download") {
@@ -24,9 +32,12 @@ fn main() {
             folder_data::read_backup_file,
             folder_data::write_content_export,
             reminders::sync_windows_reminders,
+            exit_shimmer,
+            note_clipboard::copy_note_image,
             recordings::save_recording,
             recordings::list_recordings,
             recordings::read_recording_audio,
+            recordings::export_recording_wav,
             recordings::move_recording_to_trash,
             model_download::open_model_download,
             model_download::check_local_model_file,

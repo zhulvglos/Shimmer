@@ -11,7 +11,7 @@ import {
   comboOf,
   deviceLabel,
 } from "./App";
-import type { DeviceOpt, OnlineEngine } from "./App";
+import type { AsrProvider, DeviceOpt, OnlineEngine } from "./App";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { ModelConnection } from "./ModelConnection";
@@ -116,6 +116,8 @@ export function SettingsPage({
   onEngineDefault,
   onlineAsr,
   onOnlineAsr,
+  asrProvider,
+  onAsrProvider,
   summary,
   onSummary,
   mic,
@@ -143,6 +145,8 @@ export function SettingsPage({
   onEngineDefault: (v: "online" | "local") => void;
   onlineAsr: OnlineEngine;
   onOnlineAsr: (v: OnlineEngine) => void;
+  asrProvider: AsrProvider;
+  onAsrProvider: (provider: AsrProvider) => void;
   summary: OnlineEngine;
   onSummary: (v: OnlineEngine) => void;
   mic: string;
@@ -436,28 +440,38 @@ export function SettingsPage({
               <span className="engine-title">在线语音识别</span>
               <span className="engine-badge">当前模型：{onlineAsr.modelId}</span>
             </div>
-            <p className="engine-note">选在线会上传录音。</p>
+            <label className="engine-field">
+              <span>接口类型</span>
+              <select className="device-select" value={asrProvider} onChange={(event) => onAsrProvider(event.target.value as AsrProvider)}>
+                <option value="openai">OpenAI 兼容</option>
+                <option value="doubao-file-v2">豆包录音文件识别 2.0 · 标准版</option>
+              </select>
+            </label>
+            <p className="engine-note">{asrProvider === "doubao-file-v2"
+              ? "豆包从你提供的 HTTPS WAV 地址获取音频。可在录音卡片中导出 WAV。"
+              : "选在线会上传录音，测试使用内置语音。"}</p>
             <label className="engine-field">
               <span>API 地址</span>
               <input
                 type="text"
                 placeholder="在此填入接口地址"
                 value={onlineAsr.apiUrl}
+                readOnly={asrProvider === "doubao-file-v2"}
                 onChange={(e) => onOnlineAsr({ ...onlineAsr, apiUrl: e.target.value })}
               />
             </label>
             <label className="engine-field">
-              <span>模型 ID</span>
+              <span>{asrProvider === "doubao-file-v2" ? "资源 ID" : "模型 ID"}</span>
               <input
                 type="text"
+                readOnly={asrProvider === "doubao-file-v2"}
                 value={onlineAsr.modelId}
                 onChange={(e) => onOnlineAsr({ ...onlineAsr, modelId: e.target.value })}
               />
             </label>
-            <ModelConnection engine="asr" config={onlineAsr} />
+            <ModelConnection key={asrProvider} engine="asr" config={onlineAsr} />
             {engineDefault !== "online" && <button type="button" className="btn-primary"
               onClick={() => onEngineDefault("online")}>设为默认引擎</button>}
-            <p className="engine-note">支持兼容 OpenAI 音频转写的接口。测试只使用内置语音。</p>
           </div>
           <div className="engine-card">
             <div className="engine-head"><span className="engine-title">本地语音识别</span></div>

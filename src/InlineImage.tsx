@@ -1,12 +1,61 @@
-import { createElement, useState, type ReactNode } from "react";
+import { createElement, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 
 export const imageData = /^data:image\/(png|jpeg|gif|webp|bmp);base64,[A-Za-z0-9+/]+={0,2}$/;
 
+async function imagePng(source: string) {
+  const image = new Image();
+  image.src = source;
+  await image.decode();
+  if (!image.naturalWidth || image.naturalWidth * image.naturalHeight > 24_000_000) throw new Error("图片尺寸太大，无法复制");
+  const canvas = document.createElement("canvas");
+  canvas.width = image.naturalWidth;
+  canvas.height = image.naturalHeight;
+  const drawing = canvas.getContext("2d");
+  if (!drawing) throw new Error("无法读取图片");
+  drawing.drawImage(image, 0, 0);
+  return canvas;
+}
+
 export function ImageChip({ source, name }: { source: string; name: string }) {
   const [position, setPosition] = useState<{ left: number; top: number }>();
+  const [menu, setMenu] = useState<{ left: number; top: number }>();
+  const menuRef = useRef<HTMLDivElement>(null);
+  const [copyMessage, setCopyMessage] = useState("");
+  useEffect(() => {
+    if (!menu) return;
+    const dismiss = (event: PointerEvent) => {
+      if (event.target instanceof Node && !menuRef.current?.contains(event.target)) setMenu(undefined);
+    };
+    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") setMenu(undefined); };
+    document.addEventListener("pointerdown", dismiss);
+    document.addEventListener("keydown", escape);
+    return () => { document.removeEventListener("pointerdown", dismiss); document.removeEventListener("keydown", escape); };
+  }, [menu]);
+  const copy = () => {
+    setMenu(undefined);
+    setCopyMessage("");
+    const png = imagePng(source);
+    const action = isTauri() && /Windows/.test(navigator.userAgent)
+      ? png.then((canvas) => invoke("copy_note_image", { png: canvas.toDataURL("image/png").split(",")[1] }))
+      : navigator.clipboard.write([new ClipboardItem({ "image/png": png.then((canvas) => new Promise<Blob>((resolve, reject) =>
+          canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error("无法编码图片")), "image/png"))) })]);
+    void action.then(() => setCopyMessage("图片已复制")).catch((error: unknown) => {
+      setCopyMessage(typeof error === "string" ? error : error instanceof Error ? error.message : "无法复制图片");
+    });
+  };
   if (!imageData.test(source)) return <span>{name}（图片不可用）</span>;
-  return <span className="note-image-chip" onMouseEnter={(event) => {
+  return <span className="note-image-chip" onContextMenu={(event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const rect = event.currentTarget.getBoundingClientRect();
+    const panel = event.currentTarget.closest(".app-shell, .card-floating")?.getBoundingClientRect();
+    const left = Math.max(panel?.left ?? 0, Math.min(event.clientX || rect.left, (panel?.right ?? window.innerWidth) - 120));
+    const top = Math.max(panel?.top ?? 0, Math.min(event.clientY || rect.bottom, (panel?.bottom ?? window.innerHeight) - 42));
+    setPosition(undefined);
+    setMenu({ left, top });
+  }} onMouseEnter={(event) => {
     const rect = event.currentTarget.getBoundingClientRect();
     const width = Math.min(264, window.innerWidth - 16);
     const height = Math.min(255, window.innerHeight - 16);
@@ -16,7 +65,11 @@ export function ImageChip({ source, name }: { source: string; name: string }) {
     });
   }} onMouseLeave={() => setPosition(undefined)}>
     <img src={source} alt="" draggable={false} /><span>{name}</span>
-    {position && createPortal(<aside className="note-image-preview" style={position}>
+    {copyMessage && <span role="status" className="note-image-copy-status">{copyMessage}</span>}
+    {menu && createPortal(<div className="note-image-menu" ref={menuRef} style={menu}>
+      <button autoFocus type="button" onClick={copy}>复制图片</button>
+    </div>, document.body)}
+    {!menu && position && createPortal(<aside className="note-image-preview" style={position}>
       <img src={source} alt={name} /><small>存本地 · {name}（不上传）</small>
     </aside>, document.body)}
   </span>;

@@ -17,7 +17,7 @@ const edgeWidth = widthOfStrip;
 const edgeHeight = 296;
 type OverlayAction = { label: string; id?: string };
 type Snapshot = { cards: LocalCard[]; theme: string | null; fontSize: string | null };
-type Overlay = { win: WebviewWindow; kind: "edge" | "float"; id?: string; painted: boolean; timer: number };
+type Overlay = { win: WebviewWindow; kind: "edge" | "float"; id?: string; painted: boolean; timer: number; dirty?: boolean };
 
 function renderSnapshot(overlay: Overlay, cards: LocalCard[]) {
   const visibleCards = cards.filter((card) => !card.deletedAt && (overlay.kind === "edge" ? card.pinned : card.id === overlay.id));
@@ -149,6 +149,10 @@ export function useCardWindows(key: string, cards: LocalCard[], enabled: boolean
           onUnpin.current(payload.id);
         }
       }),
+      main.listen<OverlayAction & { dirty: boolean }>("shimmer-float-dirty", ({ payload }) => {
+        const overlay = windows.current.get(payload.label);
+        if (enabled && overlay?.kind === "float" && overlay.id === payload.id) overlay.dirty = payload.dirty;
+      }),
       main.listen<OverlayAction & { changes: Partial<FloatEdit> }>("shimmer-float-save", ({ payload }) => {
         const overlay = windows.current.get(payload.label);
         if (!enabled || overlay?.kind !== "float" || !overlay.id || overlay.id !== payload.id) return;
@@ -267,7 +271,8 @@ export function useCardWindows(key: string, cards: LocalCard[], enabled: boolean
       const y = Math.max(top, Math.min(idealY, maxY));
       const child = new WebviewWindow(`shimmer-float-${crypto.randomUUID()}`, {
         url: "index.html?cardWindow=float", title: "闪念浮贴", width: 260, height: 220,
-        x: x / scale, y: y / scale, alwaysOnTop: true, skipTaskbar: true, decorations: false, transparent: false, visible: false, resizable: false,
+        x: x / scale, y: y / scale, minWidth: 220, minHeight: 160, maxWidth: 960, maxHeight: 1000,
+        alwaysOnTop: true, skipTaskbar: true, decorations: false, transparent: false, visible: false, resizable: true, maximizable: false,
       });
       register(child, "float", id);
     } catch {
@@ -275,10 +280,12 @@ export function useCardWindows(key: string, cards: LocalCard[], enabled: boolean
       showError("无法打开浮贴");
     }
   };
-  return { floats, toggleFloat, closeFloat, raiseFloats };
+  return { floats, toggleFloat, closeFloat, raiseFloats, hasUnsavedFloats: () => Array.from(windows.current.values()).some((item) => item.dirty) };
 }
 
-function CardFloat({ card, close, jump, save, index = 0 }: { card: LocalCard; close: () => void; jump: () => void; save: (changes: FloatEdit) => void; index?: number }) {
+function CardFloat({ card, close, jump, save, onDirty, index = 0 }: {
+  card: LocalCard; close: () => void; jump: () => void; save: (changes: FloatEdit) => void; onDirty?: (dirty: boolean) => void; index?: number;
+}) {
   const [edit, setEdit] = useState<FloatEdit | null>(null);
   const draft = useRef<FloatEdit | null>(null);
   const dirty = useRef(false);
@@ -292,6 +299,7 @@ function CardFloat({ card, close, jump, save, index = 0 }: { card: LocalCard; cl
     if (!draft.current) return;
     draft.current = { ...draft.current, ...changes };
     setEdit(draft.current);
+    if (!memo && !dirty.current) onDirty?.(true);
     dirty.current = !memo;
     if (memo) save(draft.current);
   };
@@ -325,13 +333,17 @@ function CardFloat({ card, close, jump, save, index = 0 }: { card: LocalCard; cl
       <span>{card.kind === "memos" ? "便签" : "笔记"} · 置顶浮贴</span>
       <button type="button" aria-label="收回浮贴" onClick={stop}>×</button>
     </header>
-    <div className="card-floating-body" onDoubleClick={(event) => {
+    <div className="card-floating-body" onPointerMove={(event) => {
+      const body = event.currentTarget;
+      body.dataset.scrollbar = String(body.getBoundingClientRect().right - event.clientX <= 18);
+    }} onPointerLeave={(event) => { delete event.currentTarget.dataset.scrollbar; }} onDoubleClick={(event) => {
       if (!(event.target as HTMLElement).closest("button, .note-image-chip")) startEdit();
     }} onKeyDown={(event) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s" && draft.current) {
         event.preventDefault();
         save(draft.current);
         dirty.current = false;
+        onDirty?.(false);
         draft.current = null;
         setEdit(null);
       }
@@ -353,6 +365,13 @@ function CardFloat({ card, close, jump, save, index = 0 }: { card: LocalCard; cl
       }).format(card.reminderAt)}</div>}
       </>}
     </div>
+    {isTauri() && (["West", "East", "South", "SouthWest", "SouthEast"] as const).map((direction) =>
+      <span key={direction} className={`float-resize float-resize-${direction.toLowerCase()}`} aria-hidden="true"
+        onPointerDown={(event) => {
+          if (event.button !== 0) return;
+          event.preventDefault();
+          void getCurrentWindow().startResizeDragging(direction).catch(() => {});
+        }} />)}
   </article>;
 }
 
@@ -424,5 +443,5 @@ export function CardWindow({ kind }: { kind: "edge" | "float" }) {
     hover={(inside) => { void emitTo("main", "shimmer-edge-hover", { label, inside }).catch(() => {}); }}
     unpin={(id) => { void emitTo("main", "shimmer-edge-unpin", { label, id }); }} />;
   const card = snapshot.cards[0];
-  return <CardFloat card={card} save={(changes) => { void emitTo("main", "shimmer-float-save", { label, id: card.id, changes }); }} close={() => { void emitTo("main", "shimmer-card-close", { label }); }} jump={() => jump(card.id)} />;
+  return <CardFloat card={card} onDirty={(dirty) => { void emitTo("main", "shimmer-float-dirty", { label, id: card.id, dirty }); }} save={(changes) => { void emitTo("main", "shimmer-float-save", { label, id: card.id, changes }); }} close={() => { void emitTo("main", "shimmer-card-close", { label }); }} jump={() => jump(card.id)} />;
 }

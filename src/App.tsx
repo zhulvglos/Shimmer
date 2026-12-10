@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import "./styles/themes.css";
-import { getAllWindows, getCurrentWindow } from "@tauri-apps/api/window";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { TrayIcon } from "@tauri-apps/api/tray";
 import { Menu } from "@tauri-apps/api/menu";
 import { Image as TauriImage } from "@tauri-apps/api/image";
@@ -1349,10 +1349,19 @@ function BootFlow({
 }
 
 /* ---------- 设置 ---------- */
+export type AsrProvider = "openai" | "doubao-file-v2";
+
 export interface OnlineEngine {
   apiUrl: string;
   modelId: string;
+  provider?: AsrProvider;
 }
+
+const doubaoAsr: OnlineEngine = {
+  provider: "doubao-file-v2",
+  apiUrl: "https://openspeech.bytedance.com/api/v3/auc/bigmodel/submit",
+  modelId: "volc.seedasr.auc",
+};
 
 /* ---------- 各页内容区（P0：全部为空态，不编造内容） ---------- */
 function CountBar({ label, onExport, onClearTrash }: { label: string; onExport?: () => void; onClearTrash?: () => void }) {
@@ -1836,20 +1845,21 @@ export default function App() {
   const closeApp = useRef<() => Promise<void>>(async () => {});
   const allowClose = useRef(false);
   const trayRef = useRef<TrayIcon | null>(null);
+  const quitting = useRef(false);
+  const showWorkspace = useCallback(async () => {
+    const win = getCurrentWindow();
+    await setWorkspaceVisible(true).catch(() => {});
+    await win.unminimize().catch(() => {});
+    await revealDockedWindow();
+    await win.setFocus().catch(() => {});
+  }, []);
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        const win = getCurrentWindow();
-        const showWin = async () => {
-          await setWorkspaceVisible(true).catch(() => {});
-          await win.unminimize().catch(() => {});
-          await revealDockedWindow();
-          await win.setFocus().catch(() => {});
-        };
         const menu = await Menu.new({
           items: [
-            { id: "show", text: "显示", action: () => { void showWin(); } },
+            { id: "show", text: "显示", action: () => { void showWorkspace(); } },
             { id: "quit", text: "退出", action: () => { void closeApp.current(); } },
           ],
         });
@@ -1874,7 +1884,7 @@ export default function App() {
           menu,
           tooltip: "闪念",
           action: (event) => {
-            if (event.type === "Click" && event.button === "Left") void showWin();
+            if (event.type === "Click" && event.button === "Left") void showWorkspace();
           },
         });
         trayRef.current = tray;
@@ -1914,6 +1924,8 @@ export default function App() {
     apiUrl: "",
     modelId: "",
   });
+  const [asrProvider, setAsrProvider] = useStored<AsrProvider>("shimmer.asrProvider", "openai");
+  const activeAsr = asrProvider === "doubao-file-v2" ? doubaoAsr : onlineAsr;
   const [summary, setSummary] = useStored<OnlineEngine>("shimmer.summary", {
     apiUrl: "",
     modelId: "doubao-seed-1.6",
@@ -2324,24 +2336,35 @@ export default function App() {
   }, [scheduled, cardsKey, loadingFolder, boot, cardsFailed, showToast]);
 
   closeApp.current = async () => {
-    if (allowClose.current) return;
-    if (recordingPending) { showToast("请先完成当前录音，再退出闪念"); return; }
-    if (hasUnsavedNotes() && !await confirm("有笔记尚未按 Ctrl+S 保存。退出将放弃这些修改。", {
-      title: "仍有未保存的笔记", okLabel: "放弃并退出", cancelLabel: "继续编辑",
-    })) return;
+    if (quitting.current) return;
+    quitting.current = true;
     try {
+      if (recordingPending) {
+        await showWorkspace();
+        showToast("请先完成或丢弃当前录音，再退出闪念");
+        return;
+      }
+      if (hasUnsavedNotes() || hasUnsavedFloats()) {
+        await showWorkspace();
+        if (!await confirm("有笔记尚未按 Ctrl+S 保存。退出将放弃这些修改。", {
+          title: "仍有未保存的笔记", okLabel: "放弃并退出", cancelLabel: "继续编辑",
+        })) return;
+      }
       await flushFolderData(cardsKey);
-      await reminderQueue.current;
+      // A queued notification must not hold the tray Exit action open indefinitely.
+      let timeout = 0;
+      try {
+        await Promise.race([reminderQueue.current.catch(() => {}), new Promise<void>((resolve) => {
+          timeout = window.setTimeout(resolve, 1500);
+        })]);
+      } finally { window.clearTimeout(timeout); }
       allowClose.current = true;
-      const windows = await getAllWindows();
-      await Promise.allSettled(windows.filter((child) =>
-        child.label.startsWith("shimmer-float-") || child.label.startsWith("shimmer-edge-"))
-        .map((child) => child.close()));
-      await getCurrentWindow().close();
+      await invoke("exit_shimmer");
     } catch {
       allowClose.current = false;
+      await showWorkspace().catch(() => {});
       showToast("暂时无法完成退出，请重试");
-    }
+    } finally { quitting.current = false; }
   };
   useEffect(() => {
     if (!isTauri()) return;
@@ -2371,7 +2394,7 @@ export default function App() {
       return false;
     }
   };
-  const { floats, toggleFloat, closeFloat, raiseFloats } = useCardWindows(cardsKey, cards, boot === null, jumpToCard, (id) => toggleCardPin(id), saveFloat, showToast);
+  const { floats, toggleFloat, closeFloat, raiseFloats, hasUnsavedFloats } = useCardWindows(cardsKey, cards, boot === null, jumpToCard, (id) => toggleCardPin(id), saveFloat, showToast);
 
   const saveCard = (card: LocalCard) => {
     try {
@@ -2641,8 +2664,10 @@ export default function App() {
                 onShortcut={(id, combo) => setShortcuts({ ...shortcuts, [id]: combo })}
                 engineDefault={engineDefault}
                 onEngineDefault={setEngineDefault}
-                onlineAsr={onlineAsr}
+                onlineAsr={activeAsr}
                 onOnlineAsr={setOnlineAsr}
+                asrProvider={asrProvider}
+                onAsrProvider={setAsrProvider}
                 summary={summary}
                 onSummary={setSummary}
                 mic={mic}
@@ -2676,7 +2701,7 @@ export default function App() {
                 microphones={microphones}
                 recording={recording}
                 recordingList={<RecordingList recording={recording} folder={activeFolder} sub={sub}
-                  asr={onlineAsr} summary={summary} engine={engineDefault} notice={showToast} />}
+                  asr={activeAsr} summary={summary} engine={engineDefault} notice={showToast} />}
                 demoMemos={demoMemos && nutstoreAccount?.toLowerCase() === DEMO_SYNC_ACCOUNT}
                 localCards={(visibleTab === "memos" || visibleTab === "notes") &&
                   (sub !== "" || visibleTab !== "memos" || !demoMemos || nutstoreAccount?.toLowerCase() !== DEMO_SYNC_ACCOUNT || cards.some((card) => card.kind === "memos") || cardsFailed) ?

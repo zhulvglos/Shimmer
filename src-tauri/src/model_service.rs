@@ -11,11 +11,13 @@ type Result<T> = std::result::Result<T, String>;
 pub struct ModelConfig {
     api_url: String,
     model_id: String,
+    provider: Option<String>,
 }
 
 fn purpose(engine: &str) -> Result<&str> {
     match engine {
         "asr" => Ok("asr"),
+        "asr-doubao" => Ok("asr-doubao"),
         "summary" => Ok("summary"),
         _ => Err("未知模型用途".into()),
     }
@@ -135,6 +137,65 @@ async fn transcribe(config: &ModelConfig, key: &str, audio: Vec<u8>, test: bool)
     text_at(&result, "/text")
 }
 
+const DOUBAO_SUBMIT: &str = "https://openspeech.bytedance.com/api/v3/auc/bigmodel/submit";
+const DOUBAO_QUERY: &str = "https://openspeech.bytedance.com/api/v3/auc/bigmodel/query";
+const DOUBAO_RESOURCE: &str = "volc.seedasr.auc";
+
+fn is_doubao(config: &ModelConfig) -> bool {
+    config.provider.as_deref() == Some("doubao-file-v2")
+}
+
+fn doubao_status(response: &Response) -> Result<&str> {
+    let code = response.headers().get("X-Api-Status-Code").and_then(|value| value.to_str().ok());
+    if !response.status().is_success() {
+        return Err(format!("豆包返回 HTTP {}。请检查 API Key、模型权限和额度。", response.status().as_u16()));
+    }
+    match code {
+        Some(status @ ("20000000" | "20000001" | "20000002")) => Ok(status),
+        Some("20000003") => Err("豆包未检测到人声".into()),
+        Some("45000151") => Err("豆包无法识别音频格式，请用闪念导出的 WAV".into()),
+        Some("45000132") => Err("音频超过豆包的文件大小限制".into()),
+        Some("55000031" | "45000002") => Err("豆包未读到有效音频，请检查 WAV 链接和有效期".into()),
+        Some(status) => Err(format!("豆包任务失败（{status}），请检查音频链接、模型服务和额度")),
+        None => Err("豆包接口未返回任务状态".into()),
+    }
+}
+
+async fn transcribe_doubao(key: &str, audio_url: Option<&str>, test: bool) -> Result<String> {
+    let audio_url = Url::parse(audio_url.unwrap_or_default().trim())
+        .map_err(|_| "请提供豆包服务可直接访问的 HTTPS WAV 链接")?;
+    if audio_url.scheme() != "https" || audio_url.host_str().is_none()
+        || !audio_url.username().is_empty() || audio_url.password().is_some() || audio_url.fragment().is_some()
+    {
+        return Err("请提供有效的 HTTPS WAV 链接".into());
+    }
+    let client = client(18)?;
+    let request_id = uuid::Uuid::new_v4().to_string();
+    let request = |url: &'static str| client.post(url)
+        .header("X-Api-Key", key)
+        .header("X-Api-Resource-Id", DOUBAO_RESOURCE)
+        .header("X-Api-Request-Id", &request_id);
+    let response = request(DOUBAO_SUBMIT).header("X-Api-Sequence", "-1")
+        .json(&json!({
+            "user": { "uid": "shimmer" },
+            "audio": { "url": audio_url.as_str(), "format": "wav", "codec": "raw", "rate": 16000, "bits": 16, "channel": 1 },
+            "request": { "model_name": "bigmodel", "enable_itn": true }
+        }))
+        .send().await.map_err(network_error)?;
+    if doubao_status(&response)? != "20000000" { return Err("豆包未确认提交任务".into()); }
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(if test { 45 } else { 300 });
+    while tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let response = request(DOUBAO_QUERY).json(&json!({})).send().await.map_err(network_error)?;
+        if doubao_status(&response)? == "20000000" {
+            let result = body(response).await?;
+            return text_at(&result, "/result/text");
+        }
+    }
+    Err(format!("豆包任务仍在处理（任务 ID {request_id}），原录音已保留"))
+}
+
 async fn summarize(config: &ModelConfig, key: &str, transcript: &str, test: bool) -> Result<String> {
     let url = endpoint(config, "summary")?;
     let result = body(client(if test { 30 } else { 180 })?.post(url).bearer_auth(key).json(&json!({
@@ -148,8 +209,11 @@ async fn summarize(config: &ModelConfig, key: &str, transcript: &str, test: bool
 }
 
 #[tauri::command]
-pub async fn test_model_connection(window: tauri::WebviewWindow, engine: String, config: ModelConfig) -> Result<String> {
+pub async fn test_model_connection(window: tauri::WebviewWindow, engine: String, config: ModelConfig, audio_url: Option<String>) -> Result<String> {
     check_main(&window)?;
+    if engine == "asr" && is_doubao(&config) {
+        return transcribe_doubao(&model_key("asr-doubao")?, audio_url.as_deref(), true).await;
+    }
     let key = model_key(&engine)?;
     match engine.as_str() {
         "asr" => transcribe(&config, &key, include_bytes!("../audio/connection-test.wav").to_vec(), true).await,
@@ -159,9 +223,13 @@ pub async fn test_model_connection(window: tauri::WebviewWindow, engine: String,
 }
 
 #[tauri::command]
-pub async fn transcribe_recording(window: tauri::WebviewWindow, folder: String, id: String, config: ModelConfig) -> Result<Recording> {
+pub async fn transcribe_recording(window: tauri::WebviewWindow, folder: String, id: String, config: ModelConfig, audio_url: Option<String>) -> Result<Recording> {
     check_main(&window)?;
     let result = async {
+        if is_doubao(&config) {
+            recordings::check_recording_available(&folder, &id).await?;
+            return transcribe_doubao(&model_key("asr-doubao")?, audio_url.as_deref(), false).await;
+        }
         let key = model_key("asr")?;
         let bytes = recordings::load_audio(folder.clone(), id.clone()).await?;
         transcribe(&config, &key, bytes, false).await

@@ -115,9 +115,37 @@ pub async fn list_recordings(window: tauri::WebviewWindow, folder: String) -> Re
 }
 
 #[tauri::command]
-pub async fn read_recording_audio(window: tauri::WebviewWindow, folder: String, id: String) -> Result<tauri::ipc::Response> {
+pub async fn read_recording_audio(window: tauri::WebviewWindow, folder: String, id: String) -> Result<String> {
     check_main(&window)?;
-    Ok(tauri::ipc::Response::new(load_audio(folder, id).await?))
+    Ok(STANDARD.encode(load_audio(folder, id).await?))
+}
+
+#[tauri::command]
+pub async fn export_recording_wav(window: tauri::WebviewWindow, path: String, audio: String) -> Result<()> {
+    check_main(&window)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = absolute(path)?;
+        if !path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| ext.eq_ignore_ascii_case("wav")) {
+            return Err("请选择 .wav 文件作为导出位置".into());
+        }
+        if audio.len() > 128 * 1024 * 1024 { return Err("WAV 文件超过 96 MB 导出上限".into()); }
+        let bytes = STANDARD.decode(audio).map_err(|_| "无法读取转换后的 WAV")?;
+        if !bytes.starts_with(b"RIFF") || bytes.get(8..12) != Some(&b"WAVE"[..]) {
+            return Err("转换后的音频格式无效".into());
+        }
+        atomic_write(&path, &bytes, true)
+    }).await.map_err(|err| err.to_string())?
+}
+
+pub async fn check_recording_available(folder: &str, id: &str) -> Result<()> {
+    let folder = absolute(folder.to_owned())?;
+    let id = id.to_owned();
+    tauri::async_runtime::spawn_blocking(move || {
+        let recording = read(&folder, &id)?;
+        if recording.deleted { return Err("录音已移到回收站".into()); }
+        if !folder.join(recording.path).is_file() { return Err("找不到原录音文件".into()); }
+        Ok(())
+    }).await.map_err(|err| err.to_string())?
 }
 
 pub async fn transcript(folder: &str, id: &str) -> Result<String> {

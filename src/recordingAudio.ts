@@ -9,7 +9,7 @@ export async function readRecordingAudio(folder: string, id: string): Promise<Ui
 }
 
 export async function recordingWav(bytes: Uint8Array<ArrayBuffer>, mono16k = false): Promise<ArrayBuffer> {
-  const context = new AudioContext(mono16k ? { sampleRate: 16000 } : undefined);
+  const context = new OfflineAudioContext(1, 1, mono16k ? 16000 : 48000);
   try {
     const audio = await context.decodeAudioData(bytes.buffer.slice(0));
     const channels = mono16k ? 1 : audio.numberOfChannels;
@@ -49,7 +49,7 @@ export async function recordingWav(bytes: Uint8Array<ArrayBuffer>, mono16k = fal
     return buffer;
   } catch {
     throw new Error("无法解码原录音，请检查录音文件是否完整");
-  } finally { void context.close().catch(() => {}); }
+  }
 }
 
 export function audioBase64(bytes: ArrayBuffer) {

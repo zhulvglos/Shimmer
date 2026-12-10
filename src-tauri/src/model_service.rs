@@ -174,7 +174,7 @@ async fn transcribe_doubao(key: &str, audio_url: Option<&str>, test: bool) -> Re
     let request = |url: &'static str| client.post(url)
         .header("X-Api-Key", key)
         .header("X-Api-Resource-Id", DOUBAO_RESOURCE)
-        .header("X-Api-Request-Id", &request_id);
+        .header("X-Api-Request-Id", request_id.as_str());
     let response = request(DOUBAO_SUBMIT).header("X-Api-Sequence", "-1")
         .json(&json!({
             "user": { "uid": "shimmer" },

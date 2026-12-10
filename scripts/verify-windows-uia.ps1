@@ -363,13 +363,15 @@ function Find-VisibleNamed($Root, $Name) {
 function Verify-TrayExit($main, $process) {
   $tray = [Windows.Automation.AutomationElement]::FromHandle([ShimmerMouse]::FindWindow("Shell_TrayWnd", $null))
   $desktop = [Windows.Automation.AutomationElement]::RootElement
-  $trayIcon = Find-VisibleNamed $tray "闪念"
+  $trayIcon = Find-VisibleNamed $tray "闪念*"
+  $tray.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition) |
+    Where-Object { $_.Current.Name } | ForEach-Object { Write-Host ("Taskbar element: " + $_.Current.Name) }
   if (!$trayIcon) {
     $overflow = Wait-For "notification area overflow button" {
-      @("Show hidden icons", "显示隐藏的图标", "已隐藏的图标") | ForEach-Object { Find-VisibleNamed $tray $_ } | Select-Object -First 1
+      @("Show hidden icons*", "Notification Chevron*", "Hidden icons*", "显示隐藏的图标*", "已隐藏的图标*") | ForEach-Object { Find-VisibleNamed $tray $_ } | Select-Object -First 1
     } 6
     Click-Node $overflow
-    $trayIcon = Wait-For "Shimmer notification area icon" { Find-VisibleNamed $desktop "闪念" } 6
+    $trayIcon = Wait-For "Shimmer notification area icon" { Find-VisibleNamed $desktop "闪念*" } 6
   }
   Right-Click-Node $trayIcon
   $entry = Wait-For "tray Exit menu item" { Find-VisibleNamed $desktop "退出" } 8
@@ -397,7 +399,7 @@ function Verify-ReleaseFixes($main, $process) {
     $formats.SetData('PNG', $false, $png)
     [System.Windows.Forms.Clipboard]::SetDataObject($formats, $true, 5, 100)
     Click $main "笔记正文"
-    [System.Windows.Forms.SendKeys]::SendWait("^v")
+    [System.Windows.Forms.SendKeys]::SendWait("Clipboard sample {ENTER}^v")
     $image = Wait-For "pasted image in the note editor" {
       $main.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition) |
         Where-Object { $_.Current.Name -match '^图片-.+\.png$' } | Select-Object -First 1
@@ -417,9 +419,11 @@ function Verify-ReleaseFixes($main, $process) {
     }
     Write-Host "The note thumbnail copied image pixels to the Windows clipboard."
   } finally { $picture.Dispose(); $png.Dispose() }
+  Click $main "收起卡片"
+  Click $main "展开 Floating resize check"
   Click $main "置顶浮贴"
   $float = Window-Of $process '闪念浮贴'
-  $null = Element $float "Clipboard check"
+  $null = Element $float "Floating resize check"
   $before = Client-Bounds $float
   $x = $before.Right - 3
   $y = $before.Bottom - 3
@@ -582,6 +586,13 @@ try {
     } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $index "$clipId.json") -Encoding ASCII
     $null = $process.CloseMainWindow()
     if (!$process.WaitForExit(9000)) { throw "Shimmer failed to exit before legacy recording verification." }
+    $data = Get-Content -LiteralPath $manifest.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
+    $data.cards = @($data.cards) + @(@{
+      id = 'ef6717aa-3c18-4bc5-9318-f6ecaf607780'; kind = 'notes'; title = 'Floating resize check'
+      body = '<p>A saved note for the floating resize check.</p>'; lines = @(); tags = @()
+      createdAt = 1796866759250; updatedAt = 1796866759250
+    })
+    [System.IO.File]::WriteAllText($manifest.FullName, ($data | ConvertTo-Json -Depth 24), [Text.UTF8Encoding]::new($false))
     $process = Start-Process -FilePath $app -PassThru
     $main = Window-Of $process "闪念 Shimmer"
     try {

@@ -9,6 +9,20 @@ public static class ShimmerMouse {
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(System.IntPtr window);
   [DllImport("user32.dll")] public static extern bool IsIconic(System.IntPtr window);
   [DllImport("user32.dll")] public static extern bool IsZoomed(System.IntPtr window);
+  [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, System.UIntPtr extraInfo);
+  [DllImport("gdi32.dll")] static extern System.IntPtr CreateRectRgn(int left, int top, int right, int bottom);
+  [DllImport("gdi32.dll")] static extern bool PtInRegion(System.IntPtr region, int x, int y);
+  [DllImport("gdi32.dll")] static extern bool DeleteObject(System.IntPtr region);
+  [DllImport("user32.dll")] static extern int GetWindowRgn(System.IntPtr window, System.IntPtr region);
+  public static bool WindowRegionContains(System.IntPtr window, int x, int y) {
+    var region = CreateRectRgn(0, 0, 0, 0);
+    try {
+      Rect outer;
+      if (!GetWindowRect(window, out outer) || GetWindowRgn(window, region) == 0)
+        throw new System.InvalidOperationException("Unable to read the workspace region");
+      return PtInRegion(region, x - outer.Left, y - outer.Top);
+    } finally { DeleteObject(region); }
+  }
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern System.IntPtr FindWindow(string windowClass, string title);
   [DllImport("user32.dll")] public static extern uint GetDpiForWindow(System.IntPtr window);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(System.IntPtr hwnd, out Rect rect);
@@ -160,7 +174,7 @@ function Click-ForTransition($Control, $Name) {
 function Client-Bounds($Window) {
   $handle = [IntPtr]$Window.Current.NativeWindowHandle
   $bounds = [ShimmerMouse]::ClientBounds($handle)
-  if ($Window.Current.Name -eq '闪念 Shimmer') {
+  if ($Window.Current.Name -eq '闪念 Shimmer' -and ![ShimmerMouse]::IsZoomed($handle)) {
     $gutter = [int][Math]::Round(110 * [ShimmerMouse]::GetDpiForWindow($handle) / 96)
     $bounds.Left += $gutter
     $bounds.Right -= $gutter
@@ -421,9 +435,9 @@ function Verify-TrayExit($main, $process) {
 
 function Verify-ReleaseFixes($main, $process) {
   Click $main "录音"
-  Click $main "录音 *"
+  Click $main "展开 录音 *"
   Click $main "播放原录音"
-  $null = Element $main "原录音播放器"
+  $null = Element $main "暂停播放"
   Start-Sleep -Milliseconds 1600
   Save-Screenshot $main 'windows-legacy-recording-playback'
   Click $main "笔记"
@@ -498,6 +512,81 @@ function Verify-ReleaseFixes($main, $process) {
   Click $float "收回浮贴"
   Hide-MainToTray $main
   Verify-TrayExit $main $process
+}
+
+function Press-ShowDesktop {
+  [ShimmerMouse]::keybd_event(0x5B, 0, 0, [UIntPtr]::Zero)
+  [ShimmerMouse]::keybd_event(0x44, 0, 0, [UIntPtr]::Zero)
+  Start-Sleep -Milliseconds 85
+  [ShimmerMouse]::keybd_event(0x44, 0, 2, [UIntPtr]::Zero)
+  [ShimmerMouse]::keybd_event(0x5B, 0, 2, [UIntPtr]::Zero)
+}
+
+function Verify-WorkspaceGeometry($main, $process) {
+  $handle = [IntPtr]$main.Current.NativeWindowHandle
+  $area = [System.Windows.Forms.Screen]::FromHandle($handle).WorkingArea
+  Move-ToInterior $main $area
+  $b = Client-Bounds $main
+  if ([ShimmerMouse]::WindowRegionContains($handle, ($b.Left + 1), ($b.Top + 1)) -or
+      [ShimmerMouse]::WindowRegionContains($handle, ($b.Right - 2), ($b.Top + 1)) -or
+      [ShimmerMouse]::WindowRegionContains($handle, ($b.Left + 1), ($b.Bottom - 2)) -or
+      [ShimmerMouse]::WindowRegionContains($handle, ($b.Right - 2), ($b.Bottom - 2))) {
+    throw "The restored main window has a square corner in its native region."
+  }
+  Save-Screenshot $main 'windows-rounded-workspace'
+  foreach ($edge in @('Right', 'Left', 'Bottom')) {
+    $b = Client-Bounds $main
+    $x = [int](($b.Left + $b.Right) / 2)
+    $y = [int](($b.Top + $b.Bottom) / 2)
+    $dx = 0; $dy = 0
+    if ($edge -eq 'Right') { $x = $b.Right - 4; $dx = 6 }
+    if ($edge -eq 'Left') { $x = $b.Left + 4; $dx = -6 }
+    if ($edge -eq 'Bottom') { $y = $b.Bottom - 4; $dy = -6 }
+    $null = [ShimmerMouse]::SetCursorPos($x, $y)
+    [ShimmerMouse]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 175
+    try {
+      for ($i = 1; $i -le 7; $i++) {
+        $null = [ShimmerMouse]::SetCursorPos(($x + $i * $dx), ($y + $i * $dy))
+        Start-Sleep -Milliseconds 45
+      }
+    } finally { [ShimmerMouse]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero) }
+    $null = Wait-For "resized main window $edge edge" {
+      $after = Client-Bounds $main
+      [Math]::Abs($after.$edge - $b.$edge) -gt 22
+    } 5
+  }
+  Write-Host "The restored workspace preserved all four round corners and resized from the left, right and bottom."
+  Click $main "最大化"
+  $null = Wait-For "workspace covers monitor work area with no side gutter" {
+    [ShimmerMouse]::IsZoomed($handle) -and
+      [ShimmerMouse]::WindowRegionContains($handle, ($area.Left + 3), ($area.Top + 35)) -and
+      [ShimmerMouse]::WindowRegionContains($handle, ($area.Right - 4), ($area.Top + 35))
+  } 8
+  Save-Screenshot $main 'windows-maximized-workspace'
+  Click $main "还原"
+  $null = Wait-For "main workspace restored" { ![ShimmerMouse]::IsZoomed($handle) }
+  Press-ShowDesktop
+  $null = Wait-For "Win+D hides the unpinned workspace" {
+    [ShimmerMouse]::IsIconic($handle) -or ![ShimmerMouse]::IsWindowVisible($handle)
+  } 5
+  Press-ShowDesktop
+  $null = Wait-For "Win+D restores the workspace" {
+    ![ShimmerMouse]::IsIconic($handle) -and [ShimmerMouse]::IsWindowVisible($handle)
+  } 5
+  Click $main "置顶窗口"
+  $null = Element $main "取消置顶"
+  Start-Sleep -Milliseconds 200
+  Press-ShowDesktop
+  Start-Sleep -Milliseconds 700
+  if ([ShimmerMouse]::IsIconic($handle) -or ![ShimmerMouse]::IsWindowVisible($handle)) {
+    throw "Win+D hid the pinned workspace."
+  }
+  Save-Screenshot $main 'windows-pinned-show-desktop'
+  Press-ShowDesktop
+  Start-Sleep -Milliseconds 700
+  Click $main "取消置顶"
+  Write-Host "Maximize covered the work area; Win+D hid the unpinned workspace and kept the pinned workspace visible."
 }
 
 function Verify-WorkspaceTransitions($main, $process, $Title) {
@@ -635,6 +724,7 @@ try {
     $process = Start-Process -FilePath $app -PassThru
     $main = Window-Of $process "闪念 Shimmer"
     try {
+      Verify-WorkspaceGeometry $main $process
       Verify-ReleaseFixes $main $process
     } catch {
       $failure = $_
@@ -759,10 +849,10 @@ try {
     }
     $savedRecording = Get-Content -LiteralPath $recorded.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
     $audioFile = if ([IO.Path]::IsPathRooted($savedRecording.path)) { $savedRecording.path } else { Join-Path $manifest.Directory.FullName $savedRecording.path }
-    $title = Element $main "录音 *"
+    $title = Element $main "展开 录音 *"
     Click-Node $title
     Click $main "播放原录音"
-    $null = Element $main "原录音播放器"
+    $null = Element $main "暂停播放"
     Save-Screenshot $main 'windows-recording-playback'
     Write-Host "The Windows WebView recorded a test source, saved a playable file, and exposed its player."
     Click $main "设置"
@@ -770,8 +860,8 @@ try {
     Click-Node (Element $main "模型 ID")
     [System.Windows.Forms.SendKeys]::SendWait("^areject-audio")
     Click $main "设置"
-    Click $main "转写"
-    Click (Window-Of $process "在线转写") "上传并转写"
+    Click $main "开始转写"
+    Click (Window-Of $process "在线转写") "开始转写"
     $null = Wait-For "model error retained the original recording" {
       (Get-Content -LiteralPath $recorded.FullName -Raw -Encoding UTF8 | ConvertFrom-Json).transcribeFailed -and
         (Test-Path -LiteralPath $audioFile)
@@ -782,9 +872,9 @@ try {
     [System.Windows.Forms.SendKeys]::SendWait("^atest-asr")
     Click $main "设置"
     Click $main "重试转写"
-    Click (Window-Of $process "在线转写") "上传并转写"
+    Click (Window-Of $process "在线转写") "开始转写"
     $null = Element $main "Shimmer recording transcript"
-    Click $main "生成摘要"
+    Click $main "生成纪要"
     $null = Element $main "Shimmer recording summary"
     Save-Screenshot $main 'windows-recording-summary'
     Write-Host "Both online model probes called the HTTP service. The original recording survived an injected API error, then transcribed and summarized."
@@ -876,7 +966,7 @@ try {
   $main = Window-Of $process "闪念 Shimmer"
   if ($recorded) {
     Click $main "录音"
-    $null = Element $main "录音 *"
+    $null = Element $main "展开 录音 *"
     Click $main "笔记"
   }
   Click $main "展开 Shimmer Windows note"

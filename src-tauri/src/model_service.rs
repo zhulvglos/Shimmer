@@ -252,7 +252,7 @@ pub async fn transcribe_recording(window: tauri::WebviewWindow, folder: String, 
             let encoded = wav.ok_or("没有收到转写用音频")?;
             if encoded.len() > 128 * 1024 * 1024 { return Err("录音转换后超过 96 MB".into()); }
             let audio = STANDARD.decode(encoded).map_err(|_| "无法读取转写用音频")?;
-            if !(audio.starts_with(b"RIFF") && audio.get(8..12) == Some(b"WAVE")) { return Err("转写用 WAV 格式无效".into()); }
+            if !(audio.starts_with(b"RIFF") && audio.get(8..12) == Some(&b"WAVE"[..])) { return Err("转写用 WAV 格式无效".into()); }
             let temporary = recording_storage::upload(audio).await?;
             let response = transcribe_doubao(&window, &key, temporary.url.as_str(), false).await;
             temporary.clear().await;

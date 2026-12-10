@@ -20,7 +20,7 @@ on:
         type: boolean
         default: false
       verify_release_fixes:
-        description: Check 0.1.21 playback, clipboard, floating resize and tray
+        description: Check workspace geometry, playback, clipboard, floating resize and tray
         type: boolean
         default: false
       verify_transitions_only:
@@ -152,7 +152,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Could not download the Windows installer." }
           $msi = Get-ChildItem $env:RUNNER_TEMP/shimmer-msi -Filter *.msi -File -Recurse | Select-Object -First 1
           if (!$msi) { throw "No installer was found." }
-          if ($msi.Name -match '_0\.1\.(20|21)_') {
+          if ($msi.Name -match '_0\.1\.(20|21|22)_') {
             powershell -NoProfile -File ./scripts/verify-installer-choice.ps1 -Msi $msi.FullName
             if ($LASTEXITCODE -ne 0) { throw "Offline model installer option failed verification." }
           }

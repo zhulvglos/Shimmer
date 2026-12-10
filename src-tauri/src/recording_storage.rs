@@ -37,7 +37,7 @@ fn bucket(settings: &StorageSettings) -> Result<Bucket> {
         return Err("请填写有效的存储桶名、区域和访问密钥 ID".into());
     }
     let style = if settings.virtual_host { UrlStyle::VirtualHost } else { UrlStyle::Path };
-    Bucket::new(endpoint, style, &settings.bucket, &settings.region).map_err(|_| "对象存储配置无效".into())
+    Bucket::new(endpoint, style, settings.bucket.clone(), settings.region.clone()).map_err(|_| "对象存储配置无效".into())
 }
 
 #[tauri::command]

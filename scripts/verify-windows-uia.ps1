@@ -413,6 +413,8 @@ function Verify-ReleaseFixes($main, $process) {
     $imageName = [Net.WebUtility]::HtmlDecode([regex]::Match($note.body, 'data-name="([^"]+)"').Groups[1].Value)
     [System.Windows.Forms.Clipboard]::Clear()
     Right-Click-Node (Element $main $imageName)
+    $null = Element $main "复制图片"
+    Save-Screenshot $main 'windows-note-image-copy'
     Click $main "复制图片"
     $null = Wait-For "image pixels copied to Windows clipboard" {
       $copied = [System.Windows.Forms.Clipboard]::GetImage()
@@ -443,7 +445,23 @@ function Verify-ReleaseFixes($main, $process) {
     $bounds = Client-Bounds $float
     $bounds.Right -gt $before.Right + 25 -and $bounds.Bottom -gt $before.Bottom + 20
   } 8
+  $before = Client-Bounds $float
+  $x = $before.Left + 3
+  $y = [int](($before.Top + $before.Bottom) / 2)
+  $null = [ShimmerMouse]::SetCursorPos($x, $y)
+  [ShimmerMouse]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+  Start-Sleep -Milliseconds 180
+  for ($i = 1; $i -le 6; $i++) {
+    $null = [ShimmerMouse]::SetCursorPos(($x - 9 * $i), $y)
+    Start-Sleep -Milliseconds 50
+  }
+  [ShimmerMouse]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+  $null = Wait-For "floating card grew from the left edge" {
+    $bounds = Client-Bounds $float
+    $bounds.Left -lt $before.Left - 25
+  } 8
   Save-Screenshot $float 'windows-float-resized'
+  Write-Host "The floating card grew via both bottom-right and left-edge drags."
   Click $float "收回浮贴"
   Click $main "最小化到托盘"
   Verify-TrayExit $main $process

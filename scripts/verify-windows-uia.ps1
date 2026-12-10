@@ -26,6 +26,13 @@ public static class ShimmerMouse {
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern System.IntPtr FindWindow(string windowClass, string title);
   [DllImport("user32.dll")] public static extern uint GetDpiForWindow(System.IntPtr window);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(System.IntPtr hwnd, out Rect rect);
+  [DllImport("user32.dll")] public static extern bool SetWindowPos(System.IntPtr hwnd, System.IntPtr after, int x, int y, int width, int height, uint flags);
+  [DllImport("user32.dll")] static extern System.IntPtr WindowFromPoint(Point point);
+  [DllImport("user32.dll")] static extern System.IntPtr GetAncestor(System.IntPtr hwnd, uint flags);
+  public static bool WorkspaceInFront(System.IntPtr window, int x, int y) {
+    var handle = WindowFromPoint(new Point { X = x, Y = y });
+    return handle == window || GetAncestor(handle, 2) == window;
+  }
   private delegate bool EnumWindowsCallback(System.IntPtr hwnd, System.IntPtr param);
   [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowsCallback callback, System.IntPtr param);
   [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(System.IntPtr window, out uint pid);
@@ -542,6 +549,13 @@ function Press-ShowDesktop {
 function Verify-WorkspaceGeometry($main) {
   $handle = [IntPtr]$main.Current.NativeWindowHandle
   $area = [System.Windows.Forms.Screen]::FromHandle($handle).WorkingArea
+  $outer = [ShimmerMouse+Rect]::new()
+  $null = [ShimmerMouse]::GetWindowRect($handle, [ref]$outer)
+  if (($outer.Bottom - $outer.Top) -gt $area.Height - 100) {
+    $null = [ShimmerMouse]::SetWindowPos($handle, [IntPtr]::Zero, 0, 0,
+      ($outer.Right - $outer.Left), ($area.Height - 100), 22)
+    Start-Sleep -Milliseconds 380
+  }
   Move-ToInterior $main $area
   $b = Client-Bounds $main
   if ([ShimmerMouse]::WindowRegionContains($handle, ($b.Left + 1), ($b.Top + 1)) -or
@@ -596,8 +610,10 @@ function Verify-WorkspaceGeometry($main) {
   Start-Sleep -Milliseconds 200
   Press-ShowDesktop
   Start-Sleep -Milliseconds 700
-  if ([ShimmerMouse]::IsIconic($handle) -or ![ShimmerMouse]::IsWindowVisible($handle)) {
-    throw "Win+D hid the pinned workspace."
+  $box = Client-Bounds $main
+  if ([ShimmerMouse]::IsIconic($handle) -or ![ShimmerMouse]::IsWindowVisible($handle) -or
+      ![ShimmerMouse]::WorkspaceInFront($handle, [int](($box.Left + $box.Right) / 2), ($box.Top + 90))) {
+    throw "Win+D hid the pinned workspace or covered it with the desktop."
   }
   Save-Screenshot $main 'windows-pinned-show-desktop'
   Press-ShowDesktop

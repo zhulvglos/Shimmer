@@ -11,6 +11,7 @@ public static class ShimmerMouse {
   [DllImport("user32.dll")] public static extern bool IsZoomed(System.IntPtr window);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern System.IntPtr FindWindow(string windowClass, string title);
   [DllImport("user32.dll")] public static extern uint GetDpiForWindow(System.IntPtr window);
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(System.IntPtr hwnd, out Rect rect);
   private delegate bool EnumWindowsCallback(System.IntPtr hwnd, System.IntPtr param);
   [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowsCallback callback, System.IntPtr param);
   [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(System.IntPtr window, out uint pid);
@@ -401,12 +402,18 @@ function Verify-TrayExit($main, $process) {
   if ($entry) {
     Click-Node $entry
   } else {
-    $null = Wait-For "Windows tray context menu" {
-      $menu = [ShimmerMouse]::FindWindow("#32768", $null)
-      $menu -ne [IntPtr]::Zero -and [ShimmerMouse]::IsWindowVisible($menu)
+    $menu = Wait-For "Windows tray context menu" {
+      $hwnd = [ShimmerMouse]::FindWindow("#32768", $null)
+      if ($hwnd -ne [IntPtr]::Zero -and [ShimmerMouse]::IsWindowVisible($hwnd)) { $hwnd }
     } 5
-    # Windows does not always expose native tray menu items through UI Automation.
-    [System.Windows.Forms.SendKeys]::SendWait("{END}{ENTER}")
+    $bounds = [ShimmerMouse+Rect]::new()
+    if (![ShimmerMouse]::GetWindowRect($menu, [ref]$bounds)) { throw "Unable to read context menu bounds." }
+    $x = [int](($bounds.Left + $bounds.Right) / 2)
+    $y = [int]($bounds.Top + 0.72 * ($bounds.Bottom - $bounds.Top))
+    $null = [ShimmerMouse]::SetCursorPos($x, $y)
+    Start-Sleep -Milliseconds 100
+    [ShimmerMouse]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+    [ShimmerMouse]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
   }
   if (!$process.WaitForExit(8000)) { throw "Shimmer process remained after tray Exit." }
   Write-Host "The system tray Exit menu ended the Shimmer process."

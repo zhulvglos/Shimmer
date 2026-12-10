@@ -395,10 +395,19 @@ function Verify-TrayExit($main, $process) {
   $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
   try {
     $graphics.CopyFromScreen($screen.Location, [System.Drawing.Point]::Empty, $screen.Size)
-    $bitmap.Save((Join-Path $env:RUNNER_TEMP 'windows-tray-menu.png'), [System.Drawing.Imaging.ImageFormat]::Png)
+    $bitmap.Save((Join-Path $env:RUNNER_TEMP 'windows-tray-exit.png'), [System.Drawing.Imaging.ImageFormat]::Png)
   } finally { $graphics.Dispose(); $bitmap.Dispose() }
-  $entry = Wait-For "tray Exit menu item" { Find-VisibleNamed $desktop "退出" } 8
-  Click-Node $entry
+  $entry = Find-VisibleNamed $desktop "退出"
+  if ($entry) {
+    Click-Node $entry
+  } else {
+    $null = Wait-For "Windows tray context menu" {
+      $menu = [ShimmerMouse]::FindWindow("#32768", $null)
+      $menu -ne [IntPtr]::Zero -and [ShimmerMouse]::IsWindowVisible($menu)
+    } 5
+    # Windows does not always expose native tray menu items through UI Automation.
+    [System.Windows.Forms.SendKeys]::SendWait("{END}{ENTER}")
+  }
   if (!$process.WaitForExit(8000)) { throw "Shimmer process remained after tray Exit." }
   Write-Host "The system tray Exit menu ended the Shimmer process."
 }

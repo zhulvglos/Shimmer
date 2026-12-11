@@ -51,7 +51,6 @@ public static class ShimmerMouse {
     }, System.IntPtr.Zero);
     return match;
   }
-  [DllImport("user32.dll")] public static extern bool ShowWindow(System.IntPtr window, int command);
   [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint x, uint y, uint data, System.UIntPtr extraInfo);
   [StructLayout(LayoutKind.Sequential)] private struct Animation { public uint Size; public int MinAnimate; }
   [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW")]
@@ -707,10 +706,17 @@ function Verify-PinnedShowDesktop($main) {
   }
   Write-Host "Four consecutive Win+D presses preserved the pinned window's visibility, foreground position and bounds."
   Save-Screenshot $main 'windows-pinned-show-desktop'
+  Click $main "取消置顶"
+  $null = Wait-For "pin can be switched off" { Find-VisibleNamed $main "置顶窗口" } 5
+  Write-Host "Pin can be switched off after the initial Win+D sequence."
+  Click $main "置顶窗口"
+  $null = Wait-For "pin can be switched back on" { Find-VisibleNamed $main "取消置顶" } 5
   Click $main "最小化"
   $null = Wait-For "the titlebar minimize button still works while pinned" { [ShimmerMouse]::IsIconic($handle) } 5
-  $null = [ShimmerMouse]::ShowWindow($handle, 9)
-  $null = Wait-For "the pinned workspace can be restored explicitly" { ![ShimmerMouse]::IsIconic($handle) } 5
+  $taskbar = [Windows.Automation.AutomationElement]::FromHandle([ShimmerMouse]::FindWindow("Shell_TrayWnd", $null))
+  $taskButton = Wait-For "pinned Shimmer taskbar button" { Find-VisibleNamed $taskbar "闪念 Shimmer*" } 5
+  Click-Node $taskButton
+  $null = Wait-For "the pinned workspace can be restored from the taskbar" { ![ShimmerMouse]::IsIconic($handle) } 5
   for ($press = 1; $press -le 2; $press++) {
     Press-ShowDesktop
     Start-Sleep -Milliseconds 500
@@ -721,7 +727,7 @@ function Verify-PinnedShowDesktop($main) {
   Write-Host "The titlebar minimize button worked, and two further Win+D presses passed after restore."
   $main = [Windows.Automation.AutomationElement]::FromHandle($handle)
   Click $main "取消置顶"
-  $null = Element $main "置顶窗口"
+  $null = Wait-For "pin can be switched off after taskbar restore" { Find-VisibleNamed $main "置顶窗口" } 5
   Press-ShowDesktop
   $null = Wait-For "Win+D hides the unpinned workspace" {
     [ShimmerMouse]::IsIconic($handle) -or ![ShimmerMouse]::IsWindowVisible($handle)

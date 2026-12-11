@@ -705,6 +705,7 @@ function Verify-PinnedShowDesktop($main) {
       }
     }
   }
+  Write-Host "Four consecutive Win+D presses preserved the pinned window's visibility, foreground position and bounds."
   Save-Screenshot $main 'windows-pinned-show-desktop'
   Click $main "最小化"
   $null = Wait-For "the titlebar minimize button still works while pinned" { [ShimmerMouse]::IsIconic($handle) } 5
@@ -717,7 +718,10 @@ function Verify-PinnedShowDesktop($main) {
       throw "The pinned workspace lost its protection after manual minimize and restore."
     }
   }
-  Invoke-PinControl $main "取消置顶" "置顶窗口"
+  Write-Host "The titlebar minimize button worked, and two further Win+D presses passed after restore."
+  $main = [Windows.Automation.AutomationElement]::FromHandle($handle)
+  Click $main "取消置顶"
+  $null = Element $main "置顶窗口"
   Press-ShowDesktop
   $null = Wait-For "Win+D hides the unpinned workspace" {
     [ShimmerMouse]::IsIconic($handle) -or ![ShimmerMouse]::IsWindowVisible($handle)

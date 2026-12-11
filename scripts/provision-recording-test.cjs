@@ -24,6 +24,22 @@ async function main() {
         socket.send(JSON.stringify({ id: requestId, method, params }));
       });
     }
+    if (process.argv[2] === "pin-diagnostics") {
+      const enabled = process.argv[3] === "true";
+      const result = await send("Runtime.evaluate", {
+        expression: `(async () => {
+          const label = ${JSON.stringify(enabled ? "置顶窗口" : "取消置顶")};
+          document.querySelector('button[aria-label="' + label + '"]')?.click();
+          await new Promise(resolve => setTimeout(resolve, 400));
+          const expected = ${JSON.stringify(enabled ? "取消置顶" : "置顶窗口")};
+          return { changed: !!document.querySelector('button[aria-label="' + expected + '"]'),
+            feedback: document.querySelector(".toast")?.textContent?.trim() };
+        })()`,
+        awaitPromise: true, returnByValue: true,
+      });
+      console.log(JSON.stringify(result.result.value));
+      return;
+    }
     await send("Browser.grantPermissions", { origin: new URL(tab.url).origin, permissions: ["audioCapture"] });
     const state = await send("Runtime.evaluate", {
       expression: `JSON.stringify({ secure: isSecureContext, media: !!navigator.mediaDevices,

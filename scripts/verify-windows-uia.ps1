@@ -448,7 +448,22 @@ function Invoke-PinControl($main, $currentLabel, $nextLabel) {
   } else {
     Click-Node $control
   }
-  $null = Element $main $nextLabel
+  try {
+    $null = Find-PinControlSoon $main $nextLabel
+  } catch {
+    $enabled = if ($nextLabel -eq '取消置顶') { 'true' } else { 'false' }
+    $diagnostic = node scripts/provision-recording-test.cjs pin-diagnostics $enabled
+    Write-Host "Pin action feedback: $diagnostic"
+    if ($LASTEXITCODE -ne 0) { throw }
+    $null = Element $main $nextLabel
+  }
+}
+
+function Find-PinControlSoon($main, $label) {
+  Wait-For $label {
+    $condition = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty, $label)
+    $main.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
+  } 2
 }
 
 function Verify-AgainstNormalWindow($target, $shouldStayInFront, $screenshot = '') {

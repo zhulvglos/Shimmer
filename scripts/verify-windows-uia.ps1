@@ -672,6 +672,8 @@ function Verify-PinnedShowDesktop($main) {
   Verify-AgainstNormalWindow $main $false
   Invoke-PinControl $main "置顶窗口" "取消置顶"
   Verify-AgainstNormalWindow $main $true
+  $pinnedBounds = [ShimmerMouse+Rect]::new()
+  if (![ShimmerMouse]::GetWindowRect($handle, [ref]$pinnedBounds)) { throw "Could not measure the pinned workspace." }
   for ($press = 1; $press -le 4; $press++) {
     [ShimmerMouse]::keybd_event(0x5B, 0, 0, [UIntPtr]::Zero)
     [ShimmerMouse]::keybd_event(0x44, 0, 0, [UIntPtr]::Zero)
@@ -687,8 +689,12 @@ function Verify-PinnedShowDesktop($main) {
         $minimized = [ShimmerMouse]::IsIconic($handle)
         $visible = [ShimmerMouse]::IsWindowVisible($handle)
         $inFront = [ShimmerMouse]::WorkspaceInFront($handle, $x, $y)
-        if ($minimized -or !$visible -or !$inFront) {
-          throw "Pinned Win+D press ${press}: minimized=$minimized visible=$visible foreground-at-center=$inFront after $($watch.ElapsedMilliseconds) ms."
+        $currentBounds = [ShimmerMouse+Rect]::new()
+        $sameBounds = [ShimmerMouse]::GetWindowRect($handle, [ref]$currentBounds) -and
+          $pinnedBounds.Left -eq $currentBounds.Left -and $pinnedBounds.Top -eq $currentBounds.Top -and
+          $pinnedBounds.Right -eq $currentBounds.Right -and $pinnedBounds.Bottom -eq $currentBounds.Bottom
+        if ($minimized -or !$visible -or !$inFront -or !$sameBounds) {
+          throw "Pinned Win+D press ${press}: minimized=$minimized visible=$visible foreground-at-center=$inFront unchanged-bounds=$sameBounds after $($watch.ElapsedMilliseconds) ms."
         }
         Start-Sleep -Milliseconds 10
       }

@@ -663,14 +663,30 @@ function Verify-PinnedShowDesktop($main) {
   Invoke-PinControl $main "置顶窗口" "取消置顶"
   Verify-AgainstNormalWindow $main $true
   for ($press = 1; $press -le 4; $press++) {
-    Press-ShowDesktop
-    $watch = [Diagnostics.Stopwatch]::StartNew()
-    while ($watch.ElapsedMilliseconds -lt 750) {
-      if ([ShimmerMouse]::IsIconic($handle) -or ![ShimmerMouse]::IsWindowVisible($handle) -or
-          ![ShimmerMouse]::WorkspaceInFront($handle, $x, $y)) {
-        throw "Pinned workspace moved behind the desktop or minimized after Win+D press $press."
+    [ShimmerMouse]::keybd_event(0x5B, 0, 0, [UIntPtr]::Zero)
+    [ShimmerMouse]::keybd_event(0x44, 0, 0, [UIntPtr]::Zero)
+    $released = $false
+    try {
+      $watch = [Diagnostics.Stopwatch]::StartNew()
+      while ($watch.ElapsedMilliseconds -lt 750) {
+        if (!$released -and $watch.ElapsedMilliseconds -ge 85) {
+          [ShimmerMouse]::keybd_event(0x44, 0, 2, [UIntPtr]::Zero)
+          [ShimmerMouse]::keybd_event(0x5B, 0, 2, [UIntPtr]::Zero)
+          $released = $true
+        }
+        $minimized = [ShimmerMouse]::IsIconic($handle)
+        $visible = [ShimmerMouse]::IsWindowVisible($handle)
+        $inFront = [ShimmerMouse]::WorkspaceInFront($handle, $x, $y)
+        if ($minimized -or !$visible -or !$inFront) {
+          throw "Pinned Win+D press ${press}: minimized=$minimized visible=$visible foreground-at-center=$inFront after $($watch.ElapsedMilliseconds) ms."
+        }
+        Start-Sleep -Milliseconds 10
       }
-      Start-Sleep -Milliseconds 10
+    } finally {
+      if (!$released) {
+        [ShimmerMouse]::keybd_event(0x44, 0, 2, [UIntPtr]::Zero)
+        [ShimmerMouse]::keybd_event(0x5B, 0, 2, [UIntPtr]::Zero)
+      }
     }
   }
   Save-Screenshot $main 'windows-pinned-show-desktop'

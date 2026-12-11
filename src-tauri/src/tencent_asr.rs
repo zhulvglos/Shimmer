@@ -86,7 +86,7 @@ pub async fn transcribe(
             speaker: sentence.speaker_id.filter(|id| *id >= 0 && model.trim() == "16k_zh")
                 .map(|id| id.to_string()),
         }).collect();
-    Ok(Transcription { text, model: "腾讯云录音文件识别 · 普通极速版".into(), segments })
+    Ok(Transcription { text, model: "腾讯云录音文件识别 · 普通极速版".into(), segments, warning: None })
 }
 
 pub fn live_url(app_id: &str, secret_id: &str, key: &str) -> Result<String, String> {

@@ -205,8 +205,18 @@ async fn transcribe_doubao(config: &ModelConfig, key: &str, audio_url: &str, tes
         // The task was already accepted. Retry queries, never resubmit on a transient network failure.
         let Ok(response) = request(DOUBAO_QUERY).json(&json!({})).send().await else { continue; };
         if response.status().is_server_error() || response.status().as_u16() == 429 { continue; }
-        if doubao_status(&response)? == "20000000" {
-            let result = body(response).await?;
+        let status = match doubao_status(&response) {
+            Ok(status) => status,
+            // The task is already submitted; transient busy responses should
+            // keep querying the same request instead of re-uploading.
+            Err(error) if error.contains("暂时繁忙") => continue,
+            Err(error) => return Err(error),
+        };
+        if status == "20000000" {
+            let result = match body(response).await {
+                Ok(result) => result,
+                Err(_) => continue,
+            };
             let sections = result.pointer("/result/utterances").and_then(Value::as_array);
             let segments = sections.into_iter().flatten().filter_map(|item| {
                 let speaker = item.pointer("/additions/speaker").or_else(|| item.get("speaker"))
@@ -217,7 +227,7 @@ async fn transcribe_doubao(config: &ModelConfig, key: &str, audio_url: &str, tes
                     speaker,
                 })
             }).collect();
-            return Ok(Transcription { text: text_at(&result, "/result/text")?, model: "豆包录音文件识别 2.0 · 标准版".into(), segments });
+            return Ok(Transcription { text: text_at(&result, "/result/text")?, model: "豆包录音文件识别 2.0 · 标准版".into(), segments, warning: None });
         }
     }
     if test {
@@ -243,20 +253,31 @@ async fn transcribe_cloud(config: &ModelConfig, wav: Vec<u8>, test: bool, test_s
         return tencent_asr::transcribe(&client(if test { 45 } else { 300 })?, &config.api_url,
             &config.model_id, app_id, secret_id, &key, wav).await;
     }
-    if !recording_storage::DOUBAO_UPLOAD_ENABLED {
-        return Err("豆包暂存上传尚未启用，等待确认费用控制方案".into());
-    }
-    let key = model_key("asr-doubao", config.scope.as_deref())?;
     if config.api_url.trim() != DOUBAO_SUBMIT || config.model_id.trim() != DOUBAO_RESOURCE {
         return Err("请恢复豆包 2.0 标准版的默认地址和资源 ID".into());
     }
-    let temporary = recording_storage::upload(wav, config.scope.as_deref()).await?;
-    let result = transcribe_doubao(config, &key, temporary.url.as_str(), test).await;
-    let cleaned = temporary.clear().await;
-    if !cleaned && test && result.is_ok() {
-        return Err("豆包识别成功，但无法删除测试录音，请检查暂存桶的删除权限".into());
+    // A one-off connection test is deliberately separate from formal use.
+    // Formal transcription is enforced here, not only in the UI, and stays
+    // off until the user enables it in Settings after the billing notice.
+    if !test && !recording_storage::doubao_enabled(config.scope.as_deref())? {
+        return Err("豆包正式转写尚未启用：请在设置 → 转写引擎主动启用；测试连接可单独使用".into());
     }
-    result
+    let key = model_key("asr-doubao", config.scope.as_deref())?;
+    let temporary = recording_storage::upload(wav, config.scope.as_deref()).await?;
+    let result = transcribe_doubao(config, &key, temporary.url.as_str(), test).await
+        .map_err(|error| format!("豆包识别失败：{error}"));
+    let cleaned = temporary.clear().await;
+    match (result, cleaned) {
+        (Ok(result), true) => Ok(result),
+        (Ok(mut result), false) => {
+            result.warning = Some("清理临时文件失败：识别已完成，但无法删除私有桶中的临时文件，请检查删除权限".into());
+            Ok(result)
+        }
+        (Err(error), true) => Err(error),
+        (Err(error), false) => Err(format!(
+            "{error}；清理临时文件也失败：无法删除私有桶中的临时文件，请检查删除权限"
+        )),
+    }
 }
 
 async fn summarize(config: &ModelConfig, key: &str, transcript: &str, test: bool) -> Result<String> {
@@ -272,9 +293,33 @@ async fn summarize(config: &ModelConfig, key: &str, transcript: &str, test: bool
 }
 
 #[tauri::command]
-pub async fn test_model_connection(window: tauri::WebviewWindow, engine: String, config: ModelConfig, secret: Option<String>) -> Result<String> {
+pub async fn test_model_connection(window: tauri::WebviewWindow, engine: String, config: ModelConfig, secret: Option<String>, wav: Option<String>) -> Result<String> {
     check_main(&window)?;
-    if engine == "asr" && (is_doubao(&config) || is_tencent(&config)) {
+    if engine == "asr" && is_doubao(&config) {
+        // Doubao has no built-in-sample shortcut in this flow: the user picks
+        // a saved recording and the frontend sends only its first 15 seconds.
+        // This path never writes a transcript back to that recording.
+        let encoded = wav.ok_or("请选择一条已保存录音进行豆包连接测试")?;
+        if encoded.len() > 700_000 { return Err("豆包测试音频过长，请只发送录音前 15 秒".into()); }
+        let sample = STANDARD.decode(encoded).map_err(|_| "无法读取豆包测试音频")?;
+        let wav_u16 = |offset: usize| sample.get(offset..offset + 2)
+            .map(|bytes| u16::from_le_bytes([bytes[0], bytes[1]]));
+        let wav_u32 = |offset: usize| sample.get(offset..offset + 4)
+            .map(|bytes| u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]));
+        let valid_test_wav = sample.len() <= 550_000
+            && sample.starts_with(b"RIFF") && sample.get(8..12) == Some(&b"WAVE"[..])
+            && wav_u16(22) == Some(1) && wav_u32(24) == Some(16_000) && wav_u16(34) == Some(16)
+            && wav_u32(40).is_some_and(|data| data <= 16_000 * 2 * 16 && sample.len() >= 44 + data as usize);
+        if !valid_test_wav {
+            return Err("豆包测试音频格式无效或超过 15 秒".into());
+        }
+        let result = transcribe_cloud(&config, sample, true, secret).await?;
+        return Ok(match result.warning {
+            Some(warning) => format!("{}\n（警告：{warning}）", result.text),
+            None => result.text,
+        });
+    }
+    if engine == "asr" && is_tencent(&config) {
         let sample = include_bytes!("../audio/connection-test.wav").to_vec();
         return transcribe_cloud(&config, sample, true, secret).await.map(|result| result.text);
     }
@@ -303,7 +348,7 @@ pub async fn transcribe_recording(window: tauri::WebviewWindow, folder: String, 
         let key = model_key("asr", config.scope.as_deref())?;
         let bytes = recordings::load_audio(folder.clone(), id.clone()).await?;
         let text = transcribe(&config, &key, bytes, false).await?;
-        Ok(Transcription { text, model: config.model_id.clone(), segments: Vec::new() })
+        Ok(Transcription { text, model: config.model_id.clone(), segments: Vec::new(), warning: None })
     }.await;
     match result {
         Ok(text) => recordings::save_transcription(folder, id, Ok(text)).await,

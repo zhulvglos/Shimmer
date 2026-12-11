@@ -17,7 +17,7 @@ import { SpeechConnection, speechName } from "./RecordingStorage";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { ModelConnection } from "./ModelConnection";
-import { DEFAULT_RECORDINGS } from "./recordings";
+import { DEFAULT_RECORDINGS, type SavedRecording } from "./recordings";
 
 const THEMES: { id: string; label: string }[] = [
   { id: "warm_apricot", label: "暖杏色" },
@@ -117,6 +117,8 @@ export function SettingsPage({
   asrProvider,
   tencentAsr,
   speechSetup,
+  recordingFolder,
+  testRecordings,
   onSaveSpeech,
   summary,
   onSummary,
@@ -144,6 +146,8 @@ export function SettingsPage({
   asrProvider: "tencent-flash" | "doubao-standard";
   tencentAsr: OnlineEngine;
   speechSetup?: "tencent-flash" | "doubao-standard";
+  recordingFolder: string | null;
+  testRecordings: SavedRecording[];
   onSaveSpeech: (config: OnlineEngine, activate: boolean) => void;
   summary: OnlineEngine;
   onSummary: (v: OnlineEngine) => void;
@@ -177,15 +181,15 @@ export function SettingsPage({
     if (!tencentAsr.scope) return;
     void (async () => {
       if (provider === "tencent-flash") {
-        if (tencentAsr.appId && tencentAsr.secretId && await invoke<boolean>("has_model_key", {
-          engine: "asr-tencent", scope: tencentAsr.scope,
-        }) && selection === providerChoice.current) onSaveSpeech(tencentAsr, true);
+        // Selecting Tencent is a manual switch away from billable Doubao use,
+        // even if Tencent still needs configuring in the form below.
+        if (selection === providerChoice.current) onSaveSpeech(tencentAsr, true);
       } else {
         const [hasKey, storage] = await Promise.all([
           invoke<boolean>("has_model_key", { engine: "asr-doubao", scope: tencentAsr.scope }),
-          invoke<{ settings: unknown; uploadEnabled: boolean }>("read_recording_storage", { scope: tencentAsr.scope }),
+          invoke<{ settings: unknown; enabled: boolean }>("read_recording_storage", { scope: tencentAsr.scope }),
         ]);
-        if (hasKey && storage.settings && storage.uploadEnabled && selection === providerChoice.current) onSaveSpeech({ ...DOUBAO_ASR_DEFAULTS, scope: tencentAsr.scope }, true);
+        if (hasKey && storage.settings && storage.enabled && selection === providerChoice.current) onSaveSpeech({ ...DOUBAO_ASR_DEFAULTS, scope: tencentAsr.scope }, true);
       }
     })().catch(() => showToast("暂时无法读取语音服务配置"));
   };
@@ -462,7 +466,7 @@ export function SettingsPage({
           onToggle={() => toggle("transcription")}
         >
           <SpeechConnection key={draftProvider} provider={draftProvider} active={asrProvider} tencent={tencentAsr}
-            select={chooseProvider} saved={onSaveSpeech} />
+            folder={recordingFolder} recordings={testRecordings} select={chooseProvider} saved={onSaveSpeech} />
           <div className="engine-card">
             <div className="engine-head"><span className="engine-title">本地语音识别</span></div>
             <p className="engine-note">Whisper large-v3 · ggml-large-v3.bin · 约 3.1 GB。</p>

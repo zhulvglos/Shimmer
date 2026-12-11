@@ -47,6 +47,7 @@ fn main() {
             model_download::check_local_model_file,
             recording_storage::read_recording_storage,
             recording_storage::save_recording_storage,
+            recording_storage::set_recording_storage_enabled,
             model_service::set_model_key,
             model_service::has_model_key,
             model_service::test_model_connection,

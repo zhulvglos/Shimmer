@@ -19,6 +19,7 @@ pub struct Transcription {
     pub text: String,
     pub model: String,
     pub segments: Vec<TranscriptSegment>,
+    pub warning: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -48,6 +49,8 @@ pub struct Recording {
     transcribe_failed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     transcription_error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    transcription_warning: Option<String>,
 }
 
 fn metadata(folder: &Path, id: &str) -> Result<PathBuf> {
@@ -103,7 +106,7 @@ pub async fn save_recording(window: tauri::WebviewWindow, folder: String, output
         let path = output.join(format!("闪念-{created_at}-{id}.webm"));
         atomic_write(&folder.join(&path), &audio, false)?;
         let recording = Recording {
-            id, created_at, duration, path, title: None, transcript_model: None, transcript_segments: Vec::new(), live_captions: live_captions.unwrap_or_default(), had_live_captions: had_live_captions.unwrap_or(false), deleted: false, transcript: None, summary: None, transcribe_failed: false, transcription_error: None,
+            id, created_at, duration, path, title: None, transcript_model: None, transcript_segments: Vec::new(), live_captions: live_captions.unwrap_or_default(), had_live_captions: had_live_captions.unwrap_or(false), deleted: false, transcript: None, summary: None, transcribe_failed: false, transcription_error: None, transcription_warning: None,
         };
         if let Err(error) = write(&folder, &recording, false) {
             let _ = fs::remove_file(folder.join(&recording.path));
@@ -215,6 +218,7 @@ pub async fn save_transcription(folder: String, id: String, content: Result<Tran
                 recording.transcript_segments = result.segments;
                 recording.summary = None;
                 recording.transcription_error = None;
+                recording.transcription_warning = result.warning;
             }
             Err(error) => recording.transcription_error = Some(error),
         }

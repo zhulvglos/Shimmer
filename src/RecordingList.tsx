@@ -241,6 +241,7 @@ function RecordingCard({ item, open, toggle, folder, busy, progress, error, act,
           {item.summary && <><h3 className="recording-text-label">纪要</h3><p className="recording-transcript recording-text">{item.summary}</p></>}
         </>}
         {progress && <p role="status" className="engine-note">{progress}</p>}
+        {item.transcriptionWarning && <p role="status" className="recording-error">{item.transcriptionWarning}</p>}
         {(error || item.transcriptionError) && <p role="alert" className="recording-error">{error || item.transcriptionError}</p>}
       </div>}
     </article>
@@ -287,15 +288,15 @@ export function RecordingList({ recording, folder, sub, asr, tencent, doubao, su
           return false;
         }
         if (chosen.provider === "doubao-standard") {
-          const state = await invoke<{ settings: unknown; uploadEnabled: boolean }>("read_recording_storage", { scope: chosen.scope });
-          if (!state.uploadEnabled || !state.settings ||
+          const state = await invoke<{ settings: unknown; enabled: boolean }>("read_recording_storage", { scope: chosen.scope });
+          if (!state.enabled || !state.settings ||
             !await invoke<boolean>("has_model_key", { engine: "asr-doubao", scope: chosen.scope })) {
             onConnect("doubao-standard");
             return false;
           }
         }
         const message = chosen.provider === "doubao-standard"
-          ? "闪念会把当前录音上传到你配置的私有暂存桶，再交给豆包进行转写。继续吗？"
+          ? "闪念会把当前录音临时上传到你配置的私有 TOS 桶，再交给豆包转写，结束后删除临时文件。豆包与 TOS 用量可能计费。继续吗？"
           : "此次转写会把这份原录音上传到你配置的语音识别服务。继续吗？";
         if (!await confirm(message, {
           title: params.confirmAgain ? "重新转写？" : "在线转写", okLabel: "开始转写", cancelLabel: "取消",

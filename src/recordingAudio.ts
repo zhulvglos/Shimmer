@@ -8,13 +8,15 @@ export async function readRecordingAudio(folder: string, id: string): Promise<Ui
   return Uint8Array.from(decoded, (byte) => byte.charCodeAt(0));
 }
 
-export async function recordingWav(bytes: Uint8Array<ArrayBuffer>, mono16k = false): Promise<ArrayBuffer> {
+export async function recordingWav(bytes: Uint8Array<ArrayBuffer>, mono16k = false, maxSeconds?: number): Promise<ArrayBuffer> {
   const context = new OfflineAudioContext(1, 1, mono16k ? 16000 : 48000);
   try {
     const audio = await context.decodeAudioData(bytes.buffer.slice(0));
     const channels = mono16k ? 1 : audio.numberOfChannels;
     const samples = Array.from({ length: audio.numberOfChannels }, (_, index) => audio.getChannelData(index));
-    const dataLength = audio.length * channels * 2;
+    const frames = maxSeconds === undefined ? audio.length
+      : Math.min(audio.length, Math.max(1, Math.floor(maxSeconds * audio.sampleRate)));
+    const dataLength = frames * channels * 2;
     const buffer = new ArrayBuffer(44 + dataLength);
     const view = new DataView(buffer);
     const tag = (offset: number, value: string) => {
@@ -34,7 +36,7 @@ export async function recordingWav(bytes: Uint8Array<ArrayBuffer>, mono16k = fal
     tag(36, "data");
     view.setUint32(40, dataLength, true);
     let offset = 44;
-    for (let frame = 0; frame < audio.length; frame++) {
+    for (let frame = 0; frame < frames; frame++) {
       for (let channel = 0; channel < channels; channel++) {
         let sample = samples[channel][frame];
         if (mono16k && samples.length > 1) {

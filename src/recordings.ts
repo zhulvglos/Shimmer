@@ -21,6 +21,7 @@ export interface SavedRecording {
   summary?: string;
   transcribeFailed: boolean;
   transcriptionError?: string;
+  transcriptionWarning?: string;
   deleted: boolean;
 }
 
@@ -192,7 +193,7 @@ export function useRecording(folder: string | null, output: string, mic: string,
       pending.current = null;
       setPhase("idle");
       notice("录音已保存");
-      if (!saved.liveCaptions?.length) void afterSave(saved.id);
+      if (!saved.hadLiveCaptions && !saved.liveCaptions?.length) void afterSave(saved.id);
     } catch (error) {
       setPhase("failed");
       notice(audioError(error, "保存录音失败，请重试"));

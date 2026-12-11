@@ -6,7 +6,7 @@ use std::time::Duration;
 
 type Result<T> = std::result::Result<T, String>;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StorageSettings {
     endpoint: String,
@@ -16,10 +16,15 @@ pub struct StorageSettings {
     virtual_host: bool,
 }
 
-#[derive(Serialize, Deserialize)]
-struct StoredStorage { settings: StorageSettings, secret: String }
-
-pub const DOUBAO_UPLOAD_ENABLED: bool = false;
+#[derive(Clone, Serialize, Deserialize)]
+struct StoredStorage {
+    settings: StorageSettings,
+    secret: String,
+    // Existing 0.1.26 credentials have no enabled field. They migrate as
+    // configured-but-not-formally-enabled, preserving the billing opt-in.
+    #[serde(default)]
+    enabled: bool,
+}
 
 fn storage(scope: Option<&str>) -> Result<Option<StoredStorage>> {
     model_service::stored_key("asr-storage", scope)?.map(|value| {
@@ -46,15 +51,16 @@ fn bucket(settings: &StorageSettings) -> Result<Bucket> {
 #[serde(rename_all = "camelCase")]
 pub struct StorageState {
     settings: Option<StorageSettings>,
-    upload_enabled: bool,
+    enabled: bool,
 }
 
 #[tauri::command]
 pub fn read_recording_storage(window: tauri::WebviewWindow, scope: Option<String>) -> Result<StorageState> {
     check_main(&window)?;
+    let stored = storage(scope.as_deref())?;
     Ok(StorageState {
-        settings: storage(scope.as_deref())?.map(|stored| stored.settings),
-        upload_enabled: DOUBAO_UPLOAD_ENABLED,
+        enabled: stored.as_ref().is_some_and(|stored| stored.enabled),
+        settings: stored.map(|stored| stored.settings),
     })
 }
 
@@ -66,8 +72,30 @@ pub fn save_recording_storage(window: tauri::WebviewWindow, settings: Option<Sto
     let secret = secret.filter(|value| !value.trim().is_empty())
         .or_else(|| storage(scope.as_deref()).ok().flatten().filter(|old| old.settings.access_key == settings.access_key).map(|old| old.secret))
         .ok_or("请填写访问密钥 Secret")?;
-    let value = serde_json::to_string(&StoredStorage { settings, secret }).map_err(|_| "无法保存暂存配置")?;
+    // Re-saving the same bucket preserves the formal opt-in. Changing the
+    // destination bucket/account requires enabling again, so a configuration
+    // edit cannot silently redirect billable uploads.
+    let enabled = storage(scope.as_deref())?
+        .is_some_and(|stored| stored.enabled && stored.settings == settings);
+    let value = serde_json::to_string(&StoredStorage { settings, secret, enabled }).map_err(|_| "无法保存暂存配置")?;
     model_service::set_model_key(window, "asr-storage".into(), value, scope)
+}
+
+#[tauri::command]
+pub fn set_recording_storage_enabled(window: tauri::WebviewWindow, enabled: bool, scope: Option<String>) -> Result<()> {
+    check_main(&window)?;
+    let mut stored = storage(scope.as_deref())?.ok_or("请先保存豆包 API Key 和火山 TOS 配置")?;
+    bucket(&stored.settings)?;
+    if enabled && model_service::stored_key("asr-doubao", scope.as_deref())?.is_none() {
+        return Err("请先保存豆包 API Key，再启用正式转写".into());
+    }
+    stored.enabled = enabled;
+    let value = serde_json::to_string(&stored).map_err(|_| "无法保存豆包启用状态")?;
+    model_service::set_model_key(window, "asr-storage".into(), value, scope)
+}
+
+pub fn doubao_enabled(scope: Option<&str>) -> Result<bool> {
+    Ok(storage(scope)?.is_some_and(|stored| stored.enabled))
 }
 
 pub struct TemporaryAudio {
@@ -77,22 +105,32 @@ pub struct TemporaryAudio {
 }
 
 impl TemporaryAudio {
-    pub async fn clear(self) -> bool {
+    async fn clear_ref(&self) -> bool {
         for _ in 0..2 {
             if self.client.delete(self.delete_url.clone()).send().await.is_ok_and(|response| response.status().is_success()) { return true; }
         }
         false
     }
+
+    pub async fn clear(self) -> bool {
+        self.clear_ref().await
+    }
 }
 
 pub async fn upload(audio: Vec<u8>, scope: Option<&str>) -> Result<TemporaryAudio> {
-    let stored = storage(scope)?.ok_or("请先在设置 → 转写引擎配置豆包录音暂存")?;
+    let stored = storage(scope)?.ok_or("上传临时文件失败：请先在设置 → 转写引擎配置豆包录音暂存")?;
     let bucket = bucket(&stored.settings)?;
     let credentials = Credentials::new(stored.settings.access_key, stored.secret);
     let name = format!("shimmer-transcription/{}.wav", uuid::Uuid::new_v4());
     let expiry = Duration::from_secs(4 * 60 * 60);
-    let client = Client::builder().timeout(Duration::from_secs(90)).redirect(reqwest::redirect::Policy::none())
-        .build().map_err(|_| "无法初始化录音暂存连接")?;
+    // Scale the total upload timeout with file size (about 256 KiB/s floor)
+    // instead of making long recordings fail at a fixed 90 seconds.
+    let upload_timeout = Duration::from_secs(
+        90.max((audio.len() as u64).div_ceil(256 * 1024)).min(3 * 60 * 60),
+    );
+    let client = Client::builder().timeout(upload_timeout).connect_timeout(Duration::from_secs(15))
+        .redirect(reqwest::redirect::Policy::none())
+        .build().map_err(|_| "上传临时文件失败：无法初始化录音暂存连接")?;
     let temporary = TemporaryAudio {
         client,
         url: bucket.get_object(Some(&credentials), &name).sign(expiry),
@@ -104,12 +142,22 @@ pub async fn upload(audio: Vec<u8>, scope: Option<&str>) -> Result<TemporaryAudi
         Ok(response) if response.status().is_success() => Ok(temporary),
         Ok(response) => {
             let code = response.status().as_u16();
-            temporary.clear().await;
-            Err(format!("暂存上传失败（HTTP {code}），请检查存储桶和读写权限"))
+            let mut cleaned = temporary.clear_ref().await;
+            if cleaned {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                cleaned = temporary.clear_ref().await;
+            }
+            let cleanup = if cleaned { "" } else { "；清理临时文件也失败：无法确认私有桶中的临时文件已删除，请检查删除权限" };
+            Err(format!("上传临时文件失败（HTTP {code}），请检查存储桶和读写权限{cleanup}"))
         }
         Err(_) => {
-            temporary.clear().await;
-            Err("无法连接录音暂存服务，请检查网络和对象存储地址".into())
+            let mut cleaned = temporary.clear_ref().await;
+            if cleaned {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                cleaned = temporary.clear_ref().await;
+            }
+            let cleanup = if cleaned { "" } else { "；清理临时文件也失败：无法确认私有桶中的临时文件已删除，请检查删除权限" };
+            Err(format!("上传临时文件失败：无法连接录音暂存服务，请检查网络和对象存储地址{cleanup}"))
         }
     }
 }

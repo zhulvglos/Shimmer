@@ -1969,7 +1969,17 @@ export default function App() {
   const hasTencent = () => !!(voiceScope && tencentAsr.appId && tencentAsr.secretId) &&
     invoke<boolean>("has_model_key", { engine: "asr-tencent", scope: voiceScope });
   const chooseAutoTranscription = async () => {
-    if (asrProvider === "doubao-standard") return activeAsr;
+    if (asrProvider === "doubao-standard") {
+      try {
+        const [hasKey, storage] = await Promise.all([
+          invoke<boolean>("has_model_key", { engine: "asr-doubao", scope: voiceScope }),
+          invoke<{ settings: unknown; enabled: boolean }>("read_recording_storage", { scope: voiceScope }),
+        ]);
+        if (hasKey && storage.settings && storage.enabled) return activeAsr;
+      } catch { /* fall through to the explicit, non-switching notice below */ }
+      showToast("录音已保存，豆包正式转写未启用或配置不完整，未自动切换服务商", 5200);
+      return undefined;
+    }
     if (await hasTencent()) return activeAsr;
     showToast("录音已保存，连接腾讯云后即可转写", 4500);
   };
@@ -2745,6 +2755,8 @@ export default function App() {
                 asrProvider={asrProvider}
                 tencentAsr={tencentAsr}
                 speechSetup={speechSetup}
+                recordingFolder={activeFolder}
+                testRecordings={recording.recordings}
                 onSaveSpeech={saveSpeech}
                 summary={summary}
                 onSummary={setSummary}

@@ -654,7 +654,17 @@ function Verify-PinnedShowDesktop($main) {
     Click $main "还原"
     $null = Wait-For "main workspace restored" { ![ShimmerMouse]::IsZoomed($handle) }
   }
-  Move-ToInterior $main ([System.Windows.Forms.Screen]::FromHandle($handle).WorkingArea)
+  $work = [System.Windows.Forms.Screen]::FromHandle($handle).WorkingArea
+  $outer = [ShimmerMouse+Rect]::new()
+  $null = [ShimmerMouse]::GetWindowRect($handle, [ref]$outer)
+  $width = [Math]::Min($outer.Right - $outer.Left, $work.Width - 80)
+  $height = [Math]::Min($outer.Bottom - $outer.Top, $work.Height - 80)
+  $left = $work.Left + [int](($work.Width - $width) / 2)
+  $top = $work.Top + 40
+  if (![ShimmerMouse]::SetWindowPos($handle, [IntPtr]::Zero, $left, $top, $width, $height, 20)) {
+    throw "Could not position the workspace for the pinned desktop check."
+  }
+  Start-Sleep -Milliseconds 450
   [void][ShimmerMouse]::EnableWindowAnimations()
   $area = Client-Bounds $main
   $x = [int](($area.Left + $area.Right) / 2)

@@ -2261,20 +2261,23 @@ export default function App() {
     setSubByTab({ ...subByTab, [tab]: next });
   };
 
+  const changingPin = useRef(false);
   const togglePin = async () => {
+    if (changingPin.current) return;
+    changingPin.current = true;
     const next = !pinned;
-    /* 先改按钮状态再调系统接口：接口在个别机器上抛错时按钮也不会卡在旧态；
-     * 若接口真的失败，再把状态翻回去。 */
-    setPinned(next);
     try {
+      if (isTauri()) await invoke("set_workspace_topmost", { enabled: next });
+      setPinned(next);
       if (isTauri()) {
-        await getCurrentWindow().setAlwaysOnTop(next);
-        if (/Windows/.test(navigator.userAgent)) await invoke("keep_visible_on_show_desktop", { enabled: next }).catch(() => {});
-        await raiseFloats().catch(() => {});
+        try { await raiseFloats(); }
+        catch { showToast("主窗口置顶状态已更新，浮贴置顶失败，请重新打开浮贴"); return; }
       }
       showToast(next ? "窗口已置顶" : "已取消置顶");
-    } catch {
-      setPinned(!next);
+    } catch (error) {
+      showToast(typeof error === "string" ? error : "无法切换窗口置顶");
+    } finally {
+      changingPin.current = false;
     }
   };
 

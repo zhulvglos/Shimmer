@@ -440,6 +440,37 @@ function Verify-TrayExit($main, $process) {
   Write-Host "The system tray Exit menu ended the Shimmer process."
 }
 
+function Verify-AgainstNormalWindow($target, $shouldStayInFront, $screenshot = '') {
+  $handle = [IntPtr]$target.Current.NativeWindowHandle
+  $bounds = Client-Bounds $target
+  $x = [int](($bounds.Left + $bounds.Right) / 2)
+  $y = [int](($bounds.Top + $bounds.Bottom) / 2)
+  $other = [System.Windows.Forms.Form]::new()
+  try {
+    $other.Text = 'Other application'
+    $other.StartPosition = 'Manual'
+    $other.Location = [Drawing.Point]::new(($x - 65), ($y - 65))
+    $other.ClientSize = [Drawing.Size]::new(130, 130)
+    $other.BackColor = [Drawing.Color]::SteelBlue
+    $other.Show()
+    $null = [ShimmerMouse]::SetWindowPos($other.Handle, [IntPtr]::Zero, 0, 0, 0, 0, 3)
+    $other.Activate()
+    [System.Windows.Forms.Application]::DoEvents()
+    if ($shouldStayInFront) {
+      if (![ShimmerMouse]::WorkspaceInFront($handle, $x, $y)) {
+        throw "A normal application covered the pinned $($target.Current.Name) window."
+      }
+      if ($screenshot) { Save-Screenshot $target $screenshot }
+    } elseif (![ShimmerMouse]::WorkspaceInFront($other.Handle, $x, $y)) {
+      throw "The normal application could not cover the unpinned workspace."
+    }
+  } finally {
+    $other.Close()
+    $other.Dispose()
+    [System.Windows.Forms.Application]::DoEvents()
+  }
+}
+
 function Verify-ReleaseFixes($main, $process) {
   Click $main "录音"
   $recordingButton = Element $main "展开 录音 *"
@@ -501,6 +532,8 @@ function Verify-ReleaseFixes($main, $process) {
   Click $main "置顶浮贴"
   $float = Window-Of $process '闪念浮贴'
   $null = Element $float "收回浮贴"
+  Verify-AgainstNormalWindow $float $true 'windows-float-pinned'
+  Write-Host "The floating card stayed in front of a separate normal window."
   $floatHandle = [IntPtr]$float.Current.NativeWindowHandle
   $floatArea = [System.Windows.Forms.Screen]::FromHandle($floatHandle).WorkingArea
   # Give the smoke test room to drag in both directions on small CI monitors.
@@ -614,47 +647,19 @@ function Verify-WorkspaceGeometry($main) {
   $null = Wait-For "Win+D restores the workspace" {
     ![ShimmerMouse]::IsIconic($handle) -and [ShimmerMouse]::IsWindowVisible($handle)
   } 5
+  Verify-AgainstNormalWindow $main $false
+  # The runner console can cover an unpinned window. Raise it in the normal z-order before the click.
+  $null = [ShimmerMouse]::SetWindowPos($handle, [IntPtr]::Zero, 0, 0, 0, 0, 3)
   Click $main "置顶窗口"
   $null = Element $main "取消置顶"
-  Start-Sleep -Milliseconds 200
-  $box = Client-Bounds $main
-  $center = [int](($box.Left + $box.Right) / 2)
-  for ($press = 1; $press -le 4; $press++) {
-    $iconicSamples = 0
-    [ShimmerMouse]::keybd_event(0x5B, 0, 0, [UIntPtr]::Zero)
-    [ShimmerMouse]::keybd_event(0x44, 0, 0, [UIntPtr]::Zero)
-    try {
-      for ($sample = 0; $sample -lt 45; $sample++) {
-        if ($sample -eq 5) {
-          [ShimmerMouse]::keybd_event(0x44, 0, 2, [UIntPtr]::Zero)
-          [ShimmerMouse]::keybd_event(0x5B, 0, 2, [UIntPtr]::Zero)
-        }
-        $next = Client-Bounds $main
-        $iconic = [ShimmerMouse]::IsIconic($handle)
-        $visible = [ShimmerMouse]::IsWindowVisible($handle)
-        $inFront = [ShimmerMouse]::WorkspaceInFront($handle, $center, ($box.Top + 90))
-        if ($iconic) { $iconicSamples++ }
-        if (!$visible -or !$inFront -or
-            $next.Left -ne $box.Left -or $next.Top -ne $box.Top -or $next.Right -ne $box.Right -or $next.Bottom -ne $box.Bottom) {
-          try { Save-Screenshot $main 'windows-pinned-show-desktop-failure' } catch {}
-          throw ("Pinned workspace changed on Win+D press {0}, sample {1}: iconic={2}, visible={3}, inFront={4}, bounds={5},{6},{7},{8} expected {9},{10},{11},{12}." -f
-            $press, $sample, $iconic, $visible, $inFront, $next.Left, $next.Top, $next.Right, $next.Bottom,
-            $box.Left, $box.Top, $box.Right, $box.Bottom)
-        }
-        Start-Sleep -Milliseconds 18
-      }
-    } finally {
-      if ($sample -lt 5) {
-        [ShimmerMouse]::keybd_event(0x44, 0, 2, [UIntPtr]::Zero)
-        [ShimmerMouse]::keybd_event(0x5B, 0, 2, [UIntPtr]::Zero)
-      }
-    }
-    if ([ShimmerMouse]::IsIconic($handle)) { throw "The pinned window remained marked minimized after Win+D press $press." }
-    Write-Host "Win+D press $press held the pinned workspace visibly in front throughout (iconic state in $iconicSamples of 45 samples)."
-    if ($press -eq 1) { Save-Screenshot $main 'windows-pinned-show-desktop' }
-  }
-  # Keep the workspace pinned for the following physical clicks so the runner console cannot cover it.
-  Write-Host "Maximize covered the work area; Win+D hid the unpinned workspace and kept the pinned workspace visible."
+  Verify-AgainstNormalWindow $main $true 'windows-workspace-pinned'
+  Click $main "取消置顶"
+  $null = Element $main "置顶窗口"
+  Verify-AgainstNormalWindow $main $false
+  $null = [ShimmerMouse]::SetWindowPos($handle, [IntPtr]::Zero, 0, 0, 0, 0, 3)
+  Click $main "置顶窗口"
+  $null = Element $main "取消置顶"
+  Write-Host "A normal window covered the unpinned workspace, and stayed behind the workspace while it was pinned."
 }
 
 function Verify-WorkspaceTransitions($main, $process, $Title) {

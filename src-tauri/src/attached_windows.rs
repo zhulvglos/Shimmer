@@ -123,24 +123,44 @@ fn position_windows(
     Ok(())
 }
 
+#[cfg(windows)]
+fn apply_topmost(handle: windows_sys::Win32::Foundation::HWND, enabled: bool) -> Result<(), String> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, HWND_NOTOPMOST, HWND_TOPMOST,
+        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, WS_EX_TOPMOST,
+    };
+    let order = if enabled { HWND_TOPMOST } else { HWND_NOTOPMOST };
+    let flags = SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOOWNERZORDER;
+    unsafe {
+        if SetWindowPos(handle, order, 0, 0, 0, 0, flags) == 0 {
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+        let is_topmost = (GetWindowLongPtrW(handle, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST) != 0;
+        if is_topmost != enabled { return Err("Windows 未应用窗口置顶状态".into()); }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_workspace_topmost(window: tauri::WebviewWindow, enabled: bool) -> Result<(), String> {
+    crate::folder_data::check_main(&window)?;
+    #[cfg(windows)]
+    return apply_topmost(window.hwnd().map_err(|error| error.to_string())?.0, enabled);
+    #[cfg(not(windows))]
+    return window.set_always_on_top(enabled).map_err(|error| error.to_string());
+}
+
 #[tauri::command]
 pub fn raise_floating_cards(window: tauri::WebviewWindow, labels: Vec<String>) -> Result<(), String> {
     if window.label() != "main" { return Err("Only the main window can raise floating cards".into()); }
     #[cfg(windows)]
     {
         use tauri::Manager;
-        use windows_sys::Win32::UI::WindowsAndMessaging::{
-            IsWindowVisible, SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOOWNERZORDER,
-        };
-        let flags = SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOOWNERZORDER;
+        use windows_sys::Win32::UI::WindowsAndMessaging::IsWindowVisible;
         for label in labels.iter().filter(|label| label.starts_with("shimmer-float-")) {
             if let Some(card) = window.app_handle().get_webview_window(label) {
                 let handle = card.hwnd().map_err(|error| error.to_string())?.0;
-                unsafe {
-                    if IsWindowVisible(handle) != 0 && SetWindowPos(handle, HWND_TOPMOST, 0, 0, 0, 0, flags) == 0 {
-                        return Err(std::io::Error::last_os_error().to_string());
-                    }
-                }
+                if unsafe { IsWindowVisible(handle) != 0 } { apply_topmost(handle, true)?; }
             }
         }
     }
@@ -234,139 +254,5 @@ pub fn set_workspace_shape(window: tauri::WebviewWindow, rects: Vec<[i32; 4]>, r
     }
     #[cfg(not(windows))]
     let _ = (rects, radius);
-    Ok(())
-}
-
-#[cfg(windows)]
-mod show_desktop {
-    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-    use std::sync::OnceLock;
-    use std::time::Instant;
-    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-    use windows_sys::Win32::System::{LibraryLoader::GetModuleHandleW, Threading::GetCurrentThreadId};
-    use windows_sys::Win32::UI::{
-        Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LWIN, VK_RWIN},
-        Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
-        WindowsAndMessaging::{
-            CallNextHookEx, IsIconic, IsWindowVisible, SetWindowsHookExW, UnhookWindowsHookEx,
-            GWL_STYLE, HC_ACTION, HCBT_MINMAX, HHOOK, KBDLLHOOKSTRUCT, SC_MINIMIZE, SC_RESTORE, STYLESTRUCT, SW_FORCEMINIMIZE, SW_MINIMIZE,
-            SW_RESTORE, SW_SHOWMINIMIZED, SW_SHOWMINNOACTIVE, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE,
-            SWP_NOSIZE, SWP_NOZORDER, WH_CBT, WH_KEYBOARD_LL, WINDOWPOS, WM_KEYDOWN, WM_NCDESTROY,
-            WM_STYLECHANGING, WM_SYSCOMMAND, WM_SYSKEYDOWN, WM_WINDOWPOSCHANGING, WS_MAXIMIZE, WS_MINIMIZE, WS_VISIBLE,
-        },
-    };
-
-    const SUBCLASS_ID: usize = 1;
-    static GUARD_UNTIL: AtomicU64 = AtomicU64::new(0);
-    static PINNED_WINDOW: AtomicUsize = AtomicUsize::new(0);
-    static WINDOW_HOOK: AtomicUsize = AtomicUsize::new(0);
-    static SHORTCUT_HOOK: AtomicUsize = AtomicUsize::new(0);
-
-    fn milliseconds() -> u64 {
-        static START: OnceLock<Instant> = OnceLock::new();
-        START.get_or_init(Instant::now).elapsed().as_millis() as u64
-    }
-
-    fn chord_down() -> bool {
-        let down = |key| unsafe { GetAsyncKeyState(key) < 0 };
-        down(i32::from(b'D')) && (down(i32::from(VK_LWIN)) || down(i32::from(VK_RWIN)))
-    }
-
-    fn workspace_visible(hwnd: HWND) -> bool {
-        unsafe { IsWindowVisible(hwnd) != 0 && IsIconic(hwnd) == 0 }
-    }
-
-    fn guarded(hwnd: HWND) -> bool {
-        // The shell may post the window operation after the shortcut has been released.
-        if chord_down() && workspace_visible(hwnd) {
-            GUARD_UNTIL.store(milliseconds() + 500, Ordering::Relaxed);
-        }
-        milliseconds() < GUARD_UNTIL.load(Ordering::Relaxed)
-    }
-
-    unsafe extern "system" fn before_show_desktop(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-        if code == HC_ACTION as i32 && matches!(wparam as u32, WM_KEYDOWN | WM_SYSKEYDOWN) {
-            let key = (*(lparam as *const KBDLLHOOKSTRUCT)).vkCode;
-            let hwnd = PINNED_WINDOW.load(Ordering::Relaxed) as HWND;
-            // Observe Win+D before Explorer receives it; pass every keystroke to Windows.
-            if key == u32::from(b'D') && !hwnd.is_null() && workspace_visible(hwnd)
-                && (GetAsyncKeyState(i32::from(VK_LWIN)) < 0 || GetAsyncKeyState(i32::from(VK_RWIN)) < 0)
-            {
-                GUARD_UNTIL.store(milliseconds() + 500, Ordering::Relaxed);
-            }
-        }
-        CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam)
-    }
-
-    unsafe extern "system" fn before_window_transition(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-        if code == HCBT_MINMAX as i32 && wparam == PINNED_WINDOW.load(Ordering::Relaxed)
-            && matches!((lparam & 0xffff) as i32, SW_MINIMIZE | SW_SHOWMINIMIZED | SW_SHOWMINNOACTIVE | SW_FORCEMINIMIZE | SW_RESTORE)
-            && guarded(wparam as HWND)
-        {
-            return 1;
-        }
-        CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam)
-    }
-
-    unsafe extern "system" fn prevent_shell_minimize(
-        hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM, _: usize, _: usize,
-    ) -> LRESULT {
-        if message == WM_NCDESTROY {
-            RemoveWindowSubclass(hwnd, Some(prevent_shell_minimize), SUBCLASS_ID);
-        }
-
-        if guarded(hwnd) {
-            match message {
-                WM_SYSCOMMAND if matches!((wparam & 0xfff0) as u32, SC_MINIMIZE | SC_RESTORE) => return 0,
-                WM_STYLECHANGING if wparam as i32 == GWL_STYLE && lparam != 0 => {
-                    let style = &mut *(lparam as *mut STYLESTRUCT);
-                    let state = WS_MINIMIZE | WS_MAXIMIZE | WS_VISIBLE;
-                    style.styleNew = (style.styleNew & !state) | (style.styleOld & state);
-                }
-                WM_WINDOWPOSCHANGING if lparam != 0 => {
-                    let change = &mut *(lparam as *mut WINDOWPOS);
-                    change.flags = (change.flags & !SWP_HIDEWINDOW) |
-                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
-                }
-                _ => {}
-            }
-        }
-        DefSubclassProc(hwnd, message, wparam, lparam)
-    }
-
-    pub fn set(handle: usize, enabled: bool) {
-        let hwnd = handle as HWND;
-        GUARD_UNTIL.store(0, Ordering::Relaxed);
-        for handle in [&WINDOW_HOOK, &SHORTCUT_HOOK] {
-            let previous = handle.swap(0, Ordering::Relaxed) as HHOOK;
-            if !previous.is_null() { unsafe { UnhookWindowsHookEx(previous); } }
-        }
-        PINNED_WINDOW.store(if enabled { handle } else { 0 }, Ordering::Relaxed);
-        if !enabled {
-            unsafe { RemoveWindowSubclass(hwnd, Some(prevent_shell_minimize), SUBCLASS_ID); }
-            return;
-        }
-        // The UI thread hook can cancel ShowWindow-based minimization before it changes the HWND.
-        let hook = unsafe { SetWindowsHookExW(WH_CBT, Some(before_window_transition), std::ptr::null_mut(), GetCurrentThreadId()) };
-        WINDOW_HOOK.store(hook as usize, Ordering::Relaxed);
-        unsafe { SetWindowSubclass(hwnd, Some(prevent_shell_minimize), SUBCLASS_ID, 0); }
-
-        let shortcut = unsafe {
-            SetWindowsHookExW(WH_KEYBOARD_LL, Some(before_show_desktop), GetModuleHandleW(std::ptr::null()), 0)
-        };
-        SHORTCUT_HOOK.store(shortcut as usize, Ordering::Relaxed);
-    }
-}
-
-#[tauri::command]
-pub fn keep_visible_on_show_desktop(window: tauri::WebviewWindow, enabled: bool) -> Result<(), String> {
-    crate::folder_data::check_main(&window)?;
-    #[cfg(windows)]
-    {
-        let handle = window.hwnd().map_err(|error| error.to_string())?.0 as usize;
-        window.run_on_main_thread(move || show_desktop::set(handle, enabled)).map_err(|error| error.to_string())?;
-    }
-    #[cfg(not(windows))]
-    let _ = enabled;
     Ok(())
 }

@@ -482,6 +482,41 @@ function Verify-AgainstNormalWindow($target, $shouldStayInFront, $screenshot = '
   }
 }
 
+function Verify-AgainstExplorer($target, $shouldStayInFront) {
+  $targetHandle = [IntPtr]$target.Current.NativeWindowHandle
+  $bounds = Client-Bounds $target
+  $x = [int](($bounds.Left + $bounds.Right) / 2)
+  $y = [int](($bounds.Top + $bounds.Bottom) / 2)
+  $directory = Join-Path $env:RUNNER_TEMP ('ShimmerPinProbe-' + [Guid]::NewGuid().ToString('N'))
+  $null = New-Item -Path $directory -ItemType Directory
+  $shell = New-Object -ComObject Shell.Application
+  $explorer = $null
+  try {
+    $shell.Explore($directory)
+    $explorer = Wait-For "separate File Explorer window" {
+      foreach ($opened in $shell.Windows()) {
+        try {
+          if ($opened.Document.Folder.Self.Path -eq $directory) { return $opened }
+        } catch {}
+      }
+    }
+    $handle = [IntPtr][long]$explorer.HWND
+    $area = [System.Windows.Forms.Screen]::FromHandle($targetHandle).WorkingArea
+    $left = [Math]::Max($area.Left, $x - 230)
+    $top = [Math]::Max($area.Top, $y - 170)
+    if (![ShimmerMouse]::SetWindowPos($handle, [IntPtr]::Zero, $left, $top, 490, 350, 0)) {
+      throw "Unable to position File Explorer."
+    }
+    $null = Wait-For "expected z-order between Shimmer and File Explorer" {
+      $front = if ($shouldStayInFront) { $targetHandle } else { $handle }
+      [ShimmerMouse]::WorkspaceInFront($front, $x, $y)
+    } 6
+    Write-Host "File Explorer overlap check for $($target.Current.Name), pinned=$shouldStayInFront passed."
+  } finally {
+    if ($explorer) { try { $explorer.Quit() } catch {} }
+  }
+}
+
 function Verify-ReleaseFixes($main, $process) {
   Click $main "录音"
   $recordingButton = Element $main "展开 录音 *"
@@ -544,6 +579,7 @@ function Verify-ReleaseFixes($main, $process) {
   $float = Window-Of $process '闪念浮贴'
   $null = Element $float "收回浮贴"
   Verify-AgainstNormalWindow $float $true 'windows-float-pinned'
+  Verify-AgainstExplorer $float $true
   Write-Host "The floating card stayed in front of a separate normal window."
   $floatHandle = [IntPtr]$float.Current.NativeWindowHandle
   $floatArea = [System.Windows.Forms.Screen]::FromHandle($floatHandle).WorkingArea
@@ -659,8 +695,10 @@ function Verify-WorkspaceGeometry($main) {
     ![ShimmerMouse]::IsIconic($handle) -and [ShimmerMouse]::IsWindowVisible($handle)
   } 5
   Verify-AgainstNormalWindow $main $false
+  Verify-AgainstExplorer $main $false
   Invoke-PinControl $main "置顶窗口" "取消置顶"
   Verify-AgainstNormalWindow $main $true 'windows-workspace-pinned'
+  Verify-AgainstExplorer $main $true
   Invoke-PinControl $main "取消置顶" "置顶窗口"
   Verify-AgainstNormalWindow $main $false
   Invoke-PinControl $main "置顶窗口" "取消置顶"

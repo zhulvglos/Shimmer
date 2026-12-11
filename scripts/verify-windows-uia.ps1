@@ -440,6 +440,17 @@ function Verify-TrayExit($main, $process) {
   Write-Host "The system tray Exit menu ended the Shimmer process."
 }
 
+function Invoke-PinControl($main, $currentLabel, $nextLabel) {
+  $control = Element $main $currentLabel
+  $invoke = $null
+  if ($control.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$invoke)) {
+    $invoke.Invoke()
+  } else {
+    Click-Node $control
+  }
+  $null = Element $main $nextLabel
+}
+
 function Verify-AgainstNormalWindow($target, $shouldStayInFront, $screenshot = '') {
   $handle = [IntPtr]$target.Current.NativeWindowHandle
   $bounds = Client-Bounds $target
@@ -648,17 +659,11 @@ function Verify-WorkspaceGeometry($main) {
     ![ShimmerMouse]::IsIconic($handle) -and [ShimmerMouse]::IsWindowVisible($handle)
   } 5
   Verify-AgainstNormalWindow $main $false
-  # The runner console can cover an unpinned window. Raise it in the normal z-order before the click.
-  $null = [ShimmerMouse]::SetWindowPos($handle, [IntPtr]::Zero, 0, 0, 0, 0, 3)
-  Click $main "置顶窗口"
-  $null = Element $main "取消置顶"
+  Invoke-PinControl $main "置顶窗口" "取消置顶"
   Verify-AgainstNormalWindow $main $true 'windows-workspace-pinned'
-  Click $main "取消置顶"
-  $null = Element $main "置顶窗口"
+  Invoke-PinControl $main "取消置顶" "置顶窗口"
   Verify-AgainstNormalWindow $main $false
-  $null = [ShimmerMouse]::SetWindowPos($handle, [IntPtr]::Zero, 0, 0, 0, 0, 3)
-  Click $main "置顶窗口"
-  $null = Element $main "取消置顶"
+  Invoke-PinControl $main "置顶窗口" "取消置顶"
   Write-Host "A normal window covered the unpinned workspace, and stayed behind the workspace while it was pinned."
 }
 

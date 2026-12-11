@@ -141,50 +141,6 @@ fn apply_topmost(handle: windows_sys::Win32::Foundation::HWND, enabled: bool) ->
     Ok(())
 }
 
-#[cfg(windows)]
-fn apply_workspace_pin(hwnd: windows_sys::Win32::Foundation::HWND, enabled: bool) -> Result<(), String> {
-    use std::sync::Mutex;
-    use windows_sys::Win32::{
-        Foundation::{GetLastError, SetLastError},
-        UI::WindowsAndMessaging::{
-            GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_STYLE, SWP_FRAMECHANGED,
-            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, WS_MINIMIZEBOX,
-        },
-    };
-
-    static MINIMIZE_BOX_BEFORE_PIN: Mutex<Option<bool>> = Mutex::new(None);
-    let mut original = MINIMIZE_BOX_BEFORE_PIN.lock().map_err(|_| "无法读取窗口样式")?;
-    let mask = WS_MINIMIZEBOX as isize;
-    let style = unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) };
-    let had_minimize_box = original.unwrap_or(style & mask != 0);
-    // Explorer skips windows without the native minimize box on Show Desktop.
-    // Shimmer's custom minimize button can still minimize the window explicitly.
-    let wanted = if enabled || !had_minimize_box { style & !mask } else { style | mask };
-    let write_style = |value| unsafe {
-        SetLastError(0);
-        if SetWindowLongPtrW(hwnd, GWL_STYLE, value) == 0 && GetLastError() != 0 {
-            return Err(std::io::Error::last_os_error().to_string());
-        }
-        let flags = SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOOWNERZORDER | SWP_NOSIZE | SWP_NOZORDER;
-        if SetWindowPos(hwnd, std::ptr::null_mut(), 0, 0, 0, 0, flags) == 0 {
-            return Err(std::io::Error::last_os_error().to_string());
-        }
-        Ok(())
-    };
-    if wanted != style {
-        if let Err(error) = write_style(wanted) {
-            let _ = write_style(style);
-            return Err(error);
-        }
-    }
-    if let Err(error) = apply_topmost(hwnd, enabled) {
-        if wanted != style { let _ = write_style(style); }
-        return Err(error);
-    }
-    *original = enabled.then_some(had_minimize_box);
-    Ok(())
-}
-
 #[tauri::command]
 pub async fn set_workspace_topmost(window: tauri::WebviewWindow, enabled: bool) -> Result<(), String> {
     crate::folder_data::check_main(&window)?;
@@ -192,8 +148,29 @@ pub async fn set_workspace_topmost(window: tauri::WebviewWindow, enabled: bool) 
     {
         let handle = window.hwnd().map_err(|error| error.to_string())?.0 as usize;
         let (finished, result) = tokio::sync::oneshot::channel();
+        let workspace = window.clone();
         window.run_on_main_thread(move || {
-            let _ = finished.send(apply_workspace_pin(handle as windows_sys::Win32::Foundation::HWND, enabled));
+            let hwnd = handle as windows_sys::Win32::Foundation::HWND;
+            let apply = || -> Result<(), String> {
+                use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW, GWL_STYLE, WS_MINIMIZEBOX};
+
+                // Explorer skips a window without WS_MINIMIZEBOX on Show Desktop. Set the
+                // flag through Tauri so later minimize/restore and resize keep it in sync.
+                workspace.set_minimizable(!enabled).map_err(|error| error.to_string())?;
+                let style = unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) } as u32;
+                if (style & WS_MINIMIZEBOX != 0) == enabled {
+                    return Err("Windows 未应用置顶窗口的最小化样式".into());
+                }
+                workspace.set_always_on_top(enabled).map_err(|error| error.to_string())?;
+                apply_topmost(hwnd, enabled)
+            };
+            let status = apply();
+            if status.is_err() {
+                let _ = workspace.set_minimizable(enabled);
+                let _ = workspace.set_always_on_top(!enabled);
+                let _ = apply_topmost(hwnd, !enabled);
+            }
+            let _ = finished.send(status);
         }).map_err(|error| error.to_string())?;
         result.await.map_err(|_| "无法应用 Windows 置顶状态".to_owned())?
     }

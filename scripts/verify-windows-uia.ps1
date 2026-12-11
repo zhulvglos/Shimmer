@@ -704,6 +704,13 @@ function Verify-PinnedShowDesktop($main) {
   $null = Wait-For "the titlebar minimize button still works while pinned" { [ShimmerMouse]::IsIconic($handle) } 5
   $null = [ShimmerMouse]::ShowWindow($handle, 9)
   $null = Wait-For "the pinned workspace can be restored explicitly" { ![ShimmerMouse]::IsIconic($handle) } 5
+  for ($press = 1; $press -le 2; $press++) {
+    Press-ShowDesktop
+    Start-Sleep -Milliseconds 500
+    if ([ShimmerMouse]::IsIconic($handle) -or ![ShimmerMouse]::WorkspaceInFront($handle, $x, $y)) {
+      throw "The pinned workspace lost its protection after manual minimize and restore."
+    }
+  }
   Invoke-PinControl $main "取消置顶" "置顶窗口"
   Press-ShowDesktop
   $null = Wait-For "Win+D hides the unpinned workspace" {

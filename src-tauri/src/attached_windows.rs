@@ -141,6 +141,50 @@ fn apply_topmost(handle: windows_sys::Win32::Foundation::HWND, enabled: bool) ->
     Ok(())
 }
 
+#[cfg(windows)]
+fn apply_workspace_pin(hwnd: windows_sys::Win32::Foundation::HWND, enabled: bool) -> Result<(), String> {
+    use std::sync::Mutex;
+    use windows_sys::Win32::{
+        Foundation::{GetLastError, SetLastError},
+        UI::WindowsAndMessaging::{
+            GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_STYLE, SWP_FRAMECHANGED,
+            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, WS_MINIMIZEBOX,
+        },
+    };
+
+    static MINIMIZE_BOX_BEFORE_PIN: Mutex<Option<bool>> = Mutex::new(None);
+    let mut original = MINIMIZE_BOX_BEFORE_PIN.lock().map_err(|_| "无法读取窗口样式")?;
+    let mask = WS_MINIMIZEBOX as isize;
+    let style = unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) };
+    let had_minimize_box = original.unwrap_or(style & mask != 0);
+    // Explorer skips windows without the native minimize box on Show Desktop.
+    // Shimmer's custom minimize button can still minimize the window explicitly.
+    let wanted = if enabled || !had_minimize_box { style & !mask } else { style | mask };
+    let write_style = |value| unsafe {
+        SetLastError(0);
+        if SetWindowLongPtrW(hwnd, GWL_STYLE, value) == 0 && GetLastError() != 0 {
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+        let flags = SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOOWNERZORDER | SWP_NOSIZE | SWP_NOZORDER;
+        if SetWindowPos(hwnd, std::ptr::null_mut(), 0, 0, 0, 0, flags) == 0 {
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+        Ok(())
+    };
+    if wanted != style {
+        if let Err(error) = write_style(wanted) {
+            let _ = write_style(style);
+            return Err(error);
+        }
+    }
+    if let Err(error) = apply_topmost(hwnd, enabled) {
+        if wanted != style { let _ = write_style(style); }
+        return Err(error);
+    }
+    *original = enabled.then_some(had_minimize_box);
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn set_workspace_topmost(window: tauri::WebviewWindow, enabled: bool) -> Result<(), String> {
     crate::folder_data::check_main(&window)?;
@@ -149,12 +193,7 @@ pub async fn set_workspace_topmost(window: tauri::WebviewWindow, enabled: bool) 
         let handle = window.hwnd().map_err(|error| error.to_string())?.0 as usize;
         let (finished, result) = tokio::sync::oneshot::channel();
         window.run_on_main_thread(move || {
-            let hwnd = handle as windows_sys::Win32::Foundation::HWND;
-            let applied = apply_topmost(hwnd, enabled).and_then(|()| show_desktop::set(handle, enabled));
-            if applied.is_err() && enabled {
-                let _ = apply_topmost(hwnd, false);
-            }
-            let _ = finished.send(applied);
+            let _ = finished.send(apply_workspace_pin(handle as windows_sys::Win32::Foundation::HWND, enabled));
         }).map_err(|error| error.to_string())?;
         result.await.map_err(|_| "无法应用 Windows 置顶状态".to_owned())?
     }
@@ -267,115 +306,4 @@ pub fn set_workspace_shape(window: tauri::WebviewWindow, rects: Vec<[i32; 4]>, r
     #[cfg(not(windows))]
     let _ = (rects, radius);
     Ok(())
-}
-
-#[cfg(windows)]
-mod show_desktop {
-    use std::sync::{atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed}, OnceLock};
-    use std::time::Instant;
-    use windows_sys::Win32::{
-        Foundation::{HWND, LPARAM, LRESULT, WPARAM},
-        System::{LibraryLoader::GetModuleHandleW, Threading::GetCurrentThreadId},
-        UI::{
-            Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT},
-            Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
-            WindowsAndMessaging::{
-                CallNextHookEx, IsIconic, IsWindowVisible, SetWindowsHookExW, UnhookWindowsHookEx, GWL_STYLE,
-                HCBT_MINMAX, HC_ACTION, HHOOK, KBDLLHOOKSTRUCT, SC_MINIMIZE, STYLESTRUCT, SW_FORCEMINIMIZE,
-                SW_MINIMIZE, SW_SHOWMINIMIZED, SW_SHOWMINNOACTIVE, SWP_HIDEWINDOW, WH_CBT, WH_KEYBOARD_LL,
-                WINDOWPOS, WM_KEYDOWN, WM_NCDESTROY, WM_STYLECHANGING, WM_SYSCOMMAND, WM_SYSKEYDOWN,
-                WM_WINDOWPOSCHANGING, WS_MINIMIZE, WS_VISIBLE,
-            },
-        },
-    };
-
-    const SUBCLASS_ID: usize = 1;
-    static WORKSPACE: AtomicUsize = AtomicUsize::new(0);
-    static KEYBOARD: AtomicUsize = AtomicUsize::new(0);
-    static TRANSITIONS: AtomicUsize = AtomicUsize::new(0);
-    static PROTECT_UNTIL: AtomicU64 = AtomicU64::new(0);
-
-    fn now_ms() -> u64 {
-        static START: OnceLock<Instant> = OnceLock::new();
-        START.get_or_init(Instant::now).elapsed().as_millis() as u64
-    }
-
-    fn protects(window: usize) -> bool {
-        window != 0 && window == WORKSPACE.load(Relaxed) && now_ms() < PROTECT_UNTIL.load(Relaxed)
-    }
-
-    unsafe extern "system" fn on_keyboard(code: i32, event: WPARAM, data: LPARAM) -> LRESULT {
-        if code == HC_ACTION as i32 && data != 0 && matches!(event as u32, WM_KEYDOWN | WM_SYSKEYDOWN) {
-            let key = (*(data as *const KBDLLHOOKSTRUCT)).vkCode;
-            let window = WORKSPACE.load(Relaxed) as HWND;
-            let down = |key: u16| GetAsyncKeyState(i32::from(key)) < 0;
-            if key == u32::from(b'D') && (down(VK_LWIN) || down(VK_RWIN))
-                && !down(VK_CONTROL) && !down(VK_MENU) && !down(VK_SHIFT)
-                && !window.is_null() && IsIconic(window) == 0 && IsWindowVisible(window) != 0
-            {
-                // Explorer still receives Win+D and handles every other application's windows.
-                PROTECT_UNTIL.store(now_ms() + 650, Relaxed);
-            }
-        }
-        CallNextHookEx(std::ptr::null_mut(), code, event, data)
-    }
-
-    unsafe extern "system" fn on_transition(code: i32, window: WPARAM, command: LPARAM) -> LRESULT {
-        if code == HCBT_MINMAX as i32 && protects(window)
-            && matches!((command & 0xffff) as i32, SW_MINIMIZE | SW_SHOWMINIMIZED | SW_SHOWMINNOACTIVE | SW_FORCEMINIMIZE)
-        {
-            return 1;
-        }
-        CallNextHookEx(std::ptr::null_mut(), code, window, command)
-    }
-
-    unsafe extern "system" fn on_window(
-        hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM, _: usize, _: usize,
-    ) -> LRESULT {
-        if message == WM_NCDESTROY {
-            let _ = set(hwnd as usize, false);
-        } else if protects(hwnd as usize) {
-            match message {
-                WM_SYSCOMMAND if (wparam & 0xfff0) as u32 == SC_MINIMIZE => return 0,
-                WM_STYLECHANGING if wparam as i32 == GWL_STYLE && lparam != 0 => {
-                    let style = &mut *(lparam as *mut STYLESTRUCT);
-                    let state = WS_MINIMIZE | WS_VISIBLE;
-                    style.styleNew = (style.styleNew & !state) | (style.styleOld & state);
-                }
-                WM_WINDOWPOSCHANGING if lparam != 0 => {
-                    let change = &mut *(lparam as *mut WINDOWPOS);
-                    change.flags &= !SWP_HIDEWINDOW;
-                }
-                _ => {}
-            }
-        }
-        DefSubclassProc(hwnd, message, wparam, lparam)
-    }
-
-    pub fn set(handle: usize, enabled: bool) -> Result<(), String> {
-        let hwnd = handle as HWND;
-        PROTECT_UNTIL.store(0, Relaxed);
-        WORKSPACE.store(0, Relaxed);
-        unsafe {
-            for slot in [&KEYBOARD, &TRANSITIONS] {
-                let hook = slot.swap(0, Relaxed) as HHOOK;
-                if !hook.is_null() { UnhookWindowsHookEx(hook); }
-            }
-            RemoveWindowSubclass(hwnd, Some(on_window), SUBCLASS_ID);
-            if !enabled { return Ok(()); }
-            if SetWindowSubclass(hwnd, Some(on_window), SUBCLASS_ID, 0) == 0 {
-                return Err("无法启用置顶窗口的显示桌面保护".into());
-            }
-            let transitions = SetWindowsHookExW(WH_CBT, Some(on_transition), std::ptr::null_mut(), GetCurrentThreadId());
-            let keyboard = SetWindowsHookExW(WH_KEYBOARD_LL, Some(on_keyboard), GetModuleHandleW(std::ptr::null()), 0);
-            TRANSITIONS.store(transitions as usize, Relaxed);
-            KEYBOARD.store(keyboard as usize, Relaxed);
-            if transitions.is_null() || keyboard.is_null() {
-                let _ = set(handle, false);
-                return Err("无法监听 Windows 显示桌面操作".into());
-            }
-        }
-        WORKSPACE.store(handle, Relaxed);
-        Ok(())
-    }
 }

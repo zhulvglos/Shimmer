@@ -7,8 +7,6 @@ public static class ShimmerMouse {
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(System.IntPtr window);
-  [DllImport("user32.dll", EntryPoint="GetWindowLongPtrW")] public static extern System.IntPtr GetWindowStyle(System.IntPtr hwnd, int index);
-  [DllImport("user32.dll", EntryPoint="SetWindowLongPtrW", SetLastError=true)] public static extern System.IntPtr SetWindowStyle(System.IntPtr hwnd, int index, System.IntPtr value);
   [DllImport("user32.dll")] public static extern bool IsIconic(System.IntPtr window);
   [DllImport("user32.dll")] public static extern bool IsZoomed(System.IntPtr window);
   [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, System.UIntPtr extraInfo);
@@ -650,41 +648,6 @@ function Press-ShowDesktop {
   [ShimmerMouse]::keybd_event(0x5B, 0, 2, [UIntPtr]::Zero)
 }
 
-function Trace-PinnedDesktopStyles($main) {
-  $handle = [IntPtr]$main.Current.NativeWindowHandle
-  Press-ShowDesktop
-  Start-Sleep -Milliseconds 550
-  $normal = [ShimmerMouse]::GetWindowStyle($handle, -16).ToInt64()
-  $extended = [ShimmerMouse]::GetWindowStyle($handle, -20).ToInt64()
-  $options = [ordered]@{
-    'no-minimize-button' = @(($normal -band (-bnot 0x20000)), $extended)
-    'tool-window' = @($normal, (($extended -band (-bnot 0x40000)) -bor 0x80))
-    'tool-window-and-taskbar' = @($normal, ($extended -bor 0x40080))
-    'non-activating' = @($normal, ($extended -bor 0x08000000))
-  }
-  try {
-    foreach ($option in $options.GetEnumerator()) {
-      $null = [ShimmerMouse]::SetWindowStyle($handle, -16, [IntPtr]$option.Value[0])
-      $null = [ShimmerMouse]::SetWindowStyle($handle, -20, [IntPtr]$option.Value[1])
-      $null = [ShimmerMouse]::SetWindowPos($handle, [IntPtr]::Zero, 0, 0, 0, 0, 55)
-      Start-Sleep -Milliseconds 200
-      $before = Client-Bounds $main
-      $x = [int](($before.Left + $before.Right) / 2)
-      $y = [int](($before.Top + $before.Bottom) / 2)
-      Press-ShowDesktop
-      Start-Sleep -Milliseconds 240
-      Write-Host ("ShowDesktop probe {0}: iconic={1} front={2}" -f $option.Key,
-        [ShimmerMouse]::IsIconic($handle), [ShimmerMouse]::WorkspaceInFront($handle, $x, $y))
-      Press-ShowDesktop
-      Start-Sleep -Milliseconds 550
-    }
-  } finally {
-    $null = [ShimmerMouse]::SetWindowStyle($handle, -16, [IntPtr]$normal)
-    $null = [ShimmerMouse]::SetWindowStyle($handle, -20, [IntPtr]$extended)
-    $null = [ShimmerMouse]::SetWindowPos($handle, [IntPtr]::Zero, 0, 0, 0, 0, 55)
-  }
-}
-
 function Verify-PinnedShowDesktop($main) {
   $handle = [IntPtr]$main.Current.NativeWindowHandle
   if ([ShimmerMouse]::IsZoomed($handle)) {
@@ -737,6 +700,10 @@ function Verify-PinnedShowDesktop($main) {
     }
   }
   Save-Screenshot $main 'windows-pinned-show-desktop'
+  Click $main "最小化"
+  $null = Wait-For "the titlebar minimize button still works while pinned" { [ShimmerMouse]::IsIconic($handle) } 5
+  $null = [ShimmerMouse]::ShowWindow($handle, 9)
+  $null = Wait-For "the pinned workspace can be restored explicitly" { ![ShimmerMouse]::IsIconic($handle) } 5
   Invoke-PinControl $main "取消置顶" "置顶窗口"
   Press-ShowDesktop
   $null = Wait-For "Win+D hides the unpinned workspace" {
@@ -938,10 +905,8 @@ try {
     try {
       Verify-PinnedShowDesktop $main
     } catch {
-      $failure = $_
       try { Save-Screenshot $main 'windows-pinned-show-desktop-failure' } catch {}
-      try { Trace-PinnedDesktopStyles $main } catch { Write-Warning $_ }
-      throw $failure
+      throw
     } finally { Stop-Process -Id $fixture.Id -ErrorAction SilentlyContinue }
     return
   }

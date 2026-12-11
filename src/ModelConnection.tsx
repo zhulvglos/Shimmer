@@ -4,8 +4,9 @@ import type { OnlineEngine } from "./App";
 import { audioError, modelRequest } from "./recordings";
 
 export function ModelConnection({ engine, config }: { engine: "asr" | "summary"; config: OnlineEngine }) {
-  const doubao = engine === "asr" && config.provider === "doubao-file-v2";
-  const credential = doubao ? "asr-doubao" : engine;
+  const tencent = engine === "asr" && config.provider === "tencent-flash";
+  const doubao = engine === "asr" && config.provider === "doubao-standard";
+  const credential = tencent ? "asr-tencent" : doubao ? "asr-doubao" : engine;
   const [key, setKey] = useState("");
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -27,8 +28,8 @@ export function ModelConnection({ engine, config }: { engine: "asr" | "summary";
       if (mode === "clear") { await save(""); setMessage("已清除保存的密钥"); return; }
       if (key.trim()) await save(key);
       if (mode === "save") { setMessage("密钥已保存到 Windows 凭据管理器"); return; }
-      if (doubao && (!config.apiUrl.trim() || !config.modelId.trim())) {
-        setMessage("请填写 API 地址和资源 ID，或恢复默认配置。");
+      if (tencent && (!config.appId?.trim() || !config.secretId?.trim())) {
+        setMessage("请先填写腾讯云 AppID 和 SecretId。");
         return;
       }
       const result = await invoke<string>("test_model_connection", { engine, config: modelRequest(config) });
@@ -38,7 +39,7 @@ export function ModelConnection({ engine, config }: { engine: "asr" | "summary";
   };
   return <>
     <label className="engine-field">
-      <span>API Key</span>
+      <span>{tencent ? "SecretKey" : "API Key"}</span>
       <input type="password" autoComplete="off" value={key} onChange={(event) => setKey(event.target.value)}
         placeholder={saved ? "密钥已安全保存，可填写新密钥替换" : "填写服务商提供的密钥"} />
     </label>

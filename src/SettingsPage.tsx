@@ -11,7 +11,9 @@ import {
   comboOf,
   deviceLabel,
 } from "./App";
-import { DOUBAO_ASR_DEFAULTS, type AsrProvider, type DeviceOpt, type OnlineEngine } from "./App";
+import type { DeviceOpt, OnlineEngine } from "./App";
+import { DOUBAO_ASR_DEFAULTS } from "./App";
+import { SpeechConnection, speechName } from "./RecordingStorage";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { ModelConnection } from "./ModelConnection";
@@ -112,14 +114,10 @@ export function SettingsPage({
   onReviewFreq,
   shortcuts,
   onShortcut,
-  engineDefault,
-  onEngineDefault,
-  onlineAsr,
-  onOnlineAsr,
-  autoTranscribe,
-  onAutoTranscribe,
   asrProvider,
-  onAsrProvider,
+  tencentAsr,
+  speechSetup,
+  onSaveSpeech,
   summary,
   onSummary,
   mic,
@@ -143,14 +141,10 @@ export function SettingsPage({
   onReviewFreq: (v: string) => void;
   shortcuts: Record<string, string>;
   onShortcut: (id: string, combo: string) => void;
-  engineDefault: "online" | "local";
-  onEngineDefault: (v: "online" | "local") => void;
-  onlineAsr: OnlineEngine;
-  onOnlineAsr: (v: OnlineEngine) => void;
-  autoTranscribe: boolean;
-  onAutoTranscribe: (value: boolean) => void;
-  asrProvider: AsrProvider;
-  onAsrProvider: (provider: AsrProvider) => void;
+  asrProvider: "tencent-flash" | "doubao-standard";
+  tencentAsr: OnlineEngine;
+  speechSetup?: "tencent-flash" | "doubao-standard";
+  onSaveSpeech: (config: OnlineEngine, activate: boolean) => void;
   summary: OnlineEngine;
   onSummary: (v: OnlineEngine) => void;
   mic: string;
@@ -166,7 +160,35 @@ export function SettingsPage({
   onBackup: () => void;
   onRestore: () => void;
 }) {
-  const [expanded, setExpanded] = useState<string[]>([]);
+  const [expanded, setExpanded] = useState<string[]>(() => speechSetup ? ["transcription"] : []);
+  const [draftProvider, setDraftProvider] = useState(speechSetup ?? asrProvider);
+  useEffect(() => {
+    if (speechSetup) {
+      setDraftProvider(speechSetup);
+      setExpanded((panels) => panels.includes("transcription") ? panels : [...panels, "transcription"]);
+      const frame = requestAnimationFrame(() => document.querySelector('[data-panel="transcription"]')?.scrollIntoView({ block: "start" }));
+      return () => cancelAnimationFrame(frame);
+    }
+  }, [speechSetup]);
+  const providerChoice = useRef(0);
+  const chooseProvider = (provider: typeof asrProvider) => {
+    const selection = ++providerChoice.current;
+    setDraftProvider(provider);
+    if (!tencentAsr.scope) return;
+    void (async () => {
+      if (provider === "tencent-flash") {
+        if (tencentAsr.appId && tencentAsr.secretId && await invoke<boolean>("has_model_key", {
+          engine: "asr-tencent", scope: tencentAsr.scope,
+        }) && selection === providerChoice.current) onSaveSpeech(tencentAsr, true);
+      } else {
+        const [hasKey, storage] = await Promise.all([
+          invoke<boolean>("has_model_key", { engine: "asr-doubao", scope: tencentAsr.scope }),
+          invoke<{ settings: unknown; uploadEnabled: boolean }>("read_recording_storage", { scope: tencentAsr.scope }),
+        ]);
+        if (hasKey && storage.settings && storage.uploadEnabled && selection === providerChoice.current) onSaveSpeech({ ...DOUBAO_ASR_DEFAULTS, scope: tencentAsr.scope }, true);
+      }
+    })().catch(() => showToast("暂时无法读取语音服务配置"));
+  };
   const [capturing, setCapturing] = useState<string | null>(null);
 
   /* 开机自启动：默认关；打开设置时读一次当前状态，开关切换时调插件启用/禁用。 */
@@ -434,54 +456,13 @@ export function SettingsPage({
         <SetRow
           icon="settings-transcription"
           title="转写引擎"
-          sub="在线 / 本地二选一 · 点开配置和测试"
-          value={engineDefault === "local" ? "本地模型" : "在线模型"}
+          sub="选引擎 · 填凭据"
+          value={speechName(asrProvider)}
           panel="transcription" expanded={expanded.includes("transcription")}
           onToggle={() => toggle("transcription")}
         >
-          <div className={`engine-card${engineDefault === "online" ? " selected" : ""}`}>
-            <div className="engine-head">
-              <span className="engine-title">在线语音识别</span>
-              <span className="engine-badge">当前模型：{onlineAsr.modelId}</span>
-            </div>
-            <label className="engine-field">
-              <span>接口类型</span>
-              <select className="device-select" value={asrProvider} onChange={(event) => onAsrProvider(event.target.value as AsrProvider)}>
-                <option value="openai">OpenAI 兼容</option>
-                <option value="doubao-file-v2">豆包录音文件识别 2.0 · 极速版</option>
-              </select>
-            </label>
-            <p className="engine-note">{asrProvider === "doubao-file-v2"
-              ? "录完后直接将录音发送给豆包。测试连接使用内置语音，需要开通极速版权限。"
-              : "选在线会上传录音，测试使用内置语音。"}</p>
-            <label className="engine-field">
-              <span>API 地址</span>
-              <input
-                type="text"
-                placeholder="在此填入接口地址"
-                value={onlineAsr.apiUrl}
-                onChange={(e) => onOnlineAsr({ ...onlineAsr, apiUrl: e.target.value })}
-              />
-            </label>
-            <label className="engine-field">
-              <span>{asrProvider === "doubao-file-v2" ? "资源 ID" : "模型 ID"}</span>
-              <input
-                type="text"
-                value={onlineAsr.modelId}
-                onChange={(e) => onOnlineAsr({ ...onlineAsr, modelId: e.target.value })}
-              />
-            </label>
-            {asrProvider === "doubao-file-v2" && <div className="engine-actions">
-              <button type="button" className="btn-ghost" onClick={() => onOnlineAsr(DOUBAO_ASR_DEFAULTS)}>恢复默认</button>
-              <label className="engine-note auto-transcribe">
-                <input type="checkbox" checked={autoTranscribe} onChange={(event) => onAutoTranscribe(event.target.checked)} />
-                <span>停止后自动转写</span>
-              </label>
-            </div>}
-            <ModelConnection key={asrProvider} engine="asr" config={onlineAsr} />
-            {engineDefault !== "online" && <button type="button" className="btn-primary"
-              onClick={() => onEngineDefault("online")}>设为默认引擎</button>}
-          </div>
+          <SpeechConnection key={draftProvider} provider={draftProvider} active={asrProvider} tencent={tencentAsr}
+            select={chooseProvider} saved={onSaveSpeech} />
           <div className="engine-card">
             <div className="engine-head"><span className="engine-title">本地语音识别</span></div>
             <p className="engine-note">Whisper large-v3 · ggml-large-v3.bin · 约 3.1 GB。</p>

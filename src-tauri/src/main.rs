@@ -6,6 +6,8 @@ mod folder_data;
 mod reminders;
 mod recordings;
 mod model_service;
+mod recording_storage;
+mod tencent_asr;
 mod model_download;
 mod note_clipboard;
 
@@ -43,9 +45,12 @@ fn main() {
             recordings::move_recording_to_trash,
             model_download::open_model_download,
             model_download::check_local_model_file,
+            recording_storage::read_recording_storage,
+            recording_storage::save_recording_storage,
             model_service::set_model_key,
             model_service::has_model_key,
             model_service::test_model_connection,
+            model_service::prepare_live_caption,
             model_service::transcribe_recording,
             model_service::summarize_recording,
         ])

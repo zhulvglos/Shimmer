@@ -1,6 +1,6 @@
-use crate::{folder_data::check_main, recordings::{self, Recording, TranscriptSegment, Transcription}};
+use crate::{folder_data::check_main, recording_storage, tencent_asr, recordings::{self, Recording, TranscriptSegment, Transcription}};
 use base64::{engine::general_purpose::STANDARD, Engine};
-use reqwest::{multipart, Client, Request, Response, Url};
+use reqwest::{multipart, Client, Response, Url};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -13,29 +13,38 @@ pub struct ModelConfig {
     api_url: String,
     model_id: String,
     provider: Option<String>,
+    app_id: Option<String>,
+    secret_id: Option<String>,
+    scope: Option<String>,
 }
 
 fn purpose(engine: &str) -> Result<&str> {
     match engine {
         "asr" => Ok("asr"),
         "asr-doubao" => Ok("asr-doubao"),
+        "asr-tencent" => Ok("asr-tencent"),
+        "asr-storage" => Ok("asr-storage"),
         "summary" => Ok("summary"),
         _ => Err("未知模型用途".into()),
     }
 }
 
 #[cfg(windows)]
-fn credential(engine: &str) -> Result<keyring::Entry> {
-    keyring::Entry::new("com.shimmer.app", purpose(engine)?).map_err(|_| "无法访问 Windows 凭据管理器".into())
+fn credential(engine: &str, scope: Option<&str>) -> Result<keyring::Entry> {
+    let name = match scope {
+        Some(scope) => format!("{engine}:{}", uuid::Uuid::parse_str(scope).map_err(|_| "闪念账号 ID 无效")?),
+        None => engine.to_owned(),
+    };
+    keyring::Entry::new("com.shimmer.app", &name).map_err(|_| "无法访问 Windows 凭据管理器".into())
 }
 
 #[tauri::command]
-pub fn set_model_key(window: tauri::WebviewWindow, engine: String, secret: String) -> Result<()> {
+pub fn set_model_key(window: tauri::WebviewWindow, engine: String, secret: String, scope: Option<String>) -> Result<()> {
     check_main(&window)?;
     purpose(&engine)?;
     #[cfg(windows)]
     {
-        let entry = credential(&engine)?;
+        let entry = credential(&engine, scope.as_deref())?;
         if secret.trim().is_empty() {
             match entry.delete_credential() {
                 Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
@@ -47,33 +56,33 @@ pub fn set_model_key(window: tauri::WebviewWindow, engine: String, secret: Strin
     }
     #[cfg(not(windows))]
     {
-        let _ = secret;
+        let _ = (secret, scope);
         Err("Windows 凭据管理器仅在 Windows 安装版可用".into())
     }
 }
 
 #[tauri::command]
-pub fn has_model_key(window: tauri::WebviewWindow, engine: String) -> Result<bool> {
+pub fn has_model_key(window: tauri::WebviewWindow, engine: String, scope: Option<String>) -> Result<bool> {
     check_main(&window)?;
-    Ok(stored_key(&engine)?.is_some())
+    Ok(stored_key(&engine, scope.as_deref())?.is_some())
 }
 
-fn stored_key(engine: &str) -> Result<Option<String>> {
+pub(crate) fn stored_key(engine: &str, scope: Option<&str>) -> Result<Option<String>> {
     purpose(engine)?;
     #[cfg(windows)]
     {
-        match credential(engine)?.get_password() {
+        match credential(engine, scope)?.get_password() {
             Ok(value) => Ok(Some(value)),
             Err(keyring::Error::NoEntry) => Ok(None),
             Err(_) => Err("无法读取 Windows 凭据".into()),
         }
     }
     #[cfg(not(windows))]
-    Ok(None)
+    { let _ = scope; Ok(None) }
 }
 
-fn model_key(engine: &str) -> Result<String> {
-    stored_key(engine)?.ok_or_else(|| "请先在 Windows 版设置中保存 API Key".into())
+fn model_key(engine: &str, scope: Option<&str>) -> Result<String> {
+    stored_key(engine, scope)?.ok_or_else(|| "请先在 Windows 版设置中保存 API Key".into())
 }
 
 fn endpoint(config: &ModelConfig, engine: &str) -> Result<Url> {
@@ -101,7 +110,7 @@ fn client(timeout: u64) -> Result<Client> {
         .build().map_err(|_| "无法启动网络请求".into())
 }
 
-fn network_error(error: reqwest::Error) -> String {
+pub(crate) fn network_error(error: reqwest::Error) -> String {
     if error.is_timeout() { "连接模型服务超时".into() }
     else { "无法连接模型服务，请检查网络和 API 地址".into() }
 }
@@ -138,62 +147,116 @@ async fn transcribe(config: &ModelConfig, key: &str, audio: Vec<u8>, test: bool)
     text_at(&result, "/text")
 }
 
-const MAX_DOUBAO_WAV: usize = 96 * 1024 * 1024;
+const DOUBAO_SUBMIT: &str = "https://openspeech.bytedance.com/api/v3/auc/bigmodel/submit";
+const DOUBAO_QUERY: &str = "https://openspeech.bytedance.com/api/v3/auc/bigmodel/query";
+const DOUBAO_RESOURCE: &str = "volc.seedasr.auc";
 
 fn is_doubao(config: &ModelConfig) -> bool {
-    config.provider.as_deref() == Some("doubao-file-v2")
+    config.provider.as_deref() == Some("doubao-standard")
 }
 
-fn doubao_request(client: &Client, config: &ModelConfig, key: &str, audio: String) -> Result<Request> {
-    let url = Url::parse(config.api_url.trim()).map_err(|_| "请填写豆包极速版的 HTTPS API 地址")?;
-    if url.scheme() != "https" || url.host_str() != Some("openspeech.bytedance.com")
-        || !url.username().is_empty() || url.password().is_some() || url.query().is_some() || url.fragment().is_some()
-        || url.port().is_some() || url.path() != "/api/v3/auc/bigmodel/recognize/flash"
-    {
-        return Err("请填写官方豆包极速版 API 地址，或在设置中恢复默认".into());
+fn doubao_status(response: &Response) -> Result<&str> {
+    let code = response.headers().get("X-Api-Status-Code").and_then(|value| value.to_str().ok());
+    if !response.status().is_success() {
+        let detail = code.and_then(|value| value.parse::<u32>().ok()).map(|value| format!("，服务错误码 {value}")).unwrap_or_default();
+        return Err(format!("豆包返回 HTTP {}{detail}。请检查 API Key、模型权限和额度。", response.status().as_u16()));
     }
-    let resource = config.model_id.trim();
-    if resource.is_empty() { return Err("请填写豆包极速版资源 ID".into()); }
-    client.post(url)
+    match code {
+        Some("55000031") => Err("豆包服务暂时繁忙，请稍后重试".into()),
+        Some(status @ ("20000000" | "20000001" | "20000002")) => Ok(status),
+        Some("20000003") => Err("豆包未检测到人声".into()),
+        Some("45000151") => Err("豆包无法识别音频格式，请用闪念导出的 WAV".into()),
+        Some("45000132") => Err("音频超过豆包的文件大小限制".into()),
+        Some("45000002") => Err("豆包未读到有效音频，请检查 WAV 链接和有效期".into()),
+        Some(status) => Err(format!("豆包任务失败（{status}），请检查音频链接、模型服务和额度")),
+        None => Err("豆包接口未返回任务状态".into()),
+    }
+}
+
+async fn transcribe_doubao(config: &ModelConfig, key: &str, audio_url: &str, test: bool) -> Result<Transcription> {
+    if config.api_url.trim() != DOUBAO_SUBMIT || config.model_id.trim() != DOUBAO_RESOURCE {
+        return Err("请恢复豆包 2.0 标准版的默认地址和资源 ID".into());
+    }
+    let audio_url = Url::parse(audio_url)
+        .map_err(|_| "请提供豆包服务可直接访问的 HTTPS WAV 链接")?;
+    if audio_url.scheme() != "https" || audio_url.host_str().is_none()
+        || !audio_url.username().is_empty() || audio_url.password().is_some() || audio_url.fragment().is_some()
+    {
+        return Err("请提供有效的 HTTPS WAV 链接".into());
+    }
+    let client = client(18)?;
+    let request_id = uuid::Uuid::new_v4().to_string();
+    let request = |url: &'static str| client.post(url)
         .header("X-Api-Key", key)
-        .header("X-Api-Resource-Id", resource)
-        .header("X-Api-Request-Id", uuid::Uuid::new_v4().to_string())
-        .header("X-Api-Sequence", "-1")
+        .header("X-Api-Resource-Id", DOUBAO_RESOURCE)
+        .header("X-Api-Request-Id", request_id.as_str());
+    let response = request(DOUBAO_SUBMIT).header("X-Api-Sequence", "-1")
         .json(&json!({
             "user": { "uid": "shimmer" },
-            "audio": { "data": audio },
+            "audio": { "url": audio_url.as_str(), "format": "wav", "codec": "raw", "rate": 16000, "bits": 16, "channel": 1 },
             "request": { "model_name": "bigmodel", "enable_itn": true, "show_utterances": true, "enable_speaker_info": true }
         }))
-        .build().map_err(|_| "无法构造豆包极速版请求".into())
+        .send().await.map_err(network_error)?;
+    if doubao_status(&response)? != "20000000" { return Err("豆包未确认提交任务".into()); }
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(if test { 120 } else { 3 * 60 * 60 });
+    while tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_secs(if test { 2 } else { 5 })).await;
+        // The task was already accepted. Retry queries, never resubmit on a transient network failure.
+        let Ok(response) = request(DOUBAO_QUERY).json(&json!({})).send().await else { continue; };
+        if response.status().is_server_error() || response.status().as_u16() == 429 { continue; }
+        if doubao_status(&response)? == "20000000" {
+            let result = body(response).await?;
+            let sections = result.pointer("/result/utterances").and_then(Value::as_array);
+            let segments = sections.into_iter().flatten().filter_map(|item| {
+                let speaker = item.pointer("/additions/speaker").or_else(|| item.get("speaker"))
+                    .and_then(|speaker| speaker.as_str().map(str::to_owned).or_else(|| speaker.as_u64().map(|id| id.to_string())));
+                Some(TranscriptSegment {
+                    text: item.get("text")?.as_str()?.to_owned(),
+                    start_ms: item.get("start_time")?.as_u64()?,
+                    speaker,
+                })
+            }).collect();
+            return Ok(Transcription { text: text_at(&result, "/result/text")?, model: "豆包录音文件识别 2.0 · 标准版".into(), segments });
+        }
+    }
+    if test {
+        Err(format!("测试已提交，豆包尚未返回转写结果（任务 ID {request_id}）"))
+    } else {
+        Err(format!("豆包尚未返回转写结果（任务 ID {request_id}），原录音已保留，可重试"))
+    }
 }
 
-async fn transcribe_doubao(config: &ModelConfig, key: &str, audio: String, test: bool) -> Result<Transcription> {
-    let client = client(if test { 45 } else { 300 })?;
-    let request = doubao_request(&client, config, key, audio)?;
-    let response = client.execute(request).await.map_err(network_error)?;
-    let api_status = response.headers().get("X-Api-Status-Code").and_then(|value| value.to_str().ok());
-    let failure = match (response.status().as_u16(), api_status) {
-        (401 | 403, _) => Some("请检查 API Key，以及是否已开通豆包录音文件识别极速版权限".into()),
-        (413, _) | (_, Some("45000132")) => Some("音频超过豆包极速版的大小限制".into()),
-        (429, _) => Some("豆包服务繁忙或额度不足，请稍后重试并检查额度".into()),
-        (_, Some("20000003")) => Some("豆包未检测到人声".into()),
-        (_, Some("45000151" | "45000002" | "55000031")) => Some("豆包无法读取录音，请检查音频内容后重试".into()),
-        (_, Some("20000000")) if response.status().is_success() => None,
-        (_, Some(code)) => Some(format!("豆包极速版返回错误（{code}），请检查权限和额度或稍后重试")),
-        (status, _) => Some(format!("豆包极速版未返回有效结果（HTTP {status}）")),
-    };
-    if let Some(message) = failure { return Err(message); }
-    let result = body(response).await?;
-    let segments = result.pointer("/result/utterances").and_then(Value::as_array).into_iter().flatten().filter_map(|item| {
-        let speaker = item.pointer("/additions/speaker").or_else(|| item.get("speaker"))
-            .and_then(|speaker| speaker.as_str().map(str::to_owned).or_else(|| speaker.as_u64().map(|id| id.to_string())));
-        Some(TranscriptSegment {
-            text: item.get("text")?.as_str()?.to_owned(),
-            start_ms: item.get("start_time")?.as_u64()?,
-            speaker,
-        })
-    }).collect();
-    Ok(Transcription { text: text_at(&result, "/result/text")?, model: "豆包录音文件识别 2.0 · 极速版".into(), segments })
+
+fn is_tencent(config: &ModelConfig) -> bool {
+    config.provider.as_deref() == Some("tencent-flash")
+}
+
+async fn transcribe_cloud(config: &ModelConfig, wav: Vec<u8>, test: bool, test_secret: Option<String>) -> Result<Transcription> {
+    if is_tencent(config) {
+        let key = match test_secret.filter(|secret| !secret.trim().is_empty()) {
+            Some(secret) => secret.trim().to_owned(),
+            None => model_key("asr-tencent", config.scope.as_deref())?,
+        };
+        let app_id = config.app_id.as_deref().unwrap_or_default();
+        let secret_id = config.secret_id.as_deref().unwrap_or_default();
+        return tencent_asr::transcribe(&client(if test { 45 } else { 300 })?, &config.api_url,
+            &config.model_id, app_id, secret_id, &key, wav).await;
+    }
+    if !recording_storage::DOUBAO_UPLOAD_ENABLED {
+        return Err("豆包暂存上传尚未启用，等待确认费用控制方案".into());
+    }
+    let key = model_key("asr-doubao", config.scope.as_deref())?;
+    if config.api_url.trim() != DOUBAO_SUBMIT || config.model_id.trim() != DOUBAO_RESOURCE {
+        return Err("请恢复豆包 2.0 标准版的默认地址和资源 ID".into());
+    }
+    let temporary = recording_storage::upload(wav, config.scope.as_deref()).await?;
+    let result = transcribe_doubao(config, &key, temporary.url.as_str(), test).await;
+    let cleaned = temporary.clear().await;
+    if !cleaned && test && result.is_ok() {
+        return Err("豆包识别成功，但无法删除测试录音，请检查暂存桶的删除权限".into());
+    }
+    result
 }
 
 async fn summarize(config: &ModelConfig, key: &str, transcript: &str, test: bool) -> Result<String> {
@@ -209,13 +272,13 @@ async fn summarize(config: &ModelConfig, key: &str, transcript: &str, test: bool
 }
 
 #[tauri::command]
-pub async fn test_model_connection(window: tauri::WebviewWindow, engine: String, config: ModelConfig) -> Result<String> {
+pub async fn test_model_connection(window: tauri::WebviewWindow, engine: String, config: ModelConfig, secret: Option<String>) -> Result<String> {
     check_main(&window)?;
-    if engine == "asr" && is_doubao(&config) {
-        let sample = STANDARD.encode(include_bytes!("../audio/connection-test.wav"));
-        return transcribe_doubao(&config, &model_key("asr-doubao")?, sample, true).await.map(|result| result.text);
+    if engine == "asr" && (is_doubao(&config) || is_tencent(&config)) {
+        let sample = include_bytes!("../audio/connection-test.wav").to_vec();
+        return transcribe_cloud(&config, sample, true, secret).await.map(|result| result.text);
     }
-    let key = model_key(&engine)?;
+    let key = model_key(&engine, config.scope.as_deref())?;
     match engine.as_str() {
         "asr" => transcribe(&config, &key, include_bytes!("../audio/connection-test.wav").to_vec(), true).await,
         "summary" => summarize(&config, &key, "测试录音内容。今天已完成项目计划，明天下午两点确认交付日期。", true).await,
@@ -227,25 +290,25 @@ pub async fn test_model_connection(window: tauri::WebviewWindow, engine: String,
 pub async fn transcribe_recording(window: tauri::WebviewWindow, folder: String, id: String, config: ModelConfig, wav: Option<String>) -> Result<Recording> {
     check_main(&window)?;
     let result = async {
-        if is_doubao(&config) {
+        if is_doubao(&config) || is_tencent(&config) {
             recordings::check_recording_available(&folder, &id).await?;
-            let key = model_key("asr-doubao")?;
             let encoded = wav.ok_or("没有收到转写用音频")?;
-            if encoded.len() > MAX_DOUBAO_WAV / 3 * 4 { return Err("录音转换后超过 96 MB".into()); }
-            let audio = STANDARD.decode(&encoded).map_err(|_| "无法读取转写用音频")?;
+            let max_bytes: usize = if is_tencent(&config) { 100_000_000 } else { 512_000_000 };
+            if encoded.len() > max_bytes.div_ceil(3_usize) * 4 { return Err("录音转换后超过服务文件大小限制".into()); }
+            let audio = STANDARD.decode(encoded).map_err(|_| "无法读取转写用音频")?;
+            if audio.len() > max_bytes { return Err("录音转换后超过服务文件大小限制".into()); }
             if !(audio.starts_with(b"RIFF") && audio.get(8..12) == Some(&b"WAVE"[..])) { return Err("转写用 WAV 格式无效".into()); }
-            drop(audio);
-            return transcribe_doubao(&config, &key, encoded, false).await;
+            return transcribe_cloud(&config, audio, false, None).await;
         }
-        let key = model_key("asr")?;
+        let key = model_key("asr", config.scope.as_deref())?;
         let bytes = recordings::load_audio(folder.clone(), id.clone()).await?;
         let text = transcribe(&config, &key, bytes, false).await?;
         Ok(Transcription { text, model: config.model_id.clone(), segments: Vec::new() })
     }.await;
     match result {
-        Ok(text) => recordings::save_transcription(folder, id, Some(text)).await,
+        Ok(text) => recordings::save_transcription(folder, id, Ok(text)).await,
         Err(err) => {
-            let _ = recordings::save_transcription(folder, id, None).await;
+            let _ = recordings::save_transcription(folder, id, Err(err.clone())).await;
             Err(err)
         }
     }
@@ -254,8 +317,29 @@ pub async fn transcribe_recording(window: tauri::WebviewWindow, folder: String, 
 #[tauri::command]
 pub async fn summarize_recording(window: tauri::WebviewWindow, folder: String, id: String, config: ModelConfig) -> Result<Recording> {
     check_main(&window)?;
-    let key = model_key("summary")?;
+    let key = model_key("summary", None)?;
     let transcript = recordings::transcript(&folder, &id).await?;
     let summary = summarize(&config, &key, &transcript, false).await?;
     recordings::update(folder, id, "summary", Some(summary)).await
+}
+
+#[tauri::command]
+pub fn prepare_live_caption(window: tauri::WebviewWindow, config: ModelConfig, sample: bool, secret: Option<String>) -> Result<Value> {
+    check_main(&window)?;
+    if !is_tencent(&config) || config.scope.is_none() {
+        return Err("请先在当前闪念账号连接腾讯云".into());
+    }
+    let key = match secret.filter(|value| sample && !value.trim().is_empty()) {
+        Some(value) => value.trim().to_owned(),
+        None => model_key("asr-tencent", config.scope.as_deref())?,
+    };
+    let url = tencent_asr::live_url(
+        config.app_id.as_deref().unwrap_or_default(),
+        config.secret_id.as_deref().unwrap_or_default(),
+        &key,
+    )?;
+    Ok(json!({
+        "url": url,
+        "wav": sample.then(|| STANDARD.encode(include_bytes!("../audio/connection-test.wav"))),
+    }))
 }

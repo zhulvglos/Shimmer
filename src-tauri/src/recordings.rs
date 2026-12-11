@@ -33,6 +33,10 @@ pub struct Recording {
     transcript_model: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     transcript_segments: Vec<TranscriptSegment>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    live_captions: Vec<TranscriptSegment>,
+    #[serde(default)]
+    had_live_captions: bool,
     path: PathBuf,
     #[serde(default)]
     deleted: bool,
@@ -42,6 +46,8 @@ pub struct Recording {
     summary: Option<String>,
     #[serde(default)]
     transcribe_failed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    transcription_error: Option<String>,
 }
 
 fn metadata(folder: &Path, id: &str) -> Result<PathBuf> {
@@ -77,7 +83,7 @@ pub async fn load_audio(folder: String, id: String) -> Result<Vec<u8>> {
 
 #[tauri::command]
 pub async fn save_recording(window: tauri::WebviewWindow, folder: String, output: Option<String>, id: String,
-    created_at: u64, duration: u64, audio: String) -> Result<Recording> {
+    created_at: u64, duration: u64, audio: String, live_captions: Option<Vec<TranscriptSegment>>, had_live_captions: Option<bool>) -> Result<Recording> {
     check_main(&window)?;
     tauri::async_runtime::spawn_blocking(move || {
         let _write = WRITES.lock().map_err(|_| "录音数据库暂时无法写入")?;
@@ -97,7 +103,7 @@ pub async fn save_recording(window: tauri::WebviewWindow, folder: String, output
         let path = output.join(format!("闪念-{created_at}-{id}.webm"));
         atomic_write(&folder.join(&path), &audio, false)?;
         let recording = Recording {
-            id, created_at, duration, path, title: None, transcript_model: None, transcript_segments: Vec::new(), deleted: false, transcript: None, summary: None, transcribe_failed: false,
+            id, created_at, duration, path, title: None, transcript_model: None, transcript_segments: Vec::new(), live_captions: live_captions.unwrap_or_default(), had_live_captions: had_live_captions.unwrap_or(false), deleted: false, transcript: None, summary: None, transcribe_failed: false, transcription_error: None,
         };
         if let Err(error) = write(&folder, &recording, false) {
             let _ = fs::remove_file(folder.join(&recording.path));
@@ -174,7 +180,10 @@ pub async fn transcript(folder: &str, id: &str) -> Result<String> {
     tauri::async_runtime::spawn_blocking(move || {
         let recording = read(&folder, &id)?;
         if recording.deleted { return Err("录音已移到回收站".into()); }
-        recording.transcript.ok_or_else(|| "请先完成转写".into())
+        recording.transcript.or_else(|| {
+            let text: Vec<_> = recording.live_captions.into_iter().map(|line| line.text).collect();
+            if text.is_empty() { None } else { Some(text.join("\n")) }
+        }).ok_or_else(|| "请先完成转写".into())
     }).await.map_err(|err| err.to_string())?
 }
 
@@ -195,15 +204,19 @@ pub async fn move_recording_to_trash(window: tauri::WebviewWindow, folder: Strin
     update(folder, id, if restore { "restore" } else { "trash" }, None).await
 }
 
-pub async fn save_transcription(folder: String, id: String, content: Option<Transcription>) -> Result<Recording> {
+pub async fn save_transcription(folder: String, id: String, content: Result<Transcription>) -> Result<Recording> {
     edit(folder, id, move |recording| {
         if recording.deleted { return Err("录音已移到回收站".into()); }
-        recording.transcribe_failed = content.is_none();
-        if let Some(result) = content {
-            recording.transcript = Some(result.text);
-            recording.transcript_model = Some(result.model);
-            recording.transcript_segments = result.segments;
-            recording.summary = None;
+        recording.transcribe_failed = content.is_err();
+        match content {
+            Ok(result) => {
+                recording.transcript = Some(result.text);
+                recording.transcript_model = Some(result.model);
+                recording.transcript_segments = result.segments;
+                recording.summary = None;
+                recording.transcription_error = None;
+            }
+            Err(error) => recording.transcription_error = Some(error),
         }
         Ok(())
     }).await

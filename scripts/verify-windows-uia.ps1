@@ -648,6 +648,44 @@ function Press-ShowDesktop {
   [ShimmerMouse]::keybd_event(0x5B, 0, 2, [UIntPtr]::Zero)
 }
 
+function Verify-PinnedShowDesktop($main) {
+  $handle = [IntPtr]$main.Current.NativeWindowHandle
+  if ([ShimmerMouse]::IsZoomed($handle)) {
+    Click $main "还原"
+    $null = Wait-For "main workspace restored" { ![ShimmerMouse]::IsZoomed($handle) }
+  }
+  Move-ToInterior $main ([System.Windows.Forms.Screen]::FromHandle($handle).WorkingArea)
+  [void][ShimmerMouse]::EnableWindowAnimations()
+  $area = Client-Bounds $main
+  $x = [int](($area.Left + $area.Right) / 2)
+  $y = [int](($area.Top + $area.Bottom) / 2)
+  Verify-AgainstNormalWindow $main $false
+  Invoke-PinControl $main "置顶窗口" "取消置顶"
+  Verify-AgainstNormalWindow $main $true
+  for ($press = 1; $press -le 4; $press++) {
+    Press-ShowDesktop
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    while ($watch.ElapsedMilliseconds -lt 750) {
+      if ([ShimmerMouse]::IsIconic($handle) -or ![ShimmerMouse]::IsWindowVisible($handle) -or
+          ![ShimmerMouse]::WorkspaceInFront($handle, $x, $y)) {
+        throw "Pinned workspace moved behind the desktop or minimized after Win+D press $press."
+      }
+      Start-Sleep -Milliseconds 10
+    }
+  }
+  Save-Screenshot $main 'windows-pinned-show-desktop'
+  Invoke-PinControl $main "取消置顶" "置顶窗口"
+  Press-ShowDesktop
+  $null = Wait-For "Win+D hides the unpinned workspace" {
+    [ShimmerMouse]::IsIconic($handle) -or ![ShimmerMouse]::IsWindowVisible($handle)
+  } 5
+  Press-ShowDesktop
+  $null = Wait-For "Win+D restores the unpinned workspace" {
+    ![ShimmerMouse]::IsIconic($handle) -and [ShimmerMouse]::IsWindowVisible($handle)
+  } 5
+  Write-Host "Pinned workspace stayed in front on four consecutive Win+D presses, and unpinned workspace hid and restored."
+}
+
 function Verify-WorkspaceGeometry($main) {
   $handle = [IntPtr]$main.Current.NativeWindowHandle
   $area = [System.Windows.Forms.Screen]::FromHandle($handle).WorkingArea
@@ -832,6 +870,15 @@ try {
   } catch {
     Save-Screenshot $main 'windows-account-setup'
     throw
+  }
+  if ($env:SHIMMER_VERIFY_PINNED_DESKTOP -eq '1') {
+    try {
+      Verify-PinnedShowDesktop $main
+    } catch {
+      try { Save-Screenshot $main 'windows-pinned-show-desktop-failure' } catch {}
+      throw
+    } finally { Stop-Process -Id $fixture.Id -ErrorAction SilentlyContinue }
+    return
   }
   if ($env:SHIMMER_VERIFY_RELEASE_FIXES -eq '1') {
     $clipId = 'bdb2f061-4b39-413c-a981-20200abbccdd'
@@ -1208,7 +1255,7 @@ try {
 
 Stop-Process -Id $fixture.Id -ErrorAction SilentlyContinue
 Remove-ItemProperty -Path 'HKCU:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments' -Name @('com.shimmer.app', 'shimmer.exe', '*') -ErrorAction SilentlyContinue
-if ($env:SHIMMER_VERIFY_INTERACTIONS_ONLY -eq '1' -or $env:SHIMMER_VERIFY_RELEASE_FIXES -eq '1' -or $env:SHIMMER_VERIFY_TRANSITIONS_ONLY -eq '1') {
+if ($env:SHIMMER_VERIFY_PINNED_DESKTOP -eq '1' -or $env:SHIMMER_VERIFY_INTERACTIONS_ONLY -eq '1' -or $env:SHIMMER_VERIFY_RELEASE_FIXES -eq '1' -or $env:SHIMMER_VERIFY_TRANSITIONS_ONLY -eq '1') {
   if ($interfaceError) { throw $interfaceError }
   if ($modelError) { throw $modelError }
   if ($recordingError) { throw $recordingError }

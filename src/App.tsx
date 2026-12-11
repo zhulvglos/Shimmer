@@ -13,6 +13,7 @@ import { CardsPane, exportCards, hasUnsavedNotes, noteText } from "./LocalCards"
 import { INTEREST_NEWS, MODEL_NEWS } from "./demoNews";
 import { RecordingPreview } from "./RecordingPreview";
 import { RecordingList } from "./RecordingList";
+import { SpeechConnection } from "./RecordingStorage";
 import { WorkspaceFrame } from "./WorkspaceFrame";
 import { useMicrophones, useRecording, DEFAULT_RECORDINGS } from "./recordings";
 import { beginWindowDrag, isMovingWindow, revealDockedWindow, setWorkspaceVisible } from "./DesktopDock";
@@ -1349,18 +1350,27 @@ function BootFlow({
 }
 
 /* ---------- 设置 ---------- */
-export type AsrProvider = "openai" | "doubao-file-v2";
+export type AsrProvider = "openai" | "tencent-flash" | "doubao-standard";
 
 export interface OnlineEngine {
   apiUrl: string;
   modelId: string;
   provider?: AsrProvider;
+  appId?: string;
+  secretId?: string;
+  scope?: string;
 }
 
 export const DOUBAO_ASR_DEFAULTS: OnlineEngine = {
-  provider: "doubao-file-v2",
-  apiUrl: "https://openspeech.bytedance.com/api/v3/auc/bigmodel/recognize/flash",
-  modelId: "volc.bigasr.auc_turbo",
+  provider: "doubao-standard",
+  apiUrl: "https://openspeech.bytedance.com/api/v3/auc/bigmodel/submit",
+  modelId: "volc.seedasr.auc",
+};
+
+const TENCENT_ASR_DEFAULTS: OnlineEngine = {
+  provider: "tencent-flash",
+  apiUrl: "https://asr.cloud.tencent.com/asr/flash/v1",
+  modelId: "16k_zh",
 };
 
 /* ---------- 各页内容区（P0：全部为空态，不编造内容） ---------- */
@@ -1678,7 +1688,10 @@ function TabContent({
               aria-label={s.title}
               aria-pressed={s.id === "mic" ? recording.active : sub === s.id}
               onClick={() => {
-                if (tab === "recording" && s.id === "mic") void recording.toggle();
+                if (tab === "recording" && s.id === "mic") {
+                  onSub("");
+                  void recording.toggle();
+                }
                 else onSub(s.id);
               }}
             >
@@ -1915,60 +1928,82 @@ export default function App() {
     "shimmer.shortcuts",
     SHORTCUT_DEFAULTS,
   );
-  const [engineDefault, setEngineDefault] = useStored<"online" | "local">(
-    "shimmer.engineDefault",
-    "online",
-  );
-  const [onlineAsr, setOnlineAsr] = useStored<OnlineEngine>("shimmer.onlineAsr", {
-    apiUrl: "",
-    modelId: "",
-  });
-  const [asrProvider, setAsrProvider] = useStored<AsrProvider>("shimmer.asrProvider", "openai");
-  const [doubaoAsr, setDoubaoAsr] = useStored<OnlineEngine>("shimmer.doubaoAsr.flash", DOUBAO_ASR_DEFAULTS);
-  const [autoTranscribe, setAutoTranscribe] = useStored<"ask" | "on" | "off">("shimmer.autoTranscribe", "ask");
-  const activeAsr = asrProvider === "doubao-file-v2" ? doubaoAsr : onlineAsr;
+  const voiceScope = loadingFolder ? undefined : getFolderData(cardsKey)?.accountId;
+  type VoiceSettings = { provider?: "tencent-flash" | "doubao-standard"; tencent?: OnlineEngine; recFolder?: string; liveConsent?: boolean };
+  const [voiceSettings, setVoiceSettings] = useStored<Record<string, VoiceSettings>>("shimmer.voiceProfiles", {});
+  const voice = voiceScope ? voiceSettings[voiceScope] : undefined;
+  const saveVoice = (changes: VoiceSettings) => {
+    if (!voiceScope) return;
+    const profiles = readStored<Record<string, VoiceSettings>>("shimmer.voiceProfiles", {});
+    setVoiceSettings({ ...profiles, [voiceScope]: { ...profiles[voiceScope], ...changes } });
+  };
+  const asrProvider = voice?.provider ?? "tencent-flash";
+  const tencentAsr: OnlineEngine = { ...TENCENT_ASR_DEFAULTS, ...voice?.tencent, scope: voiceScope };
+  const doubaoAsr = { ...DOUBAO_ASR_DEFAULTS, scope: voiceScope };
+  const activeAsr = asrProvider === "doubao-standard" ? doubaoAsr : tencentAsr;
   const [summary, setSummary] = useStored<OnlineEngine>("shimmer.summary", {
     apiUrl: "",
     modelId: "doubao-seed-1.6",
   });
   useEffect(() => {
     if (!isTauri()) return;
-    for (const [engine, name] of [["asr", "shimmer.onlineAsr"], ["summary", "shimmer.summary"]]) {
-      const previous = readStored<OnlineEngine & { apiKey?: string } | null>(name, null);
-      if (!previous?.apiKey) continue;
-      const config = { apiUrl: previous.apiUrl, modelId: previous.modelId };
-      void invoke("has_model_key", { engine }).then((hasKey) => hasKey ? undefined :
-        invoke("set_model_key", { engine, secret: previous.apiKey }))
-        .then(() => {
-          if (engine === "asr") setOnlineAsr(config);
-          else setSummary(config);
-        }).catch(() => showToast("原密钥无法迁入 Windows 凭据，请在设置中重新保存"));
-    }
+    const previous = readStored<OnlineEngine & { apiKey?: string } | null>("shimmer.summary", null);
+    if (!previous?.apiKey) return;
+    void invoke("has_model_key", { engine: "summary" }).then((hasKey) => hasKey ? undefined :
+      invoke("set_model_key", { engine: "summary", secret: previous.apiKey }))
+      .then(() => setSummary({ apiUrl: previous.apiUrl, modelId: previous.modelId }))
+      .catch(() => showToast("原密钥无法迁入 Windows 凭据，请在设置中重新保存"));
   }, []);
   const [mic, setMic] = useStored("shimmer.mic", "mic-array");
   const [speaker, setSpeaker] = useStored("shimmer.speaker", "spk-realtek");
-  const [recFolder, setRecFolder] = useStored("shimmer.recFolder", DEFAULT_RECORDINGS);
+  const recFolder = voice?.recFolder ?? DEFAULT_RECORDINGS;
   const microphones = useMicrophones();
+  const setupResolve = useRef<((config?: OnlineEngine) => void) | null>(null);
+  const [speechSetup, setSpeechSetup] = useState<"tencent-flash" | "doubao-standard" | undefined>();
+  const [captionSetupOpen, setCaptionSetupOpen] = useState(false);
+  useEffect(() => {
+    if (!settingsOpen) {
+      setSpeechSetup(undefined);
+    }
+  }, [settingsOpen]);
+  const hasTencent = () => !!(voiceScope && tencentAsr.appId && tencentAsr.secretId) &&
+    invoke<boolean>("has_model_key", { engine: "asr-tencent", scope: voiceScope });
   const chooseAutoTranscription = async () => {
-    if (engineDefault !== "online" || asrProvider !== "doubao-file-v2" || autoTranscribe === "off") return;
-    if (!activeAsr.apiUrl.trim() || !activeAsr.modelId.trim()) {
-      showToast("录音已保存，请补齐豆包极速版配置", 4500);
-      return;
-    }
-    if (!await invoke<boolean>("has_model_key", { engine: "asr-doubao" })) {
-      showToast("录音已保存，请先配置豆包极速版 API Key", 4500);
-      return;
-    }
-    if (autoTranscribe === "ask") {
-      const agreed = await confirm("开启后，点击停止会先保存原录音，再把这段录音直接发送给豆包极速版。你可以在设置中关闭。", {
-        title: "停止后自动转写？", okLabel: "开启并转写", cancelLabel: "仅保存录音",
-      });
-      setAutoTranscribe(agreed ? "on" : "off");
-      if (!agreed) return;
-    }
-    return activeAsr;
+    if (asrProvider === "doubao-standard") return activeAsr;
+    if (await hasTencent()) return activeAsr;
+    showToast("录音已保存，连接腾讯云后即可转写", 4500);
   };
-  const recording = useRecording(boot === null && !loadingFolder ? activeFolder : null, recFolder, mic, showToast, chooseAutoTranscription);
+  const finishCaptionSetup = (config?: OnlineEngine) => {
+    setupResolve.current?.(config);
+    setupResolve.current = null;
+    setCaptionSetupOpen(false);
+  };
+  const getCaptionConfig = async () => {
+    if (!voice?.liveConsent) {
+      if (!await confirm("开启后，录音时会实时上传音频到腾讯云进行识别。", {
+        title: "开启实时字幕？", okLabel: "开启", cancelLabel: "取消",
+      })) return;
+      saveVoice({ liveConsent: true });
+    }
+    if (await hasTencent()) return tencentAsr;
+    return new Promise<OnlineEngine | undefined>((resolve) => {
+      setupResolve.current = resolve;
+      setCaptionSetupOpen(true);
+    });
+  };
+  const saveSpeech = (config: OnlineEngine, activate: boolean) => {
+    if (config.provider === "doubao-standard") {
+      if (activate) saveVoice({ provider: "doubao-standard" });
+      return;
+    }
+    const { scope, ...deviceConfig } = config;
+    saveVoice({ tencent: deviceConfig, ...(activate ? { provider: "tencent-flash" } : {}) });
+  };
+  const recording = useRecording(boot === null && !loadingFolder ? activeFolder : null, recFolder, mic, showToast,
+    chooseAutoTranscription, getCaptionConfig);
+  useEffect(() => {
+    if (!recording.active && captionSetupOpen) finishCaptionSetup();
+  }, [recording.active, captionSetupOpen]);
   const recordingPending = recording.phase !== "idle";
   const recordingActions = useRef(recording);
   recordingActions.current = recording;
@@ -2220,6 +2255,7 @@ export default function App() {
   }, [activeFolder, folders, setFolders, accountName, avatarDataUrl, nutstoreAccount, recordingPending, showToast]);
 
   const applySwitch = () => {
+    if (recordingPending) { showToast("请先完成当前录音，再切换账号"); return; }
     const target = switchPending;
     if (!target || target === activeFolder) return;
     const selected = folders[target] ?? (switchPicked?.path === target ? switchPicked : null);
@@ -2705,19 +2741,11 @@ export default function App() {
                 onReviewFreq={setReviewFreq}
                 shortcuts={shortcuts}
                 onShortcut={(id, combo) => setShortcuts({ ...shortcuts, [id]: combo })}
-                engineDefault={engineDefault}
-                onEngineDefault={setEngineDefault}
-                onlineAsr={activeAsr}
-                onOnlineAsr={asrProvider === "doubao-file-v2" ? setDoubaoAsr : setOnlineAsr}
-                autoTranscribe={autoTranscribe === "on"}
-                onAutoTranscribe={async (value) => {
-                  if (!value) { setAutoTranscribe("off"); return; }
-                  if (await confirm("开启后，停止录音时会先保存原录音，再把录音发送给豆包极速版。", {
-                    title: "停止后自动转写？", okLabel: "开启", cancelLabel: "取消",
-                  })) setAutoTranscribe("on");
-                }}
+                key={voiceScope ?? cardsKey}
                 asrProvider={asrProvider}
-                onAsrProvider={setAsrProvider}
+                tencentAsr={tencentAsr}
+                speechSetup={speechSetup}
+                onSaveSpeech={saveSpeech}
                 summary={summary}
                 onSummary={setSummary}
                 mic={mic}
@@ -2726,7 +2754,7 @@ export default function App() {
                 speaker={speaker}
                 onSpeaker={setSpeaker}
                 recFolder={recFolder}
-                onRecFolder={setRecFolder}
+                onRecFolder={(path) => saveVoice({ recFolder: path })}
                 showToast={showToast}
                 backupBusy={folderBusy}
                 onExport={(kind) => void runFolderOperation(async () => {
@@ -2751,7 +2779,8 @@ export default function App() {
                 microphones={microphones}
                 recording={recording}
                 recordingList={<RecordingList recording={recording} folder={activeFolder} sub={sub}
-                  asr={activeAsr} summary={summary} engine={engineDefault} notice={showToast} saveNote={saveRecordingNote} />}
+                  asr={activeAsr} tencent={tencentAsr} doubao={doubaoAsr} summary={summary} notice={showToast} saveNote={saveRecordingNote}
+                  onConnect={(provider) => { setSpeechSetup(provider); setSettingsOpen(true); }} />}
                 demoMemos={demoMemos && nutstoreAccount?.toLowerCase() === DEMO_SYNC_ACCOUNT}
                 localCards={(visibleTab === "memos" || visibleTab === "notes") &&
                   (sub !== "" || visibleTab !== "memos" || !demoMemos || nutstoreAccount?.toLowerCase() !== DEMO_SYNC_ACCOUNT || cards.some((card) => card.kind === "memos") || cardsFailed) ?
@@ -2798,6 +2827,14 @@ export default function App() {
         onAvatarFile(event.currentTarget.files?.[0]);
         event.currentTarget.value = "";
       }} />
+
+      {captionSetupOpen && recording.active && (
+        <Modal onClose={() => finishCaptionSetup()} className="caption-connection-dialog">
+          <SpeechConnection provider="tencent-flash" active={asrProvider} tencent={tencentAsr}
+            captionSetup cancel={() => finishCaptionSetup()}
+            saved={(config) => { saveSpeech(config, false); finishCaptionSetup(config); }} />
+        </Modal>
+      )}
 
       {dialog === "login" && (
         <Modal onClose={closeAccountDialog} className="account-dialog">

@@ -3,6 +3,8 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { DeviceOpt, OnlineEngine } from "./App";
 import { audioBase64, readRecordingAudio, recordingWav } from "./recordingAudio";
 
+import { startLiveCaptions, type Caption } from "./liveCaptions";
+
 export const DEFAULT_RECORDINGS = "数据文件夹 / recordings";
 
 export interface SavedRecording {
@@ -14,12 +16,15 @@ export interface SavedRecording {
   transcript?: string;
   transcriptModel?: string;
   transcriptSegments?: { text: string; startMs: number; speaker?: string }[];
+  liveCaptions?: Caption[];
+  hadLiveCaptions?: boolean;
   summary?: string;
   transcribeFailed: boolean;
+  transcriptionError?: string;
   deleted: boolean;
 }
 
-type Pending = { id: string; createdAt: number; duration: number; blob: Blob };
+type Pending = { id: string; createdAt: number; duration: number; blob: Blob; liveCaptions: Caption[]; usedCaptions: boolean };
 type Capture = { recorder: MediaRecorder; stream: MediaStream; chunks: Blob[]; createdAt: number; runningAt: number; elapsed: number };
 
 export function recordingDuration(milliseconds: number) {
@@ -28,7 +33,8 @@ export function recordingDuration(milliseconds: number) {
 }
 
 export function modelRequest(engine: OnlineEngine) {
-  return { apiUrl: engine.apiUrl.trim(), modelId: engine.modelId.trim(), provider: engine.provider };
+  return { apiUrl: engine.apiUrl.trim(), modelId: engine.modelId.trim(), provider: engine.provider,
+    appId: engine.appId?.trim(), secretId: engine.secretId?.trim(), scope: engine.scope };
 }
 
 export function audioError(error: unknown, fallback: string) {
@@ -69,8 +75,16 @@ function asBase64(blob: Blob) {
 }
 
 export function useRecording(folder: string | null, output: string, mic: string, notice: (message: string, milliseconds?: number) => void,
-  chooseAutoTranscription: () => Promise<OnlineEngine | undefined>) {
+  chooseAutoTranscription: () => Promise<OnlineEngine | undefined>,
+  getCaptionConfig: () => Promise<OnlineEngine | undefined>) {
   const capture = useRef<Capture | null>(null);
+  const [captionState, setCaptionState] = useState<"off" | "connecting" | "on">("off");
+  const [captionError, setCaptionError] = useState("");
+  const [captions, setCaptions] = useState<Caption[]>([]);
+  const [draftCaption, setDraftCaption] = useState("");
+  const finalCaptions = useRef<Caption[]>([]);
+  const usedCaptions = useRef(false);
+  const streaming = useRef<{ abort: AbortController; session?: Awaited<ReturnType<typeof startLiveCaptions>>; ending?: Promise<void> } | null>(null);
   const pending = useRef<Pending | null>(null);
   const busy = useRef(false);
   const alive = useRef(true);
@@ -78,6 +92,7 @@ export function useRecording(folder: string | null, output: string, mic: string,
   currentFolder.current = folder;
   const [phase, setPhase] = useState<"idle" | "recording" | "paused" | "saving" | "failed">("idle");
   const [elapsed, setElapsed] = useState(0);
+  const [recentlySaved, setRecentlySaved] = useState<string | null>(null);
   const [recordings, setRecordings] = useState<SavedRecording[]>([]);
   const [loadError, setLoadError] = useState("");
   const jobs = useRef(new Set<string>());
@@ -94,11 +109,14 @@ export function useRecording(folder: string | null, output: string, mic: string,
   };
   useEffect(() => {
     alive.current = true;
+    setRecentlySaved(null);
     setRecordings([]);
     setLoadError("");
     void reload();
     return () => {
       alive.current = false;
+      streaming.current?.abort.abort();
+      streaming.current = null;
       const current = capture.current;
       capture.current = null;
       if (current?.recorder.state !== "inactive") current?.recorder.stop();
@@ -120,9 +138,10 @@ export function useRecording(folder: string | null, output: string, mic: string,
     setTranscribing(new Set(jobs.current));
     try {
       let wav: string | undefined;
-      if (config.provider === "doubao-file-v2") {
+      if (config.provider === "tencent-flash" || config.provider === "doubao-standard") {
         const pcm = await recordingWav(await readRecordingAudio(folder, id), true);
-        if (pcm.byteLength > 96 * 1024 * 1024) throw new Error("录音转换后超过 96 MB");
+        const maxMb = config.provider === "tencent-flash" ? 100 : 512;
+        if (pcm.byteLength > maxMb * 1_000_000) throw new Error(`录音转换后超过 ${maxMb} MB`);
         wav = await audioBase64(pcm);
       }
       if (!alive.current || currentFolder.current !== folder) return false;
@@ -160,19 +179,20 @@ export function useRecording(folder: string | null, output: string, mic: string,
   const save = async () => {
     if (!pending.current || !folder || busy.current) return;
     busy.current = true;
-    const { blob, ...entry } = pending.current;
+    const { blob, usedCaptions, ...entry } = pending.current;
     setPhase("saving");
     try {
       const audio = await asBase64(blob);
       const saved = await invoke<SavedRecording>("save_recording", {
-        ...entry, audio, folder, output: output === DEFAULT_RECORDINGS ? null : output,
+        ...entry, audio, hadLiveCaptions: usedCaptions, folder, output: output === DEFAULT_RECORDINGS ? null : output,
       });
       if (!alive.current || currentFolder.current !== folder) return;
+      setRecentlySaved(saved.id);
       setRecordings((items) => [saved, ...items.filter((item) => item.id !== saved.id)]);
       pending.current = null;
       setPhase("idle");
       notice("录音已保存");
-      void afterSave(saved.id);
+      if (!saved.liveCaptions?.length) void afterSave(saved.id);
     } catch (error) {
       setPhase("failed");
       notice(audioError(error, "保存录音失败，请重试"));
@@ -213,6 +233,12 @@ export function useRecording(folder: string | null, output: string, mic: string,
       recorder.start(1000);
       capture.current = session;
       setElapsed(0);
+      setCaptionState("off");
+      setCaptionError("");
+      setCaptions([]);
+      setDraftCaption("");
+      finalCaptions.current = [];
+      usedCaptions.current = false;
       setPhase("recording");
       window.dispatchEvent(new Event("shimmer-microphones"));
     } catch (error) {
@@ -225,26 +251,83 @@ export function useRecording(folder: string | null, output: string, mic: string,
     } finally { busy.current = false; }
   };
 
+  const finishCaptions = async (discard = false) => {
+    const live = streaming.current;
+    if (!live) return;
+    try {
+      if (!discard && live.session) {
+        live.ending ??= live.session.finish();
+        await live.ending;
+      }
+    } finally {
+      live.abort.abort();
+      if (streaming.current === live) {
+        streaming.current = null;
+        setCaptionState("off");
+        setDraftCaption("");
+      }
+    }
+  };
+
+  const toggleCaptions = async () => {
+    const current = capture.current;
+    if (!current) return;
+    if (streaming.current) { await finishCaptions(); return; }
+    const live: { abort: AbortController; session?: Awaited<ReturnType<typeof startLiveCaptions>>; ending?: Promise<void> } = { abort: new AbortController() };
+    streaming.current = live;
+    setCaptionState("connecting");
+    setCaptionError("");
+    const fail = (message: string) => {
+      if (streaming.current !== live || live.abort.signal.aborted) return;
+      setCaptionError(message);
+      void finishCaptions(true);
+    };
+    try {
+      const config = await getCaptionConfig();
+      if (live.abort.signal.aborted) return;
+      if (!config) { void finishCaptions(true); return; }
+      live.session = await startLiveCaptions(config, current.stream,
+        () => capture.current === current && current.recorder.state === "recording",
+        () => current.elapsed + (current.recorder.state === "recording" ? Date.now() - current.runningAt : 0),
+        (line, final) => {
+          if (streaming.current !== live) return;
+          if (final && line.text) {
+            finalCaptions.current = [...finalCaptions.current, line];
+            setCaptions(finalCaptions.current);
+          }
+          setDraftCaption(final ? "" : line.text);
+        }, fail, live.abort.signal);
+      if (!live.abort.signal.aborted) {
+        usedCaptions.current = true;
+        setCaptionState("on");
+      }
+    } catch (error) { fail(audioError(error, "无法开启实时字幕，录音会继续")); }
+  };
+
   const end = (discard: boolean) => {
     const current = capture.current;
     if (!current) return;
     capture.current = null;
     const duration = current.elapsed + (current.recorder.state === "recording" ? Date.now() - current.runningAt : 0);
     setPhase("saving");
-    current.recorder.onstop = () => {
+    const captionsFinished = finishCaptions(discard);
+    current.recorder.onstop = async () => {
       current.stream.getTracks().forEach((track) => track.stop());
       if (discard) { setPhase("idle"); return; }
       const blob = new Blob(current.chunks, { type: "audio/webm" });
       if (!blob.size) { setPhase("idle"); notice("未采集到音频，请重新录音"); return; }
-      pending.current = { id: crypto.randomUUID(), createdAt: current.createdAt, duration, blob };
+      await captionsFinished;
+      pending.current = { id: crypto.randomUUID(), createdAt: current.createdAt, duration, blob,
+        liveCaptions: finalCaptions.current, usedCaptions: usedCaptions.current };
       void save();
     };
     current.recorder.stop();
   };
   return {
     active: phase === "recording" || phase === "paused", paused: phase === "paused",
-    time: recordingDuration(elapsed), toggle, end, phase, recordings, reload, loadError, saving: phase === "saving",
+    time: recordingDuration(elapsed), toggle, end, phase, recordings, recentlySaved, reload, loadError, saving: phase === "saving",
     retry: save, transcribe, transcribing,
+    captionState, captionError, captions, draftCaption, toggleCaptions,
     discard: () => { pending.current = null; setPhase("idle"); },
   };
 }

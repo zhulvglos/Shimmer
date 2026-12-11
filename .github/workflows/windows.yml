@@ -19,6 +19,10 @@ on:
         description: Run the desktop interaction checks without the independent notification delivery test
         type: boolean
         default: false
+      verify_pinned_desktop:
+        description: Verify pinned and unpinned behavior during consecutive Win+D presses
+        type: boolean
+        default: false
       verify_release_fixes:
         description: Check workspace geometry, playback, clipboard, floating resize and tray
         type: boolean
@@ -152,7 +156,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Could not download the Windows installer." }
           $msi = Get-ChildItem $env:RUNNER_TEMP/shimmer-msi -Filter *.msi -File -Recurse | Select-Object -First 1
           if (!$msi) { throw "No installer was found." }
-          if ($msi.Name -match '_0\.1\.(20|21|22|23|24)_') {
+          if ($msi.Name -match '_0\.1\.(20|21|22|23|24|25)_') {
             powershell -NoProfile -File ./scripts/verify-installer-choice.ps1 -Msi $msi.FullName
             if ($LASTEXITCODE -ne 0) { throw "Offline model installer option failed verification." }
           }
@@ -162,6 +166,7 @@ jobs:
         shell: powershell
         env:
           SHIMMER_VERIFY_INTERACTIONS_ONLY: ${{ inputs.verify_interactions_only && '1' || '0' }}
+          SHIMMER_VERIFY_PINNED_DESKTOP: ${{ inputs.verify_pinned_desktop && '1' || '0' }}
           SHIMMER_VERIFY_RELEASE_FIXES: ${{ inputs.verify_release_fixes && '1' || '0' }}
           SHIMMER_VERIFY_TRANSITIONS_ONLY: ${{ inputs.verify_transitions_only && '1' || '0' }}
         run: ./scripts/verify-windows-uia.ps1

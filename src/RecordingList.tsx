@@ -105,6 +105,9 @@ function RecordingCard({ item, open, toggle, folder, busy, progress, error, act,
   act: (command: string, params?: Record<string, unknown>) => Promise<boolean>;
   exportNote: () => void; asr: OnlineEngine; summary: OnlineEngine; onError: (message: string) => void;
 }) {
+  const [showEngines, setShowEngines] = useState(false);
+  const hasCaptions = Boolean(item.liveCaptions?.length);
+  const hasWords = Boolean(item.transcript) || hasCaptions;
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState(recordingTitle(item));
   const [swiped, setSwiped] = useState(false);
@@ -116,7 +119,7 @@ function RecordingCard({ item, open, toggle, folder, busy, progress, error, act,
 
   useEffect(() => {
     if (open) { setOffset(null); setSwiped(false); }
-    else setEditing(false);
+    else { setShowEngines(false); setEditing(false); }
   }, [open]);
 
   const finish = (event: PointerEvent<HTMLElement>, cancelled: boolean) => {
@@ -136,8 +139,8 @@ function RecordingCard({ item, open, toggle, folder, busy, progress, error, act,
     if (await act("rename_recording", { title: next })) setEditing(false);
   };
 
-  const transcribe = () =>
-    void act("transcribe_recording", { config: modelRequest(asr), confirmAgain: Boolean(item.transcript) });
+  const transcribe = (provider = asr.provider) =>
+    void act("transcribe_recording", { provider, confirmAgain: hasWords });
 
   return <div className="card-swipe recording-swipe">
     {!item.deleted && !open && (swiped || (offset ?? 0) < 0) && <button type="button" className="card-swipe-delete" disabled={busy}
@@ -181,8 +184,8 @@ function RecordingCard({ item, open, toggle, folder, busy, progress, error, act,
                 title={open && !item.deleted ? "双击修改标题" : undefined}>{previousTitle}</strong>}
           <small>{recordingDate.format(item.createdAt)} · 时长 {recordingDuration(item.duration)}</small>
         </div>
-        <span className={`recording-badge${!item.transcript && !item.transcribeFailed ? " muted" : ""}`}>
-          {progress ? "处理中" : item.transcript ? "已转写" : item.transcribeFailed ? "转写失败" : "未转写"}
+        <span className={`recording-badge${!hasWords && !item.transcribeFailed ? " muted" : ""}`}>
+          {progress ? "转写中…" : hasWords ? "已转写" : item.transcribeFailed ? "转写失败" : "未转写"}
         </span>
         {!editing && <button type="button" className={`recording-toggle${open ? " recording-toggle-open" : ""}`}
           aria-label={`${open ? "收起" : "展开"} ${previousTitle}`} aria-expanded={open}
@@ -195,53 +198,80 @@ function RecordingCard({ item, open, toggle, folder, busy, progress, error, act,
       {open && <div className="recording-entry-detail">
         {item.deleted ? <button type="button" className="btn-ghost" disabled={busy} onClick={() => void act("move_recording_to_trash", { restore: true })}>恢复</button> : <>
           <RecordingPlayback item={item} player={player} folder={folder} onError={onError} />
-          <h3 className="recording-text-label">转写文字 {item.transcriptModel && <span>{item.transcriptModel}</span>}</h3>
-          {item.transcript ? <>
+          {hasWords ? <>
+            <h3 className="recording-text-label">{item.transcript ? "转写文字" : "字幕文字"} <span>
+              {item.transcript ? item.transcriptModel : "腾讯云实时字幕"}
+            </span></h3>
             <div className="recording-transcript">
-              {item.transcriptSegments?.length ? item.transcriptSegments.map((segment, index) =>
-                <p key={index}><button type="button" onClick={() => void player.current?.(segment.startMs / 1000)}>{recordingDuration(segment.startMs)}</button>
-                  {segment.speaker && <strong>说话人 {segment.speaker}：</strong>}{segment.text}</p>)
+              {(item.transcript ? item.transcriptSegments : item.liveCaptions)?.length
+                ? (item.transcript ? item.transcriptSegments : item.liveCaptions)?.map((line, index) =>
+                  <p key={index}><button type="button" onClick={() => void player.current?.(line.startMs / 1000)}>{recordingDuration(line.startMs)}</button>
+                    {"speaker" in line && line.speaker != null && <strong>说话人 {String(line.speaker)}：</strong>}{line.text}</p>)
                 : <p className="recording-text">{item.transcript}</p>}
             </div>
             <div className="recording-actions">
-              <button type="button" disabled={busy} onClick={transcribe}>重新转写</button>
+              {!item.transcript && <button className="recording-primary" type="button" disabled={busy} onClick={() => transcribe()}>转写整段录音</button>}
+              <button type="button" disabled={busy} aria-expanded={showEngines} onClick={() => setShowEngines((value) => !value)}>
+                {showEngines ? "收起重转" : "重新转写"}
+              </button>
               <button type="button" onClick={exportNote}>保存为笔记</button>
               <button type="button" disabled={busy} onClick={() => void act("summarize_recording", { config: modelRequest(summary) })}>
                 {item.summary ? "重新生成纪要" : "生成纪要"}
               </button>
             </div>
-          </> : <div className="recording-transcript recording-transcript-empty">
-            <p>{item.transcribeFailed ? "转写失败，原录音仍可播放。" : "只留了音频，还没转写。"}</p>
-            <div className="recording-actions"><button className="recording-primary" type="button" disabled={busy}
-              onClick={transcribe}>{item.transcribeFailed ? "重试转写" : "开始转写"}</button></div>
+          </> : <>
+            <h3 className="recording-text-label">转写文字</h3>
+            <div className="recording-transcript recording-transcript-empty">
+              {progress ? <p>正在处理原录音，等待识别结果。</p> : <>
+                <p>{item.transcribeFailed ? "转写失败，原录音仍可播放。" : "只留了音频，还没转写。"}</p>
+                <div className="recording-actions">
+                  <button className="recording-primary" type="button" disabled={busy}
+                    onClick={() => transcribe()}>{item.transcribeFailed ? "重试" : "开始转写"}</button>
+                  {item.transcribeFailed && <button type="button" disabled={busy} aria-expanded={showEngines}
+                    onClick={() => setShowEngines((value) => !value)}>{showEngines ? "收起" : "换引擎转写"}</button>}
+                </div>
+              </>}
+            </div>
+          </>}
+          {showEngines && <div className="recording-engine-options" aria-label="换引擎转写">
+            <button type="button" disabled={busy} onClick={() => transcribe("tencent-flash")}>腾讯云极速版</button>
+            <button type="button" disabled={busy} onClick={() => transcribe("doubao-standard")}>豆包录音文件识别 2.0 标准版</button>
+            <button type="button" disabled>本地模型 <small>待接入</small></button>
           </div>}
           {item.summary && <><h3 className="recording-text-label">纪要</h3><p className="recording-transcript recording-text">{item.summary}</p></>}
         </>}
         {progress && <p role="status" className="engine-note">{progress}</p>}
-        {error && <p role="alert" className="recording-error">{error}</p>}
+        {(error || item.transcriptionError) && <p role="alert" className="recording-error">{error || item.transcriptionError}</p>}
       </div>}
     </article>
   </div>;
 }
 
-export function RecordingList({ recording, folder, sub, asr, summary, engine, notice, saveNote }: {
+export function RecordingList({ recording, folder, sub, asr, tencent, doubao, summary, onConnect, notice, saveNote }: {
   recording: ReturnType<typeof useRecording>;
   folder: string | null;
   sub: string;
   asr: OnlineEngine;
+  tencent: OnlineEngine;
+  doubao: OnlineEngine;
   summary: OnlineEngine;
-  engine: "local" | "online";
+  onConnect: (provider: "tencent-flash" | "doubao-standard") => void;
   notice: (message: string) => void;
   saveNote: (title: string, text: string) => void;
 }) {
-  const doubao = asr.provider === "doubao-file-v2";
   const [busy, setBusy] = useState<string | null>(null);
   const busyRef = useRef(false);
   const [progress, setProgress] = useState("");
   const [error, setError] = useState<{ id: string; message: string } | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
-  const entries = recording.recordings.filter((item) => sub === "recycle" ? item.deleted : !item.deleted &&
-    (sub === "transcribed" ? !!item.transcript : sub === "untranscribed" ? !item.transcript : true));
+  useEffect(() => {
+    if (recording.recentlySaved) setSelected(recording.recentlySaved);
+  }, [recording.recentlySaved]);
+  const entries = recording.recordings.filter((item) => {
+    const hasWords = Boolean(item.transcript || item.liveCaptions?.length);
+    return sub === "recycle" ? item.deleted : !item.deleted &&
+      (sub === "transcribed" ? hasWords : sub === "untranscribed" ? !hasWords : true);
+  });
 
   const act = async (id: string, command: string, params: Record<string, unknown> = {}) => {
     if (!folder || busyRef.current) return false;
@@ -250,13 +280,27 @@ export function RecordingList({ recording, folder, sub, asr, summary, engine, no
     setError(null);
     try {
       if (command === "transcribe_recording") {
-        if (engine !== "online") throw new Error("请在设置中将在线语音识别设为默认引擎");
-        const message = doubao ? "闪念会将当前录音直接发送给豆包极速版进行转写。继续吗？"
+        const chosen = params.provider === "tencent-flash" ? tencent : params.provider === "doubao-standard" ? doubao : asr;
+        if (chosen.provider === "tencent-flash" && (!chosen.appId || !chosen.secretId ||
+          !await invoke<boolean>("has_model_key", { engine: "asr-tencent", scope: chosen.scope }))) {
+          onConnect("tencent-flash");
+          return false;
+        }
+        if (chosen.provider === "doubao-standard") {
+          const state = await invoke<{ settings: unknown; uploadEnabled: boolean }>("read_recording_storage", { scope: chosen.scope });
+          if (!state.uploadEnabled || !state.settings ||
+            !await invoke<boolean>("has_model_key", { engine: "asr-doubao", scope: chosen.scope })) {
+            onConnect("doubao-standard");
+            return false;
+          }
+        }
+        const message = chosen.provider === "doubao-standard"
+          ? "闪念会把当前录音上传到你配置的私有暂存桶，再交给豆包进行转写。继续吗？"
           : "此次转写会把这份原录音上传到你配置的语音识别服务。继续吗？";
         if (!await confirm(message, {
           title: params.confirmAgain ? "重新转写？" : "在线转写", okLabel: "开始转写", cancelLabel: "取消",
         })) return false;
-        return await recording.transcribe(id, asr);
+        return await recording.transcribe(id, chosen);
       } else if (command === "summarize_recording") {
         setProgress("正在生成纪要…");
       }
@@ -289,6 +333,9 @@ export function RecordingList({ recording, folder, sub, asr, summary, engine, no
       progress={recording.transcribing.has(item.id) ? "正在发送录音，等待转写结果…" : busy === item.id ? progress : ""}
       error={error?.id === item.id ? error.message : ""} asr={asr} summary={summary}
       act={(command, params) => act(item.id, command, params)} onError={(message) => setError(message ? { id: item.id, message } : null)}
-      exportNote={() => item.transcript && saveNote(recordingTitle(item), item.transcript)} />)}
+      exportNote={() => {
+        const words = item.transcript || item.liveCaptions?.map((line) => line.text).join("\n");
+        if (words) saveNote(recordingTitle(item), words);
+      }} />)}
   </section>;
 }

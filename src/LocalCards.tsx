@@ -140,7 +140,7 @@ function CardRow({ scope, card, kind, open, onToggle, save, pin, unpin, float, f
     const body = noteText(saved.body).trim();
     if (!saved.title.trim() && body.length < 10) return;
     void invoke<string[]>("suggest_tags", {
-      config: modelRequest(aiEngine), title: saved.title, body: body.slice(0, 4000),
+      config: modelRequest(aiEngine), title: saved.title, noteBody: body.slice(0, 4000),
       existingTags: existingTags ?? [], currentTags: saved.tags,
     }).then((tags) => setTagSuggestions(tags.filter((tag) => !working.current.tags.includes(tag)).slice(0, 5)))
       .catch(() => setTagSuggestions([]));

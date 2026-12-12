@@ -382,7 +382,7 @@ pub async fn suggest_tags(
     window: tauri::WebviewWindow,
     config: ModelConfig,
     title: String,
-    body: String,
+    note_body: String,
     existing_tags: Vec<String>,
     current_tags: Vec<String>,
 ) -> Result<Vec<String>> {
@@ -391,7 +391,7 @@ pub async fn suggest_tags(
     let url = endpoint(&config, "summary")?;
     let prompt = format!(
         "给下面这篇笔记推荐 3 到 5 个标签。优先从已有标签里选相类似话题的，没有合适的才造新标签。         不要推荐这篇已有的标签。标签要短（2 到 6 个字）。只输出 JSON 数组，如 [\"产品\",\"生活\"]，不要其他文字。\n         已有标签：{}\n这篇已有标签：{}\n标题：{}\n正文：{}",
-        existing_tags.join("、"), current_tags.join("、"), title.trim(), body.trim()
+        existing_tags.join("、"), current_tags.join("、"), title.trim(), note_body.trim()
     );
     let result = body(client(60)?.post(url).bearer_auth(key).json(&json!({
         "model": config.model_id.trim(),

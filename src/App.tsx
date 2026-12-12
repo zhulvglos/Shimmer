@@ -16,6 +16,7 @@ import { RecordingList } from "./RecordingList";
 import { SpeechConnection } from "./RecordingStorage";
 import { WorkspaceFrame } from "./WorkspaceFrame";
 import { useMicrophones, useRecording, DEFAULT_RECORDINGS } from "./recordings";
+import { useCaptionOverlay } from "./CaptionOverlay";
 import { beginWindowDrag, isMovingWindow, revealDockedWindow, setWorkspaceVisible } from "./DesktopDock";
 import { BrowserCardWindows, useCardWindows } from "./CardWindows";
 import { cardTitle, cardStorageKey, changeCard, removeTrashedCards, readLegacyCards, useLocalCards, type LocalCard } from "./cardStore";
@@ -725,7 +726,8 @@ function SearchBar({
     if (!terms.every((term) => haystack.includes(term))) return [];
     const index = normalize(body).indexOf(terms[0]);
     const from = Math.max(0, index - 16);
-    const preview = index < 0 && terms.some((term) => normalize(tags).includes(term)) ? tags :
+    const tagHit = card.tags.find((tag) => terms.some((term) => normalize(tag).includes(term)));
+    const preview = index < 0 && tagHit ? `标签命中：${tagHit}` :
       `${from ? "…" : ""}${body.replace(/\s+/g, " ").slice(from, from + 100)}`;
     return [{ card, title, preview }];
   }) : [];
@@ -1359,6 +1361,27 @@ export interface OnlineEngine {
   appId?: string;
   secretId?: string;
   scope?: string;
+  credential?: string;
+}
+
+/* AI 引擎可保存多套在线大模型配置，切换时各自的密钥互不覆盖。 */
+export interface AiProfile {
+  id: string;
+  name: string;
+  apiUrl: string;
+  modelId: string;
+  credential: string;
+}
+export interface AiProfilesState { profiles: AiProfile[]; activeId: string }
+export const AI_SLOTS: AiProfile[] = [
+  { id: "doubao", name: "火山豆包", apiUrl: "https://ark.cn-beijing.volces.com/api/v3", modelId: "doubao-seed-2-1-lite-260915", credential: "summary" },
+  { id: "hunyuan", name: "腾讯混元", apiUrl: "https://tokenhub.tencentmaas.com/v1", modelId: "hy4-flash", credential: "summary-hunyuan" },
+  { id: "custom", name: "自定义模型", apiUrl: "", modelId: "", credential: "summary-custom" },
+];
+export function aiProfileName(apiUrl: string): string {
+  if (apiUrl.includes("volces.com")) return "火山豆包";
+  if (apiUrl.includes("tencentmaas.com") || apiUrl.includes("hunyuan")) return "腾讯混元";
+  return "自定义模型";
 }
 
 export const DOUBAO_ASR_DEFAULTS: OnlineEngine = {
@@ -1941,17 +1964,26 @@ export default function App() {
   const tencentAsr: OnlineEngine = { ...TENCENT_ASR_DEFAULTS, ...voice?.tencent, scope: voiceScope };
   const doubaoAsr = { ...DOUBAO_ASR_DEFAULTS, scope: voiceScope };
   const activeAsr = asrProvider === "doubao-standard" ? doubaoAsr : tencentAsr;
-  const [summary, setSummary] = useStored<OnlineEngine>("shimmer.summary", {
-    apiUrl: "",
-    modelId: "doubao-seed-1.6",
-  });
+  const [aiState, setAiState] = useStored<AiProfilesState>("shimmer.aiProfiles", (() => {
+    const previous = readStored<OnlineEngine | null>("shimmer.summary", null);
+    const profiles = AI_SLOTS.map((slot) => ({ ...slot }));
+    if (previous?.apiUrl) {
+      const slot = profiles.find((item) => item.name === aiProfileName(previous.apiUrl)) ?? profiles[2];
+      slot.apiUrl = previous.apiUrl;
+      slot.modelId = previous.modelId;
+      return { profiles, activeId: slot.id };
+    }
+    return { profiles, activeId: "doubao" };
+  })());
+  const activeAi = aiState.profiles.find((profile) => profile.id === aiState.activeId) ?? aiState.profiles[0];
+  const summary: OnlineEngine = { apiUrl: activeAi.apiUrl, modelId: activeAi.modelId, credential: activeAi.credential };
   useEffect(() => {
     if (!isTauri()) return;
     const previous = readStored<OnlineEngine & { apiKey?: string } | null>("shimmer.summary", null);
     if (!previous?.apiKey) return;
     void invoke("has_model_key", { engine: "summary" }).then((hasKey) => hasKey ? undefined :
       invoke("set_model_key", { engine: "summary", secret: previous.apiKey }))
-      .then(() => setSummary({ apiUrl: previous.apiUrl, modelId: previous.modelId }))
+      .then(() => undefined)
       .catch(() => showToast("原密钥无法迁入 Windows 凭据，请在设置中重新保存"));
   }, []);
   const [mic, setMic] = useStored("shimmer.mic", "mic-array");
@@ -2014,6 +2046,7 @@ export default function App() {
   useEffect(() => {
     if (!recording.active && captionSetupOpen) finishCaptionSetup();
   }, [recording.active, captionSetupOpen]);
+  useCaptionOverlay(recording);
   const recordingPending = recording.phase !== "idle";
   const recordingActions = useRef(recording);
   recordingActions.current = recording;
@@ -2758,8 +2791,8 @@ export default function App() {
                 recordingFolder={activeFolder}
                 testRecordings={recording.recordings}
                 onSaveSpeech={saveSpeech}
-                summary={summary}
-                onSummary={setSummary}
+                aiState={aiState}
+                onAiState={setAiState}
                 mic={mic}
                 onMic={setMic}
                 microphones={microphones}
@@ -2796,7 +2829,7 @@ export default function App() {
                 demoMemos={demoMemos && nutstoreAccount?.toLowerCase() === DEMO_SYNC_ACCOUNT}
                 localCards={(visibleTab === "memos" || visibleTab === "notes") &&
                   (sub !== "" || visibleTab !== "memos" || !demoMemos || nutstoreAccount?.toLowerCase() !== DEMO_SYNC_ACCOUNT || cards.some((card) => card.kind === "memos") || cardsFailed) ?
-                  <CardsPane scope={cardsKey} kind={visibleTab} sub={sub} cards={cards} failed={cardsFailed} selected={selectedCard}
+                  <CardsPane scope={cardsKey} kind={visibleTab} sub={sub} cards={cards} failed={cardsFailed} selected={selectedCard} aiEngine={summary}
                     select={setSelectedCard} close={() => { setSelectedCard(null); if (sub === "new") onSub("new"); }}
                     save={saveCard} togglePin={toggleCardPin} toggleFloat={toggleFloat} floats={floats} clearTrash={(ids) => {
                       try { removeTrashedCards(cardsKey, visibleTab, ids); return true; }

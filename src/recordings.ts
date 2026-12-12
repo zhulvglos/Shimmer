@@ -35,7 +35,7 @@ export function recordingDuration(milliseconds: number) {
 
 export function modelRequest(engine: OnlineEngine) {
   return { apiUrl: engine.apiUrl.trim(), modelId: engine.modelId.trim(), provider: engine.provider,
-    appId: engine.appId?.trim(), secretId: engine.secretId?.trim(), scope: engine.scope };
+    appId: engine.appId?.trim(), secretId: engine.secretId?.trim(), scope: engine.scope, credential: engine.credential };
 }
 
 export function audioError(error: unknown, fallback: string) {

@@ -11,7 +11,7 @@ import {
   comboOf,
   deviceLabel,
 } from "./App";
-import type { DeviceOpt, OnlineEngine } from "./App";
+import type { AiProfile, AiProfilesState, DeviceOpt, OnlineEngine } from "./App";
 import { DOUBAO_ASR_DEFAULTS } from "./App";
 import { SpeechConnection, speechName } from "./RecordingStorage";
 import { invoke } from "@tauri-apps/api/core";
@@ -120,8 +120,8 @@ export function SettingsPage({
   recordingFolder,
   testRecordings,
   onSaveSpeech,
-  summary,
-  onSummary,
+  aiState,
+  onAiState,
   mic,
   onMic,
   microphones,
@@ -149,8 +149,8 @@ export function SettingsPage({
   recordingFolder: string | null;
   testRecordings: SavedRecording[];
   onSaveSpeech: (config: OnlineEngine, activate: boolean) => void;
-  summary: OnlineEngine;
-  onSummary: (v: OnlineEngine) => void;
+  aiState: AiProfilesState;
+  onAiState: (v: AiProfilesState) => void;
   mic: string;
   onMic: (v: string) => void;
   microphones: DeviceOpt[];
@@ -166,6 +166,11 @@ export function SettingsPage({
 }) {
   const [expanded, setExpanded] = useState<string[]>(() => speechSetup ? ["transcription"] : []);
   const [draftProvider, setDraftProvider] = useState(speechSetup ?? asrProvider);
+  const activeAi = aiState.profiles.find((profile) => profile.id === aiState.activeId) ?? aiState.profiles[0];
+  const updateAiProfile = (changes: Partial<AiProfile>) => onAiState({
+    ...aiState,
+    profiles: aiState.profiles.map((profile) => profile.id === activeAi.id ? { ...profile, ...changes } : profile),
+  });
   useEffect(() => {
     if (speechSetup) {
       setDraftProvider(speechSetup);
@@ -481,41 +486,55 @@ export function SettingsPage({
           </div>
         </SetRow>
 
-        <SetRow
-          icon="settings-summary"
-          title="摘要引擎"
-          sub="在线大模型生成摘要"
-          value={summary.modelId}
-          panel="summary" expanded={expanded.includes("summary")}
-          onToggle={() => toggle("summary")}
-        >
-          <div className="engine-card selected">
-            <div className="engine-head">
-              <span className="engine-title">在线大模型</span>
-              <span className="engine-badge">当前模型：{summary.modelId}</span>
-            </div>
-            <p className="engine-note">只用在线，不接本地。</p>
-            <label className="engine-field">
-              <span>API 地址</span>
-              <input
-                type="text"
-                placeholder="在此填入接口地址"
-                value={summary.apiUrl}
-                onChange={(e) => onSummary({ ...summary, apiUrl: e.target.value })}
-              />
-            </label>
-            <label className="engine-field">
-              <span>模型 ID</span>
-              <input
-                type="text"
-                value={summary.modelId}
-                onChange={(e) => onSummary({ ...summary, modelId: e.target.value })}
-              />
-            </label>
-            <ModelConnection engine="summary" config={summary} />
-            <p className="engine-note">测试使用内置文字。生成实际摘要时会向你配置的模型发送转写正文。</p>
+        <div className="set-row-wrap" data-panel="summary">
+          <div className="set-row ai-engine-row">
+            <button type="button" className="ai-engine-toggle" aria-expanded={expanded.includes("summary")}
+              onClick={() => toggle("summary")}>
+              <span className="set-icon"><FigIcon name="settings-summary" /></span>
+              <span className="set-texts">
+                <span className="set-title">AI 引擎</span>
+                <span className="set-sub">在线大模型 · 纪要 / 摘要</span>
+              </span>
+            </button>
+            <select className="device-select ai-engine-select" aria-label="选择 AI 模型" value={activeAi.id}
+              onChange={(e) => onAiState({ ...aiState, activeId: e.target.value })}>
+              {aiState.profiles.map((profile) => (
+                <option key={profile.id} value={profile.id}>{profile.name}</option>
+              ))}
+            </select>
+            <button type="button" className="ai-engine-chevron" aria-label="展开 AI 引擎配置"
+              aria-expanded={expanded.includes("summary")} onClick={() => toggle("summary")}>
+              <span className={`set-chevron${expanded.includes("summary") ? " open" : ""}`}><Chevron dir="right" /></span>
+            </button>
           </div>
-        </SetRow>
+          {expanded.includes("summary") && <div className="set-detail">
+            <div className="engine-card selected">
+              <div className="engine-head">
+                <span className="engine-title">{activeAi.name}</span>
+                <span className="engine-badge">当前使用</span>
+              </div>
+              <p className="engine-note">每个模型单独保存自己的 API Key，切换不覆盖。只用在线，不接本地。</p>
+              <label className="engine-field">
+                <span>名称</span>
+                <input type="text" value={activeAi.name}
+                  onChange={(e) => updateAiProfile({ name: e.target.value })} />
+              </label>
+              <label className="engine-field">
+                <span>API 地址</span>
+                <input type="text" placeholder="在此填入接口地址" value={activeAi.apiUrl}
+                  onChange={(e) => updateAiProfile({ apiUrl: e.target.value })} />
+              </label>
+              <label className="engine-field">
+                <span>模型 ID</span>
+                <input type="text" value={activeAi.modelId}
+                  onChange={(e) => updateAiProfile({ modelId: e.target.value })} />
+              </label>
+              <ModelConnection key={activeAi.id} engine="summary"
+                config={{ apiUrl: activeAi.apiUrl, modelId: activeAi.modelId, credential: activeAi.credential }} />
+              <p className="engine-note">测试使用内置文字。生成纪要、摘要或推荐标签时会向当前模型发送正文。</p>
+            </div>
+          </div>}
+        </div>
 
         <div className="set-row-wrap">
           <div className="set-row">

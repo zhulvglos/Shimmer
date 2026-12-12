@@ -4,9 +4,10 @@ import type { OnlineEngine } from "./App";
 import { audioError, modelRequest } from "./recordings";
 
 export function ModelConnection({ engine, config }: { engine: "asr" | "summary"; config: OnlineEngine }) {
+  const profileCredential = engine === "summary" ? config.credential : undefined;
   const tencent = engine === "asr" && config.provider === "tencent-flash";
   const doubao = engine === "asr" && config.provider === "doubao-standard";
-  const credential = tencent ? "asr-tencent" : doubao ? "asr-doubao" : engine;
+  const credential = tencent ? "asr-tencent" : doubao ? "asr-doubao" : profileCredential ?? engine;
   const [key, setKey] = useState("");
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -32,7 +33,7 @@ export function ModelConnection({ engine, config }: { engine: "asr" | "summary";
         setMessage("请先填写腾讯云 AppID 和 SecretId。");
         return;
       }
-      const result = await invoke<string>("test_model_connection", { engine, config: modelRequest(config) });
+      const result = await invoke<string>("test_model_connection", { engine: engine === "summary" ? credential : engine, config: modelRequest(config) });
       setMessage(`连接成功 · ${result}`);
     } catch (error) { setMessage(audioError(error, "操作失败，请在 Windows 版检查模型设置")); }
     finally { setBusy(false); }

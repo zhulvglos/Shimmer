@@ -16,6 +16,7 @@ pub struct ModelConfig {
     app_id: Option<String>,
     secret_id: Option<String>,
     scope: Option<String>,
+    credential: Option<String>,
 }
 
 fn purpose(engine: &str) -> Result<&str> {
@@ -25,6 +26,8 @@ fn purpose(engine: &str) -> Result<&str> {
         "asr-tencent" => Ok("asr-tencent"),
         "asr-storage" => Ok("asr-storage"),
         "summary" => Ok("summary"),
+        "summary-hunyuan" => Ok("summary-hunyuan"),
+        "summary-custom" => Ok("summary-custom"),
         _ => Err("未知模型用途".into()),
     }
 }
@@ -331,6 +334,8 @@ pub async fn test_model_connection(window: tauri::WebviewWindow, engine: String,
     match engine.as_str() {
         "asr" => transcribe(&config, &key, include_bytes!("../audio/connection-test.wav").to_vec(), true).await,
         "summary" => summarize(&config, &key, "测试录音内容。今天已完成项目计划，明天下午两点确认交付日期。", true).await,
+        other if other.starts_with("summary-") =>
+            summarize(&config, &key, "测试录音内容。今天已完成项目计划，明天下午两点确认交付日期。", true).await,
         _ => Err("未知模型用途".into()),
     }
 }
@@ -366,10 +371,41 @@ pub async fn transcribe_recording(window: tauri::WebviewWindow, folder: String, 
 #[tauri::command]
 pub async fn summarize_recording(window: tauri::WebviewWindow, folder: String, id: String, config: ModelConfig) -> Result<Recording> {
     check_main(&window)?;
-    let key = model_key("summary", None)?;
+    let key = model_key(config.credential.as_deref().unwrap_or("summary"), None)?;
     let transcript = recordings::transcript(&folder, &id).await?;
     let summary = summarize(&config, &key, &transcript, false).await?;
     recordings::update(folder, id, "summary", Some(summary)).await
+}
+
+#[tauri::command]
+pub async fn suggest_tags(
+    window: tauri::WebviewWindow,
+    config: ModelConfig,
+    title: String,
+    body: String,
+    existing_tags: Vec<String>,
+    current_tags: Vec<String>,
+) -> Result<Vec<String>> {
+    check_main(&window)?;
+    let key = model_key(config.credential.as_deref().unwrap_or("summary"), None)?;
+    let url = endpoint(&config, "summary")?;
+    let prompt = format!(
+        "给下面这篇笔记推荐 3 到 5 个标签。优先从已有标签里选相类似话题的，没有合适的才造新标签。         不要推荐这篇已有的标签。标签要短（2 到 6 个字）。只输出 JSON 数组，如 [\"产品\",\"生活\"]，不要其他文字。\n         已有标签：{}\n这篇已有标签：{}\n标题：{}\n正文：{}",
+        existing_tags.join("、"), current_tags.join("、"), title.trim(), body.trim()
+    );
+    let result = body(client(60)?.post(url).bearer_auth(key).json(&json!({
+        "model": config.model_id.trim(),
+        "messages": [{ "role": "user", "content": prompt }]
+    })).send().await.map_err(network_error)?).await?;
+    let text = text_at(&result, "/choices/0/message/content")?;
+    let start = text.find('[').ok_or("模型没有返回标签")?;
+    let end = text.rfind(']').ok_or("模型没有返回标签")?;
+    let tags: Vec<String> = serde_json::from_str(&text[start..=end]).map_err(|_| "模型返回的标签格式不对")?;
+    Ok(tags.into_iter()
+        .map(|tag| tag.trim().trim_start_matches('#').trim().to_owned())
+        .filter(|tag| !tag.is_empty() && tag.chars().count() <= 12 && !current_tags.contains(tag))
+        .take(5)
+        .collect())
 }
 
 #[tauri::command]

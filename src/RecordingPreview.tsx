@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { useRecording } from "./recordings";
 
 type Device = { id: string; label: string; virtual?: boolean };
@@ -32,7 +33,7 @@ export function RecordingPreview({ recording, mic, devices, onMic, icon, compact
     <button type="button" className="rec-stop" onClick={() => onEnd(false)}><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" /></svg>停止</button>
     <button type="button" className="rec-cancel" onClick={() => setCancelTime(time)}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>取消</button>
   </div>;
-  const confirmation = cancelTime !== null && <div className="modal-overlay rec-discard-overlay" onClick={() => setCancelTime(null)}
+  const confirmation = cancelTime !== null && createPortal(<div className="modal-overlay rec-discard-overlay" onClick={() => setCancelTime(null)}
     onKeyDown={(event) => { if (event.key === "Escape") setCancelTime(null); }}>
     <div className="modal-box rec-discard" role="alertdialog" aria-modal="true" aria-labelledby="rec-discard-title" onClick={(event) => event.stopPropagation()}>
       <div className="confirm-title" id="rec-discard-title">取消录音？</div>
@@ -42,7 +43,7 @@ export function RecordingPreview({ recording, mic, devices, onMic, icon, compact
         <button className="btn-danger" type="button" onClick={() => { setCancelTime(null); onEnd(true); }}>丢弃</button>
       </div>
     </div>
-  </div>;
+  </div>, document.querySelector(".app-shell") ?? document.body);
   const status = <div className="rec-status" role="status"><i />{compact && <strong>{time}</strong>}{paused ? "已暂停" : "录音中"}</div>;
   if (compact) return <div className={`rec-compact${paused ? " paused" : ""}`}>{status}{actions}{confirmation}</div>;
   const label = (device: Device) => device.virtual ? `${device.label}（虚拟）` : device.label;

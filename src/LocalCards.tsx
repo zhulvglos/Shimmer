@@ -2,7 +2,8 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { save as chooseSaveFile } from "@tauri-apps/plugin-dialog";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { ReminderCalendar } from "./ReminderCalendar";
-import { Chevron, FigIcon } from "./App";
+import { Chevron, FigIcon, type OnlineEngine } from "./App";
+import { modelRequest } from "./recordings";
 import { cardTitle, type CardKind, type LocalCard, type MemoLine } from "./cardStore";
 
 const NoteBody = lazy(() => import("./NoteBody"));
@@ -116,11 +117,12 @@ function CardExportDialog({ cards, noun, close }: { cards: LocalCard[]; noun: st
   </div>;
 }
 
-function CardRow({ scope, card, kind, open, onToggle, save, pin, unpin, float, floats, pinnedIds, remove, restore, setTag, trashSelection, fresh = false }: {
+function CardRow({ scope, card, kind, open, onToggle, save, pin, unpin, float, floats, pinnedIds, remove, restore, setTag, trashSelection, fresh = false, aiEngine, existingTags }: {
   scope: string; card?: LocalCard; kind: CardKind; open: boolean; onToggle: () => void; save: SaveCard;
   pin: (id: string) => void; unpin: (id: string) => void; float: (id: string) => void;
   floats: string[]; pinnedIds: Set<string>; remove?: () => void; restore?: () => void; setTag: (tag: string) => void; fresh?: boolean;
   trashSelection?: { checked: boolean; toggle: () => void };
+  aiEngine?: OnlineEngine; existingTags?: string[];
 }) {
   const draftKey = JSON.stringify([scope, card?.id ?? "new"]);
   const [draft, setDraft] = useState<LocalCard>(() => noteDrafts.get(draftKey) ?? card ?? {
@@ -132,6 +134,17 @@ function CardRow({ scope, card, kind, open, onToggle, save, pin, unpin, float, f
   const stored = useRef(!!card);
   const [reveal, setReveal] = useState(false);
   const [reminderOpen, setReminderOpen] = useState(false);
+  const [tagSuggestions, setTagSuggestions] = useState<string[]>([]);
+  const suggestTags = (saved: LocalCard) => {
+    if (!aiEngine?.apiUrl.trim() || !aiEngine.modelId.trim() || !isTauri()) return;
+    const body = noteText(saved.body).trim();
+    if (!saved.title.trim() && body.length < 10) return;
+    void invoke<string[]>("suggest_tags", {
+      config: modelRequest(aiEngine), title: saved.title, body: body.slice(0, 4000),
+      existingTags: existingTags ?? [], currentTags: saved.tags,
+    }).then((tags) => setTagSuggestions(tags.filter((tag) => !working.current.tags.includes(tag)).slice(0, 5)))
+      .catch(() => setTagSuggestions([]));
+  };
   const start = useRef<{ x: number; y: number; id: number; dragging: boolean } | null>(null);
   const suppressClick = useRef(false);
   const trashed = !!card?.deletedAt;
@@ -220,7 +233,7 @@ function CardRow({ scope, card, kind, open, onToggle, save, pin, unpin, float, f
       onKeyDown={(event) => {
         if (open && !trashed && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
           event.preventDefault();
-          write({}, false);
+          if (!memo && write({}, false)) suggestTags(working.current);
         }
       }}>
       <div className="tcard-head stable-card-head">
@@ -273,10 +286,11 @@ function CardRow({ scope, card, kind, open, onToggle, save, pin, unpin, float, f
           <Suspense fallback={<p className="empty-card">正在打开笔记…</p>}><NoteBody initial={row.body} update={(body) => write({ body })} /></Suspense>
           <div className="tagrow"><span className="lbl">标签：</span>{row.tags.length ? row.tags.map((tag) =>
             <button type="button" key={tag} className="tag" onClick={() => write({ tags: row.tags.filter((value) => value !== tag) })}>{tag}</button>) : <span className="hint">还没有标签</span>}</div>
-          <div className="tagrow"><span className="lbl">AI 推荐：</span>
-            {["产品", "备忘", "API", "生活", "计划", "同步"].filter((tag) => !row.tags.includes(tag)).slice(0, 3).map((tag) =>
-              <button type="button" className="aitag" key={tag} onClick={() => write({ tags: [...row.tags, tag] })}>+ {tag}</button>)}
-          </div>
+          {tagSuggestions.length > 0 && <div className="tagrow"><span className="lbl">AI 推荐：</span>
+            {tagSuggestions.filter((tag) => !row.tags.includes(tag)).map((tag) =>
+              <button type="button" className="aitag" key={tag}
+                onClick={() => { write({ tags: [...row.tags, tag] }); setTagSuggestions((items) => items.filter((item) => item !== tag)); }}>+ {tag}</button>)}
+          </div>}
         </>}
         <div className="card-detail-footer">
         {trashed ? <button type="button" className="btn-ghost card-restore" onClick={restore}>恢复</button> : result &&
@@ -288,9 +302,10 @@ function CardRow({ scope, card, kind, open, onToggle, save, pin, unpin, float, f
   </div>;
 }
 
-export function CardsPane({ scope, kind, sub, cards, failed, selected, select, close, save, togglePin, toggleFloat, floats, clearTrash }: {
+export function CardsPane({ scope, kind, sub, cards, failed, selected, select, close, save, togglePin, toggleFloat, floats, clearTrash, aiEngine }: {
   scope: string; kind: CardKind; sub: string; cards: LocalCard[]; failed: boolean; selected: string | null; select: (id: string) => void; close: () => void;
   save: SaveCard; togglePin: (id: string) => void; toggleFloat: (id: string) => void; floats: string[]; clearTrash: (ids: string[]) => boolean;
+  aiEngine?: OnlineEngine;
 }) {
   const [tag, setTag] = useState<string | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
@@ -311,7 +326,8 @@ export function CardsPane({ scope, kind, sub, cards, failed, selected, select, c
   const allSelected = !!list.length && list.every((card) => trashIds?.includes(card.id));
   const noun = kind === "memos" ? "便签" : "笔记";
   const title = sub === "recycle" ? "回收站" : sub === "todo" ? "待办" : sub === "done" ? "已办" : sub === "fav" ? "收藏" : noun;
-  const props = { scope, kind, save, pin: togglePin, unpin: togglePin, float: toggleFloat, floats,
+  const props = { scope, kind, save, pin: togglePin, unpin: togglePin, float: toggleFloat, floats, aiEngine,
+    existingTags: Array.from(new Set(cards.filter((card) => !card.deletedAt).flatMap((card) => card.tags))),
     pinnedIds: new Set(cards.filter((card) => card.pinned).map((card) => card.id)), setTag: (value: string) => { close(); setTag(value); } };
   if (failed) return <p role="alert" className="empty-card">本地记录暂时无法读取。</p>;
   if (sub === "new") return <><div className="count-bar">新建{noun}</div><CardRow key={kind} {...props} open fresh onToggle={close} /></>;

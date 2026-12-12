@@ -381,12 +381,12 @@ export function EdgeCards({ cards, left, jump, unpin, hover }: { cards: LocalCar
       const title = cardTitle(card);
       const chars = Array.from(title);
       return <div className="edge-tab" key={card.id} onPointerEnter={() => hover?.(true)} onPointerLeave={() => hover?.(false)}>
-        <button type="button" className="edge-open" title={`贴边 · ${title}（悬停看全名，点一下在主界面打开这张卡）`}
+        <button type="button" className="edge-open"
           aria-label={`打开贴边卡片 ${title}`} onClick={() => jump(card.id)}>
           <span className="edge-short">{chars.length > 3 ? `${chars.slice(0, 3).join("")}…` : title}</span>
           <span className="edge-full">{title}</span>
         </button>
-        <button type="button" className="edge-unpin" title="取消贴边" aria-label={`取消贴边：${title}`} onClick={() => unpin(card.id)}>×</button>
+        <button type="button" className="edge-unpin" aria-label={`取消贴边：${title}`} onClick={() => unpin(card.id)}>×</button>
       </div>;
     })}
   </div>;

@@ -219,6 +219,7 @@ export function SettingsPage({
   const [chosenFile, setChosenFile] = useState("");
   const [importTarget, setImportTarget] = useState<"memos" | "notes">("memos");
   const [modelInfo, setModelInfo] = useState("");
+  const [aiMenuOpen, setAiMenuOpen] = useState(false);
   const [modelFile, setModelFile] = useState(() => localStorage.getItem("shimmer.localModelFile") || "");
   const pickModel = async () => {
     try {
@@ -496,12 +497,22 @@ export function SettingsPage({
                 <span className="set-sub">在线大模型 · 纪要 / 摘要</span>
               </span>
             </button>
-            <select className="device-select ai-engine-select" aria-label="选择 AI 模型" value={activeAi.id}
-              onChange={(e) => onAiState({ ...aiState, activeId: e.target.value })}>
-              {aiState.profiles.map((profile) => (
-                <option key={profile.id} value={profile.id}>{profile.name}</option>
-              ))}
-            </select>
+            <span className="ai-engine-picker">
+              <button type="button" className="ai-engine-value" aria-label="选择 AI 模型" aria-haspopup="listbox" aria-expanded={aiMenuOpen}
+                onClick={() => setAiMenuOpen((value) => !value)}
+                onKeyDown={(e) => { if (e.key === "Escape") setAiMenuOpen(false); }}>
+                {activeAi.name}<span aria-hidden="true"> ›</span>
+              </button>
+              {aiMenuOpen && <span className="ai-engine-menu" role="listbox" aria-label="AI 模型">
+                {aiState.profiles.map((profile) => (
+                  <button type="button" key={profile.id} role="option" aria-selected={profile.id === activeAi.id}
+                    className={profile.id === activeAi.id ? "selected" : ""}
+                    onClick={() => { onAiState({ ...aiState, activeId: profile.id }); setAiMenuOpen(false); }}>
+                    {profile.id === activeAi.id ? "✓ " : ""}{profile.name}
+                  </button>
+                ))}
+              </span>}
+            </span>
             <button type="button" className="ai-engine-chevron" aria-label="展开 AI 引擎配置"
               aria-expanded={expanded.includes("summary")} onClick={() => toggle("summary")}>
               <span className={`set-chevron${expanded.includes("summary") ? " open" : ""}`}><Chevron dir="right" /></span>
@@ -509,10 +520,6 @@ export function SettingsPage({
           </div>
           {expanded.includes("summary") && <div className="set-detail">
             <div className="engine-card selected">
-              <div className="engine-head">
-                <span className="engine-title">{activeAi.name}</span>
-                <span className="engine-badge">当前使用</span>
-              </div>
               <p className="engine-note">每个模型单独保存自己的 API Key，切换不覆盖。只用在线，不接本地。</p>
               <label className="engine-field">
                 <span>名称</span>

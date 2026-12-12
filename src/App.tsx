@@ -740,7 +740,7 @@ function SearchBar({
           className="search-input"
           type="text"
           value={query}
-          placeholder="搜索便签和笔记"
+          placeholder="搜索便签和笔记 · 含标签"
           aria-label="全局搜索"
           onChange={(e) => onQuery(e.target.value)}
         />

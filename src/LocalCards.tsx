@@ -135,15 +135,26 @@ function CardRow({ scope, card, kind, open, onToggle, save, pin, unpin, float, f
   const [reveal, setReveal] = useState(false);
   const [reminderOpen, setReminderOpen] = useState(false);
   const [tagSuggestions, setTagSuggestions] = useState<string[]>([]);
+  const [tagState, setTagState] = useState<"idle" | "loading" | "error">("idle");
+  const [tagError, setTagError] = useState("");
+  const lastSuggestKey = useRef("");
   const suggestTags = (saved: LocalCard) => {
-    if (!aiEngine?.apiUrl.trim() || !aiEngine.modelId.trim() || !isTauri()) return;
     const body = noteText(saved.body).trim();
-    if (!saved.title.trim() && body.length < 10) return;
+    if (!saved.title.trim() && body.length < 10) { setTagState("error"); setTagError("内容太少，先写一点再推荐"); return; }
+    const key = `${saved.title}\n${body}`;
+    if (key === lastSuggestKey.current && tagSuggestions.length) return;
+    if (!aiEngine?.apiUrl.trim() || !aiEngine.modelId.trim() || !isTauri()) {
+      setTagState("error"); setTagError("还没配置 AI 引擎，去设置里填好再推荐"); return;
+    }
+    setTagState("loading"); setTagError("");
     void invoke<string[]>("suggest_tags", {
       config: modelRequest(aiEngine), title: saved.title, noteBody: body.slice(0, 4000),
       existingTags: existingTags ?? [], currentTags: saved.tags,
-    }).then((tags) => setTagSuggestions(tags.filter((tag) => !working.current.tags.includes(tag)).slice(0, 5)))
-      .catch(() => setTagSuggestions([]));
+    }).then((tags) => {
+      lastSuggestKey.current = key;
+      setTagSuggestions(tags.filter((tag) => !working.current.tags.includes(tag)).slice(0, 5));
+      setTagState("idle");
+    }).catch((error) => { setTagState("error"); setTagError(`推荐失败：${String(error)}`); });
   };
   const start = useRef<{ x: number; y: number; id: number; dragging: boolean } | null>(null);
   const suppressClick = useRef(false);
@@ -233,7 +244,7 @@ function CardRow({ scope, card, kind, open, onToggle, save, pin, unpin, float, f
       onKeyDown={(event) => {
         if (open && !trashed && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
           event.preventDefault();
-          if (!memo && write({}, false)) suggestTags(working.current);
+          if (!memo) { const firstSave = !stored.current; if (write({}, false) && firstSave && !working.current.tags.length) suggestTags(working.current); }
         }
       }}>
       <div className="tcard-head stable-card-head">
@@ -285,7 +296,10 @@ function CardRow({ scope, card, kind, open, onToggle, save, pin, unpin, float, f
           <div className="innercard docarea trashed-note">{noteText(row.body)}</div> : <>
           <Suspense fallback={<p className="empty-card">正在打开笔记…</p>}><NoteBody initial={row.body} update={(body) => write({ body })} /></Suspense>
           <div className="tagrow"><span className="lbl">标签：</span>{row.tags.length ? row.tags.map((tag) =>
-            <button type="button" key={tag} className="tag" onClick={() => write({ tags: row.tags.filter((value) => value !== tag) })}>{tag}</button>) : <span className="hint">还没有标签</span>}</div>
+            <button type="button" key={tag} className="tag" onClick={() => write({ tags: row.tags.filter((value) => value !== tag) })}>{tag}</button>) : <span className="hint">还没有标签</span>}
+            <button type="button" className="aitag" disabled={tagState === "loading"}
+              onClick={() => suggestTags(working.current)}>{tagState === "loading" ? "正在推荐…" : "✦ AI 推荐标签"}</button></div>
+          {tagState === "error" && <div className="tagrow"><span className="hint">{tagError}</span></div>}
           {tagSuggestions.length > 0 && <div className="tagrow"><span className="lbl">AI 推荐：</span>
             {tagSuggestions.filter((tag) => !row.tags.includes(tag)).map((tag) =>
               <button type="button" className="aitag" key={tag}
@@ -302,6 +316,8 @@ function CardRow({ scope, card, kind, open, onToggle, save, pin, unpin, float, f
   </div>;
 }
 
+const normalizeTag = (value: string) => value.normalize("NFKC").replace(/[\u3000\s]+/g, " ").trim().toLowerCase();
+
 export function CardsPane({ scope, kind, sub, cards, failed, selected, select, close, save, togglePin, toggleFloat, floats, clearTrash, aiEngine }: {
   scope: string; kind: CardKind; sub: string; cards: LocalCard[]; failed: boolean; selected: string | null; select: (id: string) => void; close: () => void;
   save: SaveCard; togglePin: (id: string) => void; toggleFloat: (id: string) => void; floats: string[]; clearTrash: (ids: string[]) => boolean;
@@ -317,7 +333,7 @@ export function CardsPane({ scope, kind, sub, cards, failed, selected, select, c
     if (sub === "recycle") return !!card.deletedAt;
     if (card.deletedAt) return false;
     if (selected === card.id) return true;
-    if (tag && !card.tags.includes(tag)) return false;
+    if (tag && !card.tags.some((value) => normalizeTag(value) === normalizeTag(tag))) return false;
     if (sub === "fav") return card.favorite;
     if (sub === "todo") return card.lines.some((line) => line.text.trim() && !line.done);
     if (sub === "done") return card.lines.some((line) => line.text.trim()) && card.lines.every((line) => !line.text.trim() || line.done);

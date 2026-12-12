@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Solar } from "lunar-typescript";
 import { createPortal } from "react-dom";
 import { CAL_MARKS, CAL_TERMS } from "./reminderDates";
@@ -24,6 +24,55 @@ function lunarLabel(date: Date) {
   // ICU's astronomical calendar can differ from China's published civil dates.
   const lunar = Solar.fromYmd(date.getFullYear(), date.getMonth() + 1, date.getDate()).getLunar();
   return lunar.getDay() === 1 ? `${lunar.getMonthInChinese()}月` : lunar.getDayInChinese();
+}
+
+// Hour/minute are adjusted in place: click to focus, then scroll the mouse
+// wheel (or use arrow keys / type digits) to change the number. No dropdown.
+function TimeField({ label, value, max, onChange }: {
+  label: string;
+  value: number;
+  max: number;
+  onChange: (value: number) => void;
+}) {
+  const ref = useRef<HTMLButtonElement>(null);
+  const state = useRef({ value, max, onChange, typed: "", typedAt: 0 });
+  state.current = { value, max, onChange, typed: state.current.typed, typedAt: state.current.typedAt };
+  const step = (delta: number) => {
+    const { value: current, max: limit, onChange: apply } = state.current;
+    apply(((current + delta) % (limit + 1) + limit + 1) % (limit + 1));
+  };
+  useEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    let accumulated = 0;
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      element.focus();
+      accumulated += event.deltaMode === 0 ? event.deltaY : event.deltaY * 40;
+      const steps = Math.trunc(accumulated / 60);
+      if (steps !== 0) {
+        accumulated -= steps * 60;
+        step(-steps); // wheel up increases, wheel down decreases
+      }
+    };
+    element.addEventListener("wheel", onWheel, { passive: false });
+    return () => element.removeEventListener("wheel", onWheel);
+  }, []);
+  return <button ref={ref} type="button" className="reminder-time-value"
+    aria-label={`${label} ${padded(value)}，点击后滚动鼠标滚轮调整`}
+    title="点击后滚动滚轮调整"
+    onKeyDown={(event) => {
+      if (event.key === "ArrowUp") { event.preventDefault(); step(1); }
+      else if (event.key === "ArrowDown") { event.preventDefault(); step(-1); }
+      else if (/^\d$/.test(event.key)) {
+        event.preventDefault();
+        const now = Date.now();
+        const typed = now - state.current.typedAt > 1200 ? event.key : (state.current.typed + event.key).slice(-2);
+        state.current.typed = typed;
+        state.current.typedAt = now;
+        onChange(Math.min(max, Number(typed)));
+      }
+    }}>{padded(value)}</button>;
 }
 
 export function ReminderCalendar({ timestamp, close, save }: {
@@ -79,13 +128,9 @@ export function ReminderCalendar({ timestamp, close, save }: {
       </div>
       <footer className="reminder-foot">
         <Icon name="time" />
-        <select aria-label="小时" value={hour} onChange={(event) => setHour(Number(event.target.value))}>
-          {Array.from({ length: 24 }, (_, value) => <option key={value} value={value}>{padded(value)}</option>)}
-        </select>
+        <TimeField label="小时" value={hour} max={23} onChange={setHour} />
         <b aria-hidden="true">:</b>
-        <select aria-label="分钟" value={minute} onChange={(event) => setMinute(Number(event.target.value))}>
-          {Array.from({ length: 60 }, (_, value) => <option key={value} value={value}>{padded(value)}</option>)}
-        </select>
+        <TimeField label="分钟" value={minute} max={59} onChange={setMinute} />
         {timestamp !== undefined && <button type="button" className="reminder-clear" aria-label="清除提醒" onClick={() => save()}><Icon name="clear" /></button>}
         <button type="button" className="reminder-ok" aria-label="保存提醒" onClick={() => {
           save(new Date(selected.getFullYear(), selected.getMonth(), selected.getDate(), hour, minute).getTime());

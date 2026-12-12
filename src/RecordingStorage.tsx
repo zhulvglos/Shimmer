@@ -238,11 +238,7 @@ export function SpeechConnection({ provider, active, tencent, captionSetup, sele
       <option value="tencent-flash">腾讯云极速版（默认）{!doubao ? connected ? " · 已连接" : " · 未连接" : ""}</option>
       <option value="doubao-standard">豆包标准版 2.0{doubao ? connected ? " · 已连接" : " · 未连接" : ""}</option>
     </select>}
-    {!captionSetup && <p className="engine-note">{doubao && active === "doubao-standard" && !enabled && !checking
-      ? "当前选择：豆包标准版 2.0（正式转写未启用）"
-      : `当前使用：${speechName(active)}`}{provider !== active ? ` · 正在配置 ${speechName(provider)}` : ""}</p>}
-    <p className="engine-note">{captionSetup ? "录音还在继续。连接后从当时开始出字幕。" :
-      "未开启字幕时，录音停止后先保存，再使用当前引擎转写。开启过字幕时，可在录音详情里转写整段。"}</p>
+    {captionSetup && <p className="engine-note">录音还在继续。连接后从当时开始出字幕。</p>}
     {!connected && !captionSetup && <p className="speech-account-help">
       还没有{doubao ? "火山引擎" : "腾讯云"}账号？ <a href={doubao ? "https://console.volcengine.com/speech/new/" : "https://console.cloud.tencent.com/asr"}
         target="_blank" rel="noreferrer">去注册并开通语音识别 ›</a>
@@ -268,7 +264,7 @@ export function SpeechConnection({ provider, active, tencent, captionSetup, sele
           placeholder={hasStorage ? "••••••••••••" : ""} disabled={busy} /></label>
     </div>}
     {doubao && !captionSetup && <div className="speech-tos">
-      <div className="engine-head"><strong>连接测试</strong><span>与正式启用分开</span></div>
+      <div className="engine-head"><strong>连接测试</strong></div>
       <label className="engine-field"><span>测试录音</span>
         <select aria-label="选择测试录音" className="device-select" value={testRecordingId}
           onChange={(event) => setTestRecordingId(event.target.value)} disabled={busy || !testRecordings.length}>
@@ -278,14 +274,9 @@ export function SpeechConnection({ provider, active, tencent, captionSetup, sele
           </option>)}
         </select>
       </label>
-      <p className="engine-note">点「测试连接」只取所选录音前 15 秒，上传到你的私有 TOS 桶后调用豆包识别，结束后删除临时文件。这一次测试可能产生计量费用；结果只显示在这里，不改原录音和已有转写。</p>
       {(testRecordings.find((item) => item.id === testRecordingId)?.duration ?? 0) > 30 * 60 * 1000 &&
         <p className="engine-note">所选录音较长，测试前需要先解码原录音，可能需要等待；只会上传前 15 秒。</p>}
       {testMessage && <p className="engine-note recording-text" role="status">{testMessage}</p>}
-      <div className="engine-head"><strong>正式转写</strong><span>{enabled ? "已启用" : "未启用"}</span></div>
-      <p className="engine-note">{enabled
-        ? "豆包正式转写已启用。每次转写都会临时上传录音并调用豆包，豆包与 TOS 用量可能计费；可随时切回腾讯云或停用。"
-        : "豆包正式转写未启用，普通录音不会走豆包。主动启用时需确认用量可能计费；TOS 桶配额和余量预警无法阻止超额计费。"}</p>
     </div>}
     <div className="engine-actions">
       {captionSetup && <button type="button" className="btn-ghost" onClick={cancel} disabled={busy}>稍后</button>}
@@ -299,14 +290,8 @@ export function SpeechConnection({ provider, active, tencent, captionSetup, sele
         disabled={checking || busy || !ready}>启用豆包正式转写</button>}
       {doubao && !captionSetup && enabled && active !== "doubao-standard" && <button type="button" className="btn-primary"
         onClick={() => void run("useDoubao")} disabled={checking || busy || !connected || edited}>使用豆包标准版 2.0</button>}
-      {doubao && !captionSetup && active === "doubao-standard" && <button type="button" className="btn-ghost"
-        onClick={() => { saved(tencent, true); select?.("tencent-flash"); }} disabled={busy}>切回腾讯云极速版</button>}
-      {doubao && !captionSetup && enabled && <button type="button" className="btn-ghost" onClick={() => void run("disable")}
-        disabled={busy}>停用豆包正式转写</button>}
-      {(connected || (doubao && (hasKey || hasStorage))) && <button type="button" className="speech-disconnect" onClick={() => void run("disconnect")} disabled={busy}>断开连接</button>}
     </div>
-    <p className="engine-note">{doubao ? "正式启用后，录音会临时上传到你的私有桶，处理结束后清理临时文件。失败时会区分上传、识别和清理步骤，原录音保留。" :
-      "测试使用内置短音频。录完转写与实时字幕共用凭据，两项能力分别验证。"}</p>
+    {!doubao && <p className="engine-note">测试使用内置短音频。录完转写与实时字幕共用凭据，两项能力分别验证。</p>}
     {!doubao && !captionSetup && <div className="speech-checks" role="status">
       <span>录完转写 · {flashStatus}</span><span>实时字幕 · {liveStatus}</span>
     </div>}

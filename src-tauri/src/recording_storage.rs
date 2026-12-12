@@ -98,6 +98,25 @@ pub fn doubao_enabled(scope: Option<&str>) -> Result<bool> {
     Ok(storage(scope)?.is_some_and(|stored| stored.enabled))
 }
 
+fn xml_tag(body: &str, tag: &str) -> Option<String> {
+    let open = format!("<{tag}>");
+    let close = format!("</{tag}>");
+    let start = body.find(&open)? + open.len();
+    let end = body[start..].find(&close)? + start;
+    let value = body[start..end].trim();
+    if value.is_empty() { None } else { Some(value.to_owned()) }
+}
+
+// Surface the TOS error code/message instead of only the HTTP status, so a
+// failure distinguishes AccessDenied from SignatureDoesNotMatch etc.
+fn tos_detail(status: u16, body: &str) -> String {
+    match (xml_tag(body, "Code"), xml_tag(body, "Message")) {
+        (Some(code), Some(message)) => format!("HTTP {status}，TOS 错误码 {code}：{message}"),
+        (Some(code), None) => format!("HTTP {status}，TOS 错误码 {code}"),
+        _ => format!("HTTP {status}"),
+    }
+}
+
 pub struct TemporaryAudio {
     client: Client,
     pub url: Url,
@@ -105,14 +124,23 @@ pub struct TemporaryAudio {
 }
 
 impl TemporaryAudio {
-    async fn clear_ref(&self) -> bool {
+    async fn clear_ref(&self) -> (bool, Option<String>) {
+        let mut detail = None;
         for _ in 0..2 {
-            if self.client.delete(self.delete_url.clone()).send().await.is_ok_and(|response| response.status().is_success()) { return true; }
+            match self.client.delete(self.delete_url.clone()).send().await {
+                Ok(response) if response.status().is_success() => return (true, None),
+                Ok(response) => {
+                    let status = response.status().as_u16();
+                    let body = response.text().await.unwrap_or_default();
+                    detail = Some(tos_detail(status, &body));
+                }
+                Err(_) => {}
+            }
         }
-        false
+        (false, detail)
     }
 
-    pub async fn clear(self) -> bool {
+    pub async fn clear(self) -> (bool, Option<String>) {
         self.clear_ref().await
     }
 }
@@ -141,20 +169,22 @@ pub async fn upload(audio: Vec<u8>, scope: Option<&str>) -> Result<TemporaryAudi
     match response {
         Ok(response) if response.status().is_success() => Ok(temporary),
         Ok(response) => {
-            let code = response.status().as_u16();
-            let mut cleaned = temporary.clear_ref().await;
+            let status = response.status().as_u16();
+            let body = response.text().await.unwrap_or_default();
+            let detail = tos_detail(status, &body);
+            let (mut cleaned, _) = temporary.clear_ref().await;
             if cleaned {
                 tokio::time::sleep(Duration::from_secs(2)).await;
-                cleaned = temporary.clear_ref().await;
+                cleaned = temporary.clear_ref().await.0;
             }
-            let cleanup = if cleaned { "" } else { "；清理临时文件也失败：无法确认私有桶中的临时文件已删除，请检查删除权限" };
-            Err(format!("上传临时文件失败（HTTP {code}），请检查存储桶和读写权限{cleanup}"))
+            let cleanup = if cleaned { String::new() } else { "；清理临时文件也失败：无法确认私有桶中的临时文件已删除，请检查删除权限".into() };
+            Err(format!("上传临时文件失败（{detail}），请检查存储桶和读写权限{cleanup}"))
         }
         Err(_) => {
-            let mut cleaned = temporary.clear_ref().await;
+            let (mut cleaned, _) = temporary.clear_ref().await;
             if cleaned {
                 tokio::time::sleep(Duration::from_secs(2)).await;
-                cleaned = temporary.clear_ref().await;
+                cleaned = temporary.clear_ref().await.0;
             }
             let cleanup = if cleaned { "" } else { "；清理临时文件也失败：无法确认私有桶中的临时文件已删除，请检查删除权限" };
             Err(format!("上传临时文件失败：无法连接录音暂存服务，请检查网络和对象存储地址{cleanup}"))

@@ -266,16 +266,20 @@ async fn transcribe_cloud(config: &ModelConfig, wav: Vec<u8>, test: bool, test_s
     let temporary = recording_storage::upload(wav, config.scope.as_deref()).await?;
     let result = transcribe_doubao(config, &key, temporary.url.as_str(), test).await
         .map_err(|error| format!("豆包识别失败：{error}"));
-    let cleaned = temporary.clear().await;
+    let (cleaned, cleanup_detail) = temporary.clear().await;
+    let cleanup_note = match &cleanup_detail {
+        Some(detail) => format!("（{detail}）"),
+        None => String::new(),
+    };
     match (result, cleaned) {
         (Ok(result), true) => Ok(result),
         (Ok(mut result), false) => {
-            result.warning = Some("清理临时文件失败：识别已完成，但无法删除私有桶中的临时文件，请检查删除权限".into());
+            result.warning = Some(format!("清理临时文件失败：识别已完成，但无法删除私有桶中的临时文件，请检查删除权限{cleanup_note}"));
             Ok(result)
         }
         (Err(error), true) => Err(error),
         (Err(error), false) => Err(format!(
-            "{error}；清理临时文件也失败：无法删除私有桶中的临时文件，请检查删除权限"
+            "{error}；清理临时文件也失败：无法删除私有桶中的临时文件，请检查删除权限{cleanup_note}"
         )),
     }
 }

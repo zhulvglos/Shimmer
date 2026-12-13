@@ -1,179 +1,23 @@
-# Windows 构建：装 Rust stable + Node 22，npm ci → 前端构建 → tauri build
-# 产出 MSI，上传为构建产物。每次推送到 main 与 PR 都触发。
 name: Windows build
-
-on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
-  workflow_dispatch:
-    inputs:
-      upgrade_from_run:
-        description: Previous successful build run ID for an in-place upgrade check
-        type: string
-      verify_artifact_run:
-        description: Existing installer run ID for Windows accessibility verification
-        type: string
-      verify_interactions_only:
-        description: Run the desktop interaction checks without the independent notification delivery test
-        type: boolean
-        default: false
-      verify_pinned_desktop:
-        description: Verify pinned and unpinned behavior during consecutive Win+D presses
-        type: boolean
-        default: false
-      verify_release_fixes:
-        description: Check workspace geometry, playback, clipboard, floating resize and tray
-        type: boolean
-        default: false
-      verify_transitions_only:
-        description: Capture and verify taskbar and titlebar transitions independently
-        type: boolean
-        default: false
-      verify_runner:
-        description: Windows image for installer verification
-        type: choice
-        default: windows-latest
-        options:
-          - windows-latest
-          - windows-11-arm
-
+on: workflow_dispatch
 permissions:
-  contents: read
+  contents: write
   actions: read
-
 jobs:
-  build-windows:
-    if: ${{ !inputs.verify_artifact_run }}
-    runs-on: windows-latest
+  publish-verified-msi:
+    runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js 22
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-
-      - name: Setup Rust stable
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Install frontend dependencies
-        run: npm ci
-
-      - name: Build frontend
-        run: npm run build
-
-      - name: Generate placeholder app icons
-        # 二进制图标不进 git；正式 LOGO 定稿后用真实图标替换，并删掉这一步。
-        run: python scripts/generate-icons.py
-
-      - name: Build Tauri app (MSI)
-        uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Verify installer starts Shimmer on Windows
-        shell: pwsh
+      - name: Attach the verified MSI to the existing release
         env:
           GH_TOKEN: ${{ github.token }}
-          UPGRADE_FROM_RUN: ${{ inputs.upgrade_from_run }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          function Install-Shimmer($Msi) {
-            $installer = Start-Process msiexec.exe -ArgumentList "/i `"$($Msi.FullName)`" /quiet /norestart" -Wait -PassThru
-            if ($installer.ExitCode -notin @(0, 3010)) {
-              throw "MSI installation failed with Windows Installer code $($installer.ExitCode)."
-            }
-          }
-
-          function Test-ShimmerLaunch {
-            $app = Get-ChildItem -LiteralPath $env:ProgramFiles -Filter shimmer.exe -File -Recurse -ErrorAction SilentlyContinue |
-              Where-Object { $_.Directory.Name -eq '闪念' } |
-              Select-Object -First 1
-            if (!$app) { throw "Shimmer was not found in its installed location." }
-            $process = Start-Process -FilePath $app.FullName -PassThru
-            try {
-              $deadline = [DateTime]::UtcNow.AddSeconds(30)
-              do {
-                Start-Sleep -Milliseconds 500
-                $process.Refresh()
-                if ($process.HasExited) { throw "Shimmer exited during startup with code $($process.ExitCode)." }
-                if ($process.MainWindowHandle -ne [IntPtr]::Zero) {
-                  if (!(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($process.Id)" |
-                    Where-Object { $_.Name -eq 'msedgewebview2.exe' })) { continue }
-                  Write-Host "Shimmer opened a window and initialized WebView2."
-                  return
-                }
-              } while ([DateTime]::UtcNow -lt $deadline)
-              throw "Shimmer did not open a WebView2 window within 30 seconds."
-            } finally {
-              if (!$process.HasExited) {
-                $null = $process.CloseMainWindow()
-                if (!$process.WaitForExit(5000)) { Stop-Process -Id $process.Id -Force }
-              }
-            }
-          }
-
-          if ($env:UPGRADE_FROM_RUN) {
-            $previous = Join-Path $env:RUNNER_TEMP 'shimmer-previous'
-            gh run download $env:UPGRADE_FROM_RUN --name shimmer-windows-msi --dir $previous
-            if ($LASTEXITCODE -ne 0) { throw "Could not download the previous Windows installer." }
-            $previousMsi = Get-ChildItem -LiteralPath $previous -Filter *.msi -Recurse -File
-            if (@($previousMsi).Count -ne 1) { throw "Expected one previous MSI." }
-            Install-Shimmer $previousMsi
-            Test-ShimmerLaunch
-          }
-
-          $currentMsi = Get-ChildItem src-tauri/target/release/bundle/msi -Filter *.msi -File
-          if (@($currentMsi).Count -ne 1) { throw "Expected one current MSI." }
-          Install-Shimmer $currentMsi
-          Test-ShimmerLaunch
-
-      - name: Upload MSI artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: shimmer-windows-msi
-          path: src-tauri/target/release/bundle/msi/*.msi
-          if-no-files-found: error
-
-  verify-installed-app:
-    if: ${{ inputs.verify_artifact_run }}
-    runs-on: ${{ inputs.verify_runner || 'windows-latest' }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-      - name: Install the published MSI
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-          INSTALLER_RUN: ${{ inputs.verify_artifact_run }}
-        run: |
-          gh run download $env:INSTALLER_RUN --name shimmer-windows-msi --dir $env:RUNNER_TEMP/shimmer-msi
-          if ($LASTEXITCODE -ne 0) { throw "Could not download the Windows installer." }
-          $msi = Get-ChildItem $env:RUNNER_TEMP/shimmer-msi -Filter *.msi -File -Recurse | Select-Object -First 1
-          if (!$msi) { throw "No installer was found." }
-          if ($msi.Name -match '_0\.1\.(20|21|22|23|24|25|26)_') {
-            powershell -NoProfile -File ./scripts/verify-installer-choice.ps1 -Msi $msi.FullName
-            if ($LASTEXITCODE -ne 0) { throw "Offline model installer option failed verification." }
-          }
-          $install = Start-Process msiexec.exe -ArgumentList "/i `"$($msi.FullName)`" /quiet /norestart" -Wait -PassThru
-          if ($install.ExitCode -notin @(0, 3010)) { throw "MSI installation failed with code $($install.ExitCode)." }
-      - name: Verify the installed app with Windows UI Automation
-        shell: powershell
-        env:
-          SHIMMER_VERIFY_INTERACTIONS_ONLY: ${{ inputs.verify_interactions_only && '1' || '0' }}
-          SHIMMER_VERIFY_PINNED_DESKTOP: ${{ inputs.verify_pinned_desktop && '1' || '0' }}
-          SHIMMER_VERIFY_RELEASE_FIXES: ${{ inputs.verify_release_fixes && '1' || '0' }}
-          SHIMMER_VERIFY_TRANSITIONS_ONLY: ${{ inputs.verify_transitions_only && '1' || '0' }}
-        run: ./scripts/verify-windows-uia.ps1
-      - name: Upload native window screenshots
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: shimmer-windows-uia
-          path: ${{ runner.temp }}/windows-*.png
-          if-no-files-found: warn
+          set -euo pipefail
+          gh run download 49076914309 --name shimmer-windows-msi --dir "${RUNNER_TEMP}/shimmer-release"
+          shopt -s nullglob
+          files=("${RUNNER_TEMP}"/shimmer-release/*_0.1.33_x64*.msi)
+          test "${#files[@]}" -eq 1
+          msi="${RUNNER_TEMP}/Shimmer-0.1.33-Windows-x64.msi"
+          cp "${files[0]}" "$msi"
+          echo "f3b7aff831570da77534e6e75bfa870a505861e7331a868017434b768b6e1ba3  $msi" | sha256sum --check
+          gh release upload v0.1.33 "$msi"

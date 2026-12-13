@@ -16,13 +16,14 @@ const fields = [
 ] as const;
 export const speechName = (provider: SpeechProvider) => provider === "tencent-flash" ? "腾讯云极速版" : "豆包标准版 2.0";
 
-export function SpeechConnection({ provider, active, tencent, captionSetup, select, saved, cancel, folder, recordings = [] }: {
+export function SpeechConnection({ provider, active, tencent, captionSetup, select, saved, cancel, folder, recordings = [], onConnectionChanged }: {
   provider: SpeechProvider;
   active: SpeechProvider;
   tencent: OnlineEngine;
   captionSetup?: boolean;
   folder?: string | null;
   recordings?: SavedRecording[];
+  onConnectionChanged?: () => void;
   cancel?: () => void;
   select?: (value: SpeechProvider) => void;
   saved: (config: OnlineEngine, activate: boolean) => void;
@@ -225,7 +226,7 @@ export function SpeechConnection({ provider, active, tencent, captionSetup, sele
       if (action === "test" && doubao) setTestMessage(`测试失败：${text}`);
       else setMessage(text);
     }
-    finally { setBusy(false); }
+    finally { setBusy(false); onConnectionChanged?.(); }
   };
 
   return <div className="speech-settings">

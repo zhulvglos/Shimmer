@@ -20,6 +20,7 @@ import { useCaptionOverlay } from "./CaptionOverlay";
 import { beginWindowDrag, isMovingWindow, revealDockedWindow, setWorkspaceVisible } from "./DesktopDock";
 import { BrowserCardWindows, useCardWindows } from "./CardWindows";
 import { cardTitle, cardStorageKey, changeCard, removeTrashedCards, readLegacyCards, useLocalCards, type LocalCard } from "./cardStore";
+import { fingerprints, localEntries, mergeEntries, readSnapshot, syncCards, type CloudSync, type SyncFile } from "./nutstoreSync";
 import { AvatarCrop } from "./AvatarCrop";
 import {
   attachFolderData, createFolderData, dataErrorMessage, flushFolderData, getFolderData, loadFolderBackup,
@@ -27,18 +28,6 @@ import {
 } from "./folderData";
 
 type TabId = "memos" | "notes" | "recording" | "news";
-type LoginStage = "pending" | "empty" | "found" | "syncing";
-
-const DEMO_SYNC_ACCOUNT = "demo-with-data@shimmer.test";
-const DEMO_SYNC_MEMOS = [
-  { title: "提醒SD", date: "11月17日" },
-  { title: "下午买菜", date: "今天" },
-  { title: "练车记得带身份证", date: "11月25日" },
-  { title: "给妈妈打电话", date: "11月24日" },
-  { title: "记录安排", date: "11月25日" },
-  { title: "周末把衣柜整理一下", date: "11月22日" },
-];
-
 /* ---------- localStorage 小工具 ---------- */
 function useStored<T>(key: string, initial: T): [T, (v: T) => void] {
   const [value, setValue] = useState<T>(() => {
@@ -608,6 +597,8 @@ function BottomBar({
   message,
   onMessageDone,
   onOpenLogin,
+  onSync,
+  syncStatus,
   onOpenRename,
   onOpenAvatar,
   onOpenSwitch,
@@ -621,6 +612,8 @@ function BottomBar({
   message: BbMessage | null;
   onMessageDone: () => void;
   onOpenLogin: () => void;
+  onSync: () => void;
+  syncStatus: string;
   onOpenRename: () => void;
   onOpenAvatar: () => void;
   onOpenSwitch: () => void;
@@ -649,7 +642,7 @@ function BottomBar({
       </button>
       <span className="account-name">{accountName}</span>
       <div className="bb-msg">
-        {message ? (
+        {syncStatus ? <span className="bb-sync-status" role="status">{syncStatus}</span> : message ? (
           <span key={message.key} className="bb-msg-text" onAnimationEnd={onMessageDone}>
             {message.text}
           </span>
@@ -674,6 +667,10 @@ function BottomBar({
               <FeatherIcon kind="login" />
               <span>{loggedIn ? "退出登录" : "登录坚果云"}</span>
             </button>
+            {loggedIn && <button type="button" className="am-item" role="menuitem" onClick={pick(onSync)}>
+              <FeatherIcon kind="folder" />
+              <span>立即同步</span>
+            </button>}
             <button type="button" className="am-item" role="menuitem" onClick={pick(onOpenRename)}>
               <FeatherIcon kind="edit" />
               <span>修改用户名</span>
@@ -918,26 +915,20 @@ function BootFlow({
   accountName,
   activeFolder,
   onNavigate,
-  onBackToMain,
   onBackToRecovery,
   onReopenSwitch,
   onFolderReady,
   onRegisterFolder,
-  onLoginAttempt,
-  loginPending,
   showToast,
 }: {
   boot: BootState;
   accountName: string;
   activeFolder: string | null;
   onNavigate: (b: BootState) => void;
-  onBackToMain: () => void;
   onBackToRecovery: () => void;
   onReopenSwitch: () => void;
   onFolderReady: (rec: FolderRecord, openNewMemo?: boolean, create?: boolean) => void;
   onRegisterFolder: (rec: FolderRecord) => void;
-  onLoginAttempt: (account: string, password: string) => void;
-  loginPending: boolean;
   showToast: (text: string, ms?: number) => void;
 }) {
   const [folderPath, setFolderPath] = useState(() => isTauri() ? "" : "D:\\闪念数据");
@@ -950,8 +941,6 @@ function BootFlow({
     return () => { live = false; };
   }, []);
   const [openPath, setOpenPath] = useState("");
-  const [loginAccount, setLoginAccount] = useState("");
-  const [loginPassword, setLoginPassword] = useState("");
   const directoryInput = useRef<HTMLInputElement>(null);
   const pickingDirectory = useRef(false);
   /* P1-3 模拟：没有真实文件系统时，用这里指定待打开文件夹里的内容，走 D41 三条分支 */
@@ -1313,43 +1302,14 @@ function BootFlow({
     );
   }
 
-  const backFromLogin = () => {
-    if (loginPending) return;
-    setLoginAccount("");
-    setLoginPassword("");
-    if (boot.from === "menu") onBackToMain();
-    else onNavigate({ page: "welcome" });
-  };
-
   return (
     <div className="boot-page boot-login">
-      <BootTopBar title="登录同步账号" onBack={backFromLogin} />
-      <BootHero title="登录坚果云" sub="登录后同步已有数据，也可以跳过。" align="left" variant="login">
+      <BootTopBar title="从坚果云同步" onBack={() => onNavigate({ page: "welcome" })} />
+      <BootHero title="先选择本地数据目录" sub="闪念会把同步内容保存到这个目录。" align="left" variant="login">
         <NutstoreLogo />
       </BootHero>
-      <form className="boot-login-form" onSubmit={(event) => {
-        event.preventDefault();
-        onLoginAttempt(loginAccount.trim(), loginPassword.trim());
-      }}>
-        <label className="login-label" htmlFor="login-account">账号</label>
-        <div className="login-field">
-          <svg width="16" height="12" viewBox="0 0 24 18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <rect x="2" y="1" width="20" height="16" rx="2" />
-            <path d="m3.5 3.5 8.5 6.5 8.5-6.5" />
-          </svg>
-          <input id="login-account" autoComplete="off" value={loginAccount} placeholder="邮箱或手机号" onChange={(event) => setLoginAccount(event.target.value)} />
-        </div>
-        <label className="login-label" htmlFor="login-password">应用密码</label>
-        <div className="login-field">
-          <FeatherIcon kind="key" />
-          <input id="login-password" type="password" autoComplete="off" value={loginPassword} placeholder="坚果云生成的应用密码" onChange={(event) => setLoginPassword(event.target.value)} />
-        </div>
-        <div className="login-tip">请在坚果云「账号安全」中生成应用密码，应用密码与坚果云登录密码不同。</div>
-        <button type="submit" className="btn-primary boot-primary" disabled={loginPending}>
-          {loginPending ? "登录中…" : "登录"}
-        </button>
-        <button type="button" className="login-skip" onClick={backFromLogin} disabled={loginPending}>先不登录</button>
-      </form>
+      <BootOption icon="folder" title="选择本地目录" sub="进入闪念后，从底栏头像菜单连接坚果云"
+        onClick={() => onNavigate({ page: "local" })} />
     </div>
   );
 }
@@ -1622,7 +1582,6 @@ function TabContent({
   showToast,
   mic,
   onMic,
-  demoMemos = false,
   localCards,
   recording, recordingList, microphones,
 }: {
@@ -1633,7 +1592,6 @@ function TabContent({
   showToast: (text: string, ms?: number) => void;
   mic: string;
   onMic: (v: string) => void;
-  demoMemos?: boolean;
   localCards: React.ReactNode;
   recording: ReturnType<typeof useRecording>;
   recordingList: React.ReactNode;
@@ -1785,21 +1743,7 @@ function TabContent({
           onHotRetry={runHotFetch}
           showToast={showToast}
         />
-      ) : tab === "recording" ? recordingList : tab === "memos" && sub === "" && demoMemos && !localCards ? (
-        <>
-          <CountBar label={`便签 · ${DEMO_SYNC_MEMOS.length} 条`} />
-          <div className="demo-memos">
-            {DEMO_SYNC_MEMOS.map((memo) => (
-              <article className="tcard" key={memo.title}>
-                <div className="tcard-head">
-                  <div className="tcard-main tcard-title">{memo.title}</div>
-                  <time className="tcard-date">{memo.date}</time>
-                </div>
-              </article>
-            ))}
-          </div>
-        </>
-      ) : localCards ?? (
+      ) : tab === "recording" ? recordingList : localCards ?? (
         <>
           {countLabel ? (
             <CountBar
@@ -1940,7 +1884,7 @@ export default function App() {
   }, []);
 
   const [bbMessage, setBbMessage] = useState<BbMessage | null>(null);
-  const [loggedIn, setLoggedIn] = useStored("shimmer.loggedIn", false);
+
   const [accountName, setAccountName] = useStored("shimmer.accountName", "小朱");
   const [avatarDataUrl, setAvatarDataUrl] = useStored<string | null>("shimmer.avatar", null);
   const [reviewFreq, setReviewFreq] = useStored("shimmer.reviewFreq", "weekly");
@@ -2038,19 +1982,31 @@ export default function App() {
   recordingActions.current = recording;
 
   const [dialog, setDialog] = useState<
-    null | "login" | "rename" | "avatar" | "switch" | "logout" | "logoutAccount"
+    null | "login" | "sync" | "rename" | "avatar" | "switch" | "logout" | "logoutAccount"
   >(null);
   const [switchPending, setSwitchPending] = useState<string | null>(null);
   const [switchPicked, setSwitchPicked] = useState<FolderRecord | null>(null);
-  const [pendingNutstore, setPendingNutstore] = useState("");
   const [loginEmail, setLoginEmail] = useState("");
   const [loginSecret, setLoginSecret] = useState("");
   const [renameName, setRenameName] = useState("");
   const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
   const avatarFileRef = useRef<HTMLInputElement>(null);
-  const [loginStage, setLoginStage] = useState<LoginStage | null>(null);
-  const [syncProgress, setSyncProgress] = useState(0);
-  const [demoMemos, setDemoMemos] = useStored("shimmer.demoMemos", false);
+  const [syncSpace, setSyncSpace] = useState("default");
+  const [syncPreview, setSyncPreview] = useState<SyncFile | null>(null);
+  const [syncBusy, setSyncBusy] = useState(false);
+  const syncLock = useRef(false);
+  const [syncError, setSyncError] = useState("");
+  const [connectedScope, setConnectedScope] = useState<string | null>(null);
+  const cloudSync = voiceScope ? getFolderData(cardsKey)?.cloudSync : undefined;
+  const loggedIn = !!(voiceScope && connectedScope === voiceScope && cloudSync);
+  useEffect(() => {
+    if (!voiceScope || !cloudSync?.account) return;
+    let live = true;
+    void invoke<boolean>("has_nutstore_connection", { scope: voiceScope, account: cloudSync.account })
+      .then((connected) => { if (live) setConnectedScope(connected ? voiceScope : null); })
+      .catch(() => { if (live) setConnectedScope(null); });
+    return () => { live = false; };
+  }, [voiceScope, cloudSync?.account]);
 
   /* 进入主界面即显示欢迎语（滑入、停 15 秒、滑走；P0 每打开一次都显示，P9 接真实消息队列） */
   useEffect(() => {
@@ -2105,7 +2061,6 @@ export default function App() {
       setAccountName(finalRec.accountName);
       setAvatarDataUrl(finalRec.avatar);
       setNutstoreAccount(finalRec.nutstoreAccount);
-      setLoggedIn(!!finalRec.nutstoreAccount);
       setFolderMissing(false);
       setDataCorrupt(false);
     },
@@ -2119,7 +2074,6 @@ export default function App() {
       setAccountName,
       setAvatarDataUrl,
       setNutstoreAccount,
-      setLoggedIn,
       setFolderMissing,
       setDataCorrupt,
     ],
@@ -2513,81 +2467,122 @@ export default function App() {
     catch { showToast("贴边状态保存失败"); }
   };
 
-  const handleLoginAttempt = (account: string, password: string) => {
-    if (!account || !password) {
-      showToast("先填坚果云账号和应用密码（演示可随便填）");
-      return;
-    }
-    setPendingNutstore(account);
-    setLoginStage("pending");
+  const closeAccountDialog = () => {
+    if (syncLock.current) return;
+    setDialog(null);
+    setLoginSecret("");
+    setSyncError("");
+    setSyncPreview(null);
   };
 
-  const finishLogin = useCallback((synced: boolean) => {
-    setLoginStage(null);
-    setLoggedIn(true);
-    setNutstoreAccount(pendingNutstore);
-    if (activeFolder && folders[activeFolder]) {
-      setFolders({
-        ...folders,
-        [activeFolder]: { ...folders[activeFolder], nutstoreAccount: pendingNutstore },
-      });
-    }
-    if (boot?.page === "login" && boot.from === "welcome") {
-      setTab("memos");
-      setSubByTab({ ...subByTab, memos: synced ? "" : "new" });
-    }
-    if (synced) {
-      setDemoMemos(true);
-      showToast("演示同步完成，已显示示例便签");
-    }
-    enterMain();
-  }, [activeFolder, boot, enterMain, folders, pendingNutstore, setDemoMemos, setFolders, setLoggedIn, setNutstoreAccount, setSubByTab, setTab, showToast, subByTab]);
+  const runCloudAction = async (operation: () => Promise<void>) => {
+    if (syncLock.current) return;
+    syncLock.current = true;
+    setSyncBusy(true);
+    setSyncError("");
+    try { await operation(); }
+    catch (error) { setSyncError(dataErrorMessage(error)); }
+    finally { syncLock.current = false; setSyncBusy(false); }
+  };
 
-  useEffect(() => {
-    if (loginStage === "pending") {
-      const timer = window.setTimeout(() => {
-        setLoginStage(pendingNutstore.toLowerCase() === DEMO_SYNC_ACCOUNT ? "found" : "empty");
-      }, 1000);
-      return () => window.clearTimeout(timer);
+  const loginFromMenu = () => void runCloudAction(async () => {
+    const account = loginEmail.trim().toLowerCase();
+    const space = syncSpace.trim().toLowerCase();
+    const data = getFolderData(cardsKey);
+    if (!voiceScope || !data) throw new Error("请先打开本地闪念账户");
+    if (!account || !loginSecret.trim()) throw new Error("请填写坚果云邮箱和应用密码");
+    if (!/^[a-z0-9-]{1,48}$/.test(space)) throw new Error("同步空间仅支持小写英文字母、数字和连字符");
+    const previous = data.cloudSync;
+    if (previous?.remoteId && (previous.account !== account || previous.space !== space)) {
+      throw new Error("该本地账户已绑定另一个同步空间，请使用原空间，或切换到另一个本地账户");
     }
-    if (loginStage === "syncing") {
-      const timer = window.setTimeout(() => {
-        if (syncProgress === 4) finishLogin(true);
-        else setSyncProgress(syncProgress + 1);
-      }, syncProgress === 4 ? 300 : 320);
-      return () => window.clearTimeout(timer);
-    }
-  }, [finishLogin, loginStage, pendingNutstore, syncProgress]);
-
-  const closeAccountDialog = () => { setDialog(null); setLoginSecret(""); };
-
-  const loginFromMenu = () => {
-    const account = loginEmail.trim();
-    if (!account || !loginSecret.trim()) { showToast("请填写邮箱和应用密码"); return; }
-    setLoggedIn(true);
+    const remote = await invoke<SyncFile>("connect_nutstore", { scope: voiceScope, account, password: loginSecret, space });
+    setLoginSecret("");
+    readSnapshot(remote);
+    const binding: CloudSync = previous?.account === account && previous.space === space ? previous : { account, space };
+    const latest = getFolderData(cardsKey);
+    if (!latest || latest.accountId !== voiceScope) throw new Error("本地账户已切换，请重新连接");
+    updateFolderData(cardsKey, { cloudSync: binding, profile: { ...latest.profile, nutstoreAccount: account } });
+    await flushFolderData(cardsKey);
     setNutstoreAccount(account);
-    if (activeFolder && folders[activeFolder]) {
-      setFolders({ ...folders, [activeFolder]: { ...folders[activeFolder], nutstoreAccount: account } });
-    }
-    closeAccountDialog();
-    showToast("已登录 · 坚果云（演示）");
-  };
+    setConnectedScope(voiceScope);
+    setSyncPreview(binding.remoteId ? null : remote);
+    setDialog("sync");
+  });
 
-  /* 退出坚果云登录后仍可以继续使用本地内容。 */
-  const exitNutstoreLogin = () => {
-    setLoggedIn(false);
-    setNutstoreAccount(null);
-    if (activeFolder && folders[activeFolder]) {
-      setFolders({ ...folders, [activeFolder]: { ...folders[activeFolder], nutstoreAccount: null } });
+  const syncNow = () => void runCloudAction(async () => {
+    const data = getFolderData(cardsKey);
+    const binding = data?.cloudSync;
+    if (!data || !binding || !voiceScope || !loggedIn) throw new Error("请先连接坚果云");
+    if (hasUnsavedNotes() || hasUnsavedFloats()) throw new Error("请先保存正在编辑的卡片，再同步");
+    const address = { scope: voiceScope, account: binding.account, space: binding.space };
+    await flushFolderData(cardsKey);
+    const file = syncPreview ?? await invoke<SyncFile>("read_nutstore", address);
+    const remote = readSnapshot(file);
+    if (binding.remoteId && (remote?.id !== binding.remoteId ||
+        Object.keys(binding.base ?? {}).some((id) => !Object.hasOwn(remote?.entries ?? {}, id)))) {
+      throw new Error("云端同步文件已丢失或被替换，已暂停同步。本地数据仍可使用。");
     }
-    closeAccountDialog();
-    showToast("已退出坚果云登录");
+    const atStart = getFolderData(cardsKey);
+    if (!atStart || atStart.accountId !== voiceScope) throw new Error("本地账户已切换，请重新同步");
+    const local = localEntries(atStart.cards, binding.base, atStart.deletedCardIds);
+    const merged = await mergeEntries(local, remote?.entries ?? {}, binding.base);
+    const id = remote?.id ?? crypto.randomUUID();
+    if (!remote || JSON.stringify(merged.entries) !== JSON.stringify(remote.entries)) {
+      try {
+        await invoke("write_nutstore", { ...address, etag: file.etag, create: !remote,
+          body: JSON.stringify({ version: 1, id, entries: merged.entries }) });
+      } catch (error) {
+        if (syncPreview) {
+          const fresh = await invoke<SyncFile>("read_nutstore", address).catch(() => null);
+          if (fresh) {
+            readSnapshot(fresh);
+            setSyncPreview(fresh);
+          }
+        }
+        throw error;
+      }
+    }
+    const base = await fingerprints(merged.entries);
+    const localBase = await fingerprints(local);
+    for (;;) {
+      const latest = getFolderData(cardsKey);
+      if (!latest || latest.accountId !== voiceScope) throw new Error("本地账户已切换，请重新同步");
+      const result = latest.cards === atStart.cards ? merged
+        : await mergeEntries(localEntries(latest.cards, localBase, latest.deletedCardIds), merged.entries, localBase);
+      if (getFolderData(cardsKey)?.cards !== latest.cards) continue;
+      updateFolderData(cardsKey, { cards: syncCards(result.entries, latest.cards),
+        cloudSync: { ...binding, remoteId: id, base, lastSync: Date.now() } });
+      window.dispatchEvent(new CustomEvent("shimmer-cards-changed", { detail: cardsKey }));
+      break;
+    }
+    await flushFolderData(cardsKey);
+    setSyncPreview(null);
+    setDialog(null);
+    showToast(merged.conflicts ? `同步完成，保留了 ${merged.conflicts} 份冲突副本` : "坚果云同步完成");
+  });
+
+  const openSync = () => void runCloudAction(async () => {
+    setDialog("sync");
+    if (!voiceScope || !cloudSync || cloudSync.remoteId) return;
+    const file = await invoke<SyncFile>("read_nutstore", { scope: voiceScope, account: cloudSync.account, space: cloudSync.space });
+    readSnapshot(file);
+    setSyncPreview(file);
+  });
+
+  const exitNutstoreLogin = () => {
+    const scope = voiceScope;
+    if (!scope) return;
+    void invoke("disconnect_nutstore", { scope }).then(() => {
+      setConnectedScope(null);
+      closeAccountDialog();
+      showToast("已断开坚果云，本地数据仍可使用");
+    }).catch((error) => showToast(dataErrorMessage(error)));
   };
 
   /* P1-5：退出账号 = 本地与坚果云一起退出，解绑当前文件夹，回到欢迎页；登记的文件夹记录保留，下次可再选 */
   const exitAccount = () => {
     if (recordingPending) { setDialog(null); showToast("请先完成当前录音，再退出账号"); return; }
-    setLoggedIn(false);
     setNutstoreAccount(null);
     setActiveFolder(null);
     setFolderMissing(false);
@@ -2609,15 +2604,14 @@ export default function App() {
     reader.readAsDataURL(file);
   };
 
-  const showingLoginResult = loginStage !== null && loginStage !== "pending";
-  const onboardingLoginResult = showingLoginResult && boot?.page === "login" && boot.from === "welcome";
-  const visibleTab = onboardingLoginResult ? "memos" : tab;
-  const sub = onboardingLoginResult ? "new" : subByTab[tab] ?? (tab === "news" ? "interest" : "");
+  const visibleTab = tab;
+  const sub = subByTab[tab] ?? (tab === "news" ? "interest" : "");
+  const previewCount = syncPreview ? Object.values(readSnapshot(syncPreview)?.entries ?? {}).filter(Boolean).length : null;
 
   return (
     <WorkspaceFrame maximized={maximized} cards={boot === null ? cards : []} jump={jumpToCard} unpin={toggleCardPin}>
     <div className="app-shell" data-theme={theme} data-font-size={fontSize}>
-      {(boot === null || showingLoginResult) && (
+      {boot === null && (
       <header
         className="titlebar"
         onPointerDown={beginWindowDrag}
@@ -2627,7 +2621,7 @@ export default function App() {
           <span className="brand-text">闪念</span>
         </div>
         <div className="title-actions">
-          {(boot === null || showingLoginResult) && (
+          {boot === null && (
             <>
               <button
                 type="button"
@@ -2717,7 +2711,7 @@ export default function App() {
         />
       )}
 
-      {loadingFolder ? <main className="content-stage" role="status">正在打开本地数据…</main> : boot !== null && !showingLoginResult ? (
+      {loadingFolder ? <main className="content-stage" role="status">正在打开本地数据…</main> : boot !== null ? (
         <main
           className="content-stage boot-stage"
           onPointerDown={beginWindowDrag}
@@ -2727,7 +2721,6 @@ export default function App() {
             accountName={accountName}
             activeFolder={activeFolder}
             onNavigate={setBoot}
-            onBackToMain={() => setBoot(null)}
             onBackToRecovery={() => goRecovery(recoveryReason)}
             onReopenSwitch={() => {
               setBoot(null);
@@ -2735,8 +2728,6 @@ export default function App() {
             }}
             onFolderReady={handleFolderReady}
             onRegisterFolder={registerFolder}
-            onLoginAttempt={handleLoginAttempt}
-            loginPending={loginStage === "pending"}
             showToast={showToast}
           />
         </main>
@@ -2813,9 +2804,7 @@ export default function App() {
                 recordingList={<RecordingList recording={recording} folder={activeFolder} sub={sub}
                   asr={activeAsr} tencent={tencentAsr} doubao={doubaoAsr} summary={summary} notice={showToast} saveNote={saveRecordingNote}
                   onConnect={(provider) => { setSpeechSetup(provider); setSettingsOpen(true); }} />}
-                demoMemos={demoMemos && nutstoreAccount?.toLowerCase() === DEMO_SYNC_ACCOUNT}
-                localCards={(visibleTab === "memos" || visibleTab === "notes") &&
-                  (sub !== "" || visibleTab !== "memos" || !demoMemos || nutstoreAccount?.toLowerCase() !== DEMO_SYNC_ACCOUNT || cards.some((card) => card.kind === "memos") || cardsFailed) ?
+                localCards={(visibleTab === "memos" || visibleTab === "notes") ?
                   <CardsPane scope={cardsKey} kind={visibleTab} sub={sub} cards={cards} failed={cardsFailed} selected={selectedCard} aiEngine={summary}
                     select={setSelectedCard} close={() => { setSelectedCard(null); if (sub === "new") onSub("new"); }}
                     save={saveCard} togglePin={toggleCardPin} toggleFloat={toggleFloat} floats={floats} clearTrash={(ids) => {
@@ -2832,7 +2821,17 @@ export default function App() {
             loggedIn={loggedIn}
             message={bbMessage}
             onMessageDone={() => setBbMessage(null)}
-            onOpenLogin={() => { setLoginEmail(nutstoreAccount ?? ""); setLoginSecret(""); setDialog("login"); }}
+            onOpenLogin={() => {
+              setLoginEmail(cloudSync?.account ?? nutstoreAccount ?? "");
+              setSyncSpace(cloudSync?.space ?? "default");
+              setLoginSecret("");
+              setSyncError("");
+              setDialog("login");
+            }}
+            onSync={openSync}
+            syncStatus={syncBusy ? "坚果云处理中…" : loggedIn && cloudSync?.lastSync
+              ? `已同步 ${new Date(cloudSync.lastSync).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}`
+              : loggedIn ? "坚果云 · 待同步" : ""}
             onOpenRename={() => {
               setRenameName(accountName);
               setDialog("rename");
@@ -2873,14 +2872,19 @@ export default function App() {
         <Modal onClose={closeAccountDialog} className="account-dialog">
           <span className="account-dialog-icon"><FeatherIcon kind="login" /></span>
           <div className="confirm-title">登录坚果云</div>
-          <p className="confirm-text">填邮箱和应用密码。</p>
+          <p className="confirm-text">使用坚果云 WebDAV。每台设备填写一次邮箱和应用密码。</p>
           <form onSubmit={(event) => { event.preventDefault(); loginFromMenu(); }}>
             <div className="account-login-label"><label htmlFor="account-login-email">邮箱</label><a href="https://www.jianguoyun.com" target="_blank" rel="noopener noreferrer">去坚果云注册</a></div>
             <input className="boot-input" id="account-login-email" value={loginEmail} autoComplete="off" onChange={(event) => setLoginEmail(event.target.value)} />
             <label className="account-field-label" htmlFor="account-login-secret">应用密码</label>
             <input className="boot-input" id="account-login-secret" value={loginSecret} type="password" placeholder="坚果云生成的应用密码" autoComplete="off" onChange={(event) => setLoginSecret(event.target.value)} />
+            <label className="account-field-label" htmlFor="account-sync-space">同步空间</label>
+            <input className="boot-input" id="account-sync-space" value={syncSpace} maxLength={48}
+              disabled={syncBusy || !!cloudSync?.remoteId} onChange={(event) => setSyncSpace(event.target.value)} />
+            <p className="engine-note">同一账户的两台设备使用相同的空间名称，通常保留 default。</p>
+            {syncError && <p className="recording-error" role="alert">{syncError}</p>}
             <div className="modal-actions">
-              <button className="btn-primary" type="submit">登录</button>
+              <button className="btn-primary" type="submit" disabled={syncBusy}>{syncBusy ? "正在连接…" : "测试并连接"}</button>
               <button className="btn-ghost" type="button" onClick={closeAccountDialog}>取消</button>
             </div>
           </form>
@@ -2972,40 +2976,25 @@ export default function App() {
         />
       )}
 
-      {showingLoginResult && (
-        <Modal onClose={() => undefined} className="boot-login-result">
-          <div className="boot-login-result-icon">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" />
-              {loginStage === "empty" ? <path d="M5.5 5.5l13 13" /> : loginStage === "found" ? <path d="m9.3 14.6 1.9 1.9 3.6-3.9" /> : <path d="M12 11v6m-2.5-2.5L12 17l2.5-2.5" />}
-            </svg>
+      {dialog === "sync" && (
+        <Modal onClose={closeAccountDialog} className="account-dialog">
+          <div className="confirm-title">{syncPreview ? "确认首次同步" : "坚果云同步"}</div>
+          <p className="confirm-text">同步空间 {cloudSync?.space}</p>
+          {cloudSync?.lastSync && <p className="engine-note">上次同步 {new Date(cloudSync.lastSync).toLocaleString("zh-CN")}</p>}
+          {previewCount !== null && <p className="confirm-text">
+            本地 {cards.length} 条，云端 {previewCount} 条。确认后合并两边的便签、笔记和回收站。
+          </p>}
+          {syncError && <p className="recording-error" role="alert">{syncError}</p>}
+          <div className="modal-actions">
+            {!cloudSync?.remoteId && !syncPreview && !syncBusy
+              ? <button type="button" className="btn-primary" onClick={openSync}>重试读取云端</button>
+              : <button type="button" className="btn-primary" disabled={syncBusy}
+                  onClick={syncNow}>{syncBusy ? "正在同步…" : syncPreview ? "确认合并并同步" : "立即同步"}</button>}
+            <button type="button" className="btn-ghost" disabled={syncBusy} onClick={closeAccountDialog}>关闭</button>
           </div>
-          {loginStage === "empty" && <>
-            <div className="confirm-title">云端暂无数据</div>
-            <p className="confirm-text">这个账号还没同步过闪念。先进闪念，从空的开始写。</p>
-            <div className="modal-actions">
-              <button type="button" className="btn-primary" onClick={() => finishLogin(false)}>进入闪念</button>
-            </div>
-          </>}
-          {loginStage === "found" && <>
-            <div className="confirm-title">发现云端记录</div>
-            <p className="confirm-text">坚果云里有 <b>{DEMO_SYNC_MEMOS.length} 条便签</b>，同步到这台设备吗？</p>
-            <div className="modal-actions">
-              <button type="button" className="btn-primary" onClick={() => {
-                setSyncProgress(0);
-                setLoginStage("syncing");
-              }}>同步到这台设备</button>
-              <button type="button" className="btn-ghost" onClick={() => finishLogin(false)}>先不用</button>
-            </div>
-          </>}
-          {loginStage === "syncing" && <>
-            <div className="confirm-title">正在同步</div>
-            <p className="confirm-text">从坚果云下载到这台设备</p>
-            <progress className="sync-progress" max={4} value={syncProgress} aria-label="同步进度" />
-            <div className="sync-progress-count">{Math.round(DEMO_SYNC_MEMOS.length * syncProgress / 4)} / {DEMO_SYNC_MEMOS.length} 条</div>
-          </>}
         </Modal>
       )}
+
     </div>
     </WorkspaceFrame>
   );

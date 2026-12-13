@@ -10,6 +10,7 @@ mod recording_storage;
 mod tencent_asr;
 mod model_download;
 mod note_clipboard;
+mod nutstore;
 
 #[tauri::command]
 fn exit_shimmer(window: tauri::WebviewWindow, app: tauri::AppHandle) -> Result<(), String> {
@@ -29,6 +30,11 @@ fn main() {
             attached_windows::set_workspace_topmost,
             attached_windows::raise_floating_cards,
             attached_windows::set_workspace_visibility,
+            nutstore::connect_nutstore,
+            nutstore::disconnect_nutstore,
+            nutstore::has_nutstore_connection,
+            nutstore::read_nutstore,
+            nutstore::write_nutstore,
             folder_data::read_folder_data,
             folder_data::write_folder_data,
             folder_data::write_backup_file,

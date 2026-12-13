@@ -168,8 +168,39 @@ export function SettingsPage({
 }) {
   const [expanded, setExpanded] = useState<string[]>(() => speechSetup ? ["transcription"] : []);
   const [draftProvider, setDraftProvider] = useState(speechSetup ?? asrProvider);
+  const [speechConnected, setSpeechConnected] = useState<boolean | null>(null);
+  const [speechRevision, refreshSpeech] = useState(0);
+  useEffect(() => {
+    let live = true;
+    setSpeechConnected(null);
+    const scope = tencentAsr.scope;
+    if (scope) {
+      const doubao = asrProvider === "doubao-standard";
+      void Promise.all([
+        invoke<boolean>("has_model_key", { engine: doubao ? "asr-doubao" : "asr-tencent", scope }),
+        doubao ? invoke<{ settings: unknown }>("read_recording_storage", { scope }) : null,
+      ]).then(([key, storage]) => {
+        if (live) setSpeechConnected(key && (doubao ? !!storage?.settings : !!(tencentAsr.appId && tencentAsr.secretId)));
+      }).catch(() => { if (live) setSpeechConnected(false); });
+    } else setSpeechConnected(false);
+    return () => { live = false; };
+  }, [asrProvider, speechRevision, tencentAsr.scope, tencentAsr.appId, tencentAsr.secretId]);
   const activeAi = aiState.profiles.find((profile) => profile.id === aiState.activeId) ?? aiState.profiles[0];
   const [aiKeys, setAiKeys] = useState<Record<string, boolean>>({});
+  const [aiChecking, setAiChecking] = useState(!!aiScope);
+  useEffect(() => {
+    if (!aiScope) return;
+    let live = true;
+    void Promise.all(aiState.profiles.map(async (profile) => {
+      const exists = await invoke<boolean>("has_model_key", { engine: profile.credential, scope: aiScope }).catch(() => false);
+      return [profile.id, exists] as const;
+    })).then((results) => {
+      if (!live) return;
+      setAiKeys((current) => ({ ...Object.fromEntries(results), ...current }));
+      setAiChecking(false);
+    });
+    return () => { live = false; };
+  }, [aiScope]);
   const aiConfigured = (profile: AiProfile) => !!(profile.apiUrl.trim() && profile.modelId.trim() && aiKeys[profile.id]);
   const aiLabel = (profile: AiProfile) => profile.name.trim() ||
     (profile.id === "doubao" ? "火山豆包" : profile.id === "hunyuan" ? "腾讯混元" : "自定义模型");
@@ -473,12 +504,12 @@ export function SettingsPage({
           icon="settings-transcription"
           title="转写引擎"
           sub="选引擎 · 填凭据"
-          value={speechName(asrProvider)}
+          value={speechConnected ? speechName(asrProvider) : speechConnected === null ? "正在读取…" : "未连接"}
           panel="transcription" expanded={expanded.includes("transcription")}
           onToggle={() => toggle("transcription")}
         >
           <SpeechConnection key={draftProvider} provider={draftProvider} active={asrProvider} tencent={tencentAsr}
-            folder={recordingFolder} recordings={testRecordings} select={chooseProvider} saved={onSaveSpeech} />
+            folder={recordingFolder} recordings={testRecordings} select={chooseProvider} saved={onSaveSpeech} onConnectionChanged={() => refreshSpeech((value) => value + 1)} />
           <div className="engine-card">
             <div className="engine-head"><span className="engine-title">本地语音识别</span></div>
             <p className="engine-note">Whisper large-v3 · ggml-large-v3.bin · 约 3.1 GB。</p>
@@ -494,7 +525,7 @@ export function SettingsPage({
         </SetRow>
 
         <SetRow icon="settings-summary" title="AI 引擎" sub="在线大模型 · 纪要 / 摘要"
-          value={activeAiConnected ? aiLabel(activeAi) : "未连接"}
+          value={activeAiConnected ? aiLabel(activeAi) : aiChecking ? "正在读取…" : "未连接"}
           panel="summary" expanded={expanded.includes("summary")} onToggle={() => toggle("summary")}>
           <div className="speech-settings">
             <div className="engine-head">

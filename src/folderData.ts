@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import type { LocalCard } from "./cardStore";
+import type { CloudSync } from "./nutstoreSync";
 import { imageData } from "./InlineImage";
 
 export type AccountProfile = { accountName: string; avatar: string | null; nutstoreAccount: string | null };
@@ -12,6 +13,8 @@ export type FolderData = {
   profile: AccountProfile;
   view: AccountView;
   cards: LocalCard[];
+  cloudSync?: CloudSync;
+  deletedCardIds?: string[];
 };
 
 const tabs: AccountTab[] = ["memos", "notes", "recording", "news"];
@@ -20,7 +23,7 @@ const folders = new Map<string, { path: string; data: FolderData; pending: Promi
 const isObject = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 
-function isCard(card: unknown): card is LocalCard {
+export function isCard(card: unknown): card is LocalCard {
   return isObject(card) && typeof card.id === "string" && card.id.length > 0 &&
     (card.kind === "memos" || card.kind === "notes") && typeof card.title === "string" &&
     Number.isFinite(card.updatedAt) && typeof card.body === "string" &&
@@ -46,7 +49,16 @@ function readData(value: unknown): FolderData {
       !(view.selected == null || typeof view.selected === "string")) {
     throw new Error("账号资料或界面设置无效");
   }
-  return { version: 1, accountId: typeof value.accountId === "string" ? value.accountId : undefined, profile: profile as AccountProfile, view: view as AccountView, cards };
+  const sync = value.cloudSync;
+  const cloudSync = isObject(sync) && typeof sync.account === "string" &&
+    typeof sync.space === "string" && /^[a-z0-9-]{1,48}$/.test(sync.space) &&
+    (sync.remoteId === undefined || typeof sync.remoteId === "string") &&
+    (sync.lastSync === undefined || Number.isFinite(sync.lastSync)) &&
+    (sync.base === undefined || (isObject(sync.base) && Object.values(sync.base).every((hash) =>
+      hash === null || (typeof hash === "string" && /^[a-f0-9]{64}$/.test(hash))))) ? sync as CloudSync : undefined;
+  const deletedCardIds = Array.isArray(value.deletedCardIds) &&
+    value.deletedCardIds.every((id) => typeof id === "string" && id.length > 0) ? value.deletedCardIds as string[] : undefined;
+  return { version: 1, cloudSync, deletedCardIds, accountId: typeof value.accountId === "string" ? value.accountId : undefined, profile: profile as AccountProfile, view: view as AccountView, cards };
 }
 
 export async function openFolderData(folder: string) {

@@ -1167,3 +1167,4 @@ body.caption-overlay-body { background: transparent; overflow: hidden; }
 .am-head { padding: 8px 12px 6px; font-size: var(--font-sm); font-weight: 700; color: var(--text); border-bottom: 1px solid var(--border); margin-bottom: 4px; }
 
 .recording-count-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.bb-sync-status { color: var(--muted); font-size: var(--font-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

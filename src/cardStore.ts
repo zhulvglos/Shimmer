@@ -72,7 +72,9 @@ export function cardTitle(card: LocalCard) {
 
 export function removeTrashedCards(key: string, kind: CardKind, ids: string[]) {
   const cards = readCards(key);
-  const updated = cards.filter((card) => card.kind !== kind || !card.deletedAt || !ids.includes(card.id));
-  if (!updateFolderData(key, { cards: updated })) localStorage.setItem(key, JSON.stringify(updated));
+  const removed = new Set(cards.filter((card) => card.kind === kind && !!card.deletedAt && ids.includes(card.id)).map((card) => card.id));
+  const updated = cards.filter((card) => !removed.has(card.id));
+  const deletedCardIds = [...new Set([...(getFolderData(key)?.deletedCardIds ?? []), ...removed])];
+  if (!updateFolderData(key, { cards: updated, deletedCardIds })) localStorage.setItem(key, JSON.stringify(updated));
   window.dispatchEvent(new CustomEvent(changed, { detail: key }));
 }

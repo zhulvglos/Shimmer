@@ -43,6 +43,7 @@ fn main() {
             recordings::rename_recording,
             recordings::export_recording_wav,
             recordings::move_recording_to_trash,
+            recordings::delete_recordings,
             model_download::open_model_download,
             model_download::open_external_url,
             model_download::check_local_model_file,

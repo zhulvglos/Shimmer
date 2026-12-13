@@ -240,6 +240,26 @@ pub async fn update(folder: String, id: String, action: &'static str, content: O
 }
 
 #[tauri::command]
+pub async fn delete_recordings(window: tauri::WebviewWindow, folder: String, ids: Vec<String>) -> Result<()> {
+    check_main(&window)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _write = WRITES.lock().map_err(|_| "录音数据库暂时无法写入")?;
+        let folder = absolute(folder)?;
+        for id in &ids {
+            let recording = read(&folder, id)?;
+            if !recording.deleted { return Err("只能彻底删除回收站里的录音".into()); }
+        }
+        for id in &ids {
+            let recording = read(&folder, id)?;
+            let audio = folder.join(&recording.path);
+            if audio.is_file() { fs::remove_file(&audio).map_err(|_| "录音文件删除失败")?; }
+            fs::remove_file(metadata(&folder, id)?).map_err(|_| "录音记录删除失败")?;
+        }
+        Ok(())
+    }).await.map_err(|err| err.to_string())?
+}
+
+#[tauri::command]
 pub async fn rename_recording(window: tauri::WebviewWindow, folder: String, id: String, title: String) -> Result<Recording> {
     check_main(&window)?;
     let title = title.trim();

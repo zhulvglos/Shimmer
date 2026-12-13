@@ -1176,3 +1176,10 @@ body.caption-overlay-body { background: transparent; overflow: hidden; }
 .ai-engine-menu button.selected { background: var(--tint); color: var(--accent-hover); font-weight: 700; }
 
 .am-head { padding: 8px 12px 6px; font-size: var(--font-sm); font-weight: 700; color: var(--text); border-bottom: 1px solid var(--border); margin-bottom: 4px; }
+
+.recording-count-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.recording-recycle-actions { display: flex; align-items: center; gap: 6px; }
+.recording-row { display: flex; align-items: flex-start; gap: 6px; }
+.recording-row > .card-swipe, .recording-row > article, .recording-row > div:not(.recording-check) { flex: 1; min-width: 0; }
+.recording-check { margin-top: 14px; flex: none; }
+.ai-detail .engine-field input, .ai-detail .device-select { background: var(--surface); }

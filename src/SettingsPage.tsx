@@ -219,7 +219,6 @@ export function SettingsPage({
   const [chosenFile, setChosenFile] = useState("");
   const [importTarget, setImportTarget] = useState<"memos" | "notes">("memos");
   const [modelInfo, setModelInfo] = useState("");
-  const [aiMenuOpen, setAiMenuOpen] = useState(false);
   const [modelFile, setModelFile] = useState(() => localStorage.getItem("shimmer.localModelFile") || "");
   const pickModel = async () => {
     try {
@@ -497,29 +496,13 @@ export function SettingsPage({
                 <span className="set-sub">在线大模型 · 纪要 / 摘要</span>
               </span>
             </button>
-            <span className="ai-engine-picker">
-              <button type="button" className="ai-engine-value" aria-label="选择 AI 模型" aria-haspopup="listbox" aria-expanded={aiMenuOpen}
-                onClick={() => setAiMenuOpen((value) => !value)}
-                onKeyDown={(e) => { if (e.key === "Escape") setAiMenuOpen(false); }}>
-                {activeAi.name}<span aria-hidden="true"> ›</span>
-              </button>
-              {aiMenuOpen && <span className="ai-engine-menu" role="listbox" aria-label="AI 模型">
-                {aiState.profiles.map((profile) => (
-                  <button type="button" key={profile.id} role="option" aria-selected={profile.id === activeAi.id}
-                    className={profile.id === activeAi.id ? "selected" : ""}
-                    onClick={() => { onAiState({ ...aiState, activeId: profile.id }); setAiMenuOpen(false); }}>
-                    {profile.id === activeAi.id ? "✓ " : ""}{profile.name}
-                  </button>
-                ))}
-              </span>}
-            </span>
+            <span className="ai-engine-value">{activeAi.name}</span>
             <button type="button" className="ai-engine-chevron" aria-label="展开 AI 引擎配置"
               aria-expanded={expanded.includes("summary")} onClick={() => toggle("summary")}>
               <span className={`set-chevron${expanded.includes("summary") ? " open" : ""}`}><Chevron dir="right" /></span>
             </button>
           </div>
-          {expanded.includes("summary") && <div className="set-detail">
-            <div className="engine-card selected">
+          {expanded.includes("summary") && <div className="set-detail ai-detail">
               <div className="engine-head">
                 <strong>大模型</strong>
                 <span className="engine-badge">{activeAi.apiUrl.trim() && activeAi.modelId.trim() ? "已填写" : "未配置"}</span>
@@ -530,14 +513,11 @@ export function SettingsPage({
                   <option key={profile.id} value={profile.id}>{profile.name}{profile.apiUrl.trim() && profile.modelId.trim() ? " · 已填写" : " · 未配置"}</option>
                 ))}
               </select>
-              {!activeAi.apiUrl.trim() && activeAi.id !== "custom" && <p className="speech-account-help">
+              {activeAi.id !== "custom" && <p className="speech-account-help">
                 还没有{activeAi.id === "doubao" ? "火山引擎" : "腾讯云"}账号？ <a href={activeAi.id === "doubao" ? "https://console.volcengine.com/ark" : "https://console.cloud.tencent.com/tokenhub"}
                   onClick={(event) => { event.preventDefault(); void invoke("open_external_url", { url: activeAi.id === "doubao" ? "https://console.volcengine.com/ark" : "https://console.cloud.tencent.com/tokenhub" }).catch(() => {}); }}>去注册并开通大模型 ›</a>
-                <small>{activeAi.id === "doubao"
-                  ? "开通后填 API 地址 https://ark.cn-beijing.volces.com/api/v3 和模型 ID"
-                  : "开通后填 API 地址 https://tokenhub.tencentmaas.com/v1 和模型 ID"}</small>
+                <small>开通后在控制台获取 API 地址、模型 ID 和 API Key，填到下面</small>
               </p>}
-              <p className="engine-note">每个模型单独保存自己的 API Key，切换不覆盖。只用在线，不接本地。</p>
               <label className="engine-field">
                 <span>名称</span>
                 <input type="text" value={activeAi.name}
@@ -556,7 +536,6 @@ export function SettingsPage({
               <ModelConnection key={activeAi.id} engine="summary"
                 config={{ apiUrl: activeAi.apiUrl, modelId: activeAi.modelId, credential: activeAi.credential }} />
               <p className="engine-note">测试使用内置文字。生成纪要、摘要或推荐标签时会向当前模型发送正文。</p>
-            </div>
           </div>}
         </div>
 

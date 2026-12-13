@@ -265,6 +265,20 @@ export function RecordingList({ recording, folder, sub, asr, tencent, doubao, su
   const [progress, setProgress] = useState("");
   const [error, setError] = useState<{ id: string; message: string } | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
+  const [checked, setChecked] = useState<Set<string>>(new Set());
+  useEffect(() => { setChecked(new Set()); }, [sub]);
+  const deleteChecked = async (ids: string[]) => {
+    if (!folder || !ids.length) return;
+    if (!await confirm(`彻底删除 ${ids.length} 条录音？音频文件和转写记录都会一起删除，无法恢复。`, {
+      title: ids.length > 1 ? "清空回收站？" : "彻底删除录音？", okLabel: "彻底删除", cancelLabel: "取消",
+    })) return;
+    try {
+      await invoke("delete_recordings", { folder, ids });
+      setChecked(new Set());
+      await recording.reload();
+      notice(`已彻底删除 ${ids.length} 条录音`);
+    } catch (error) { setError({ id: ids[0], message: audioError(error, "删除失败，请重试") }); }
+  };
   useEffect(() => {
     if (recording.recentlySaved) setSelected(recording.recentlySaved);
   }, [recording.recentlySaved]);
@@ -326,9 +340,23 @@ export function RecordingList({ recording, folder, sub, asr, tencent, doubao, su
     </div>}
     {recording.loadError && <div role="alert">{recording.loadError} <button onClick={() => void recording.reload()}>重新读取</button></div>}
     {error && selected !== error.id && <p role="alert" className="recording-error">{error.message}</p>}
-    <p className="recording-count">{sub === "recycle" ? "回收站" : sub === "transcribed" ? "已转写" : sub === "untranscribed" ? "未转写" : "录音"} · {entries.length} 条</p>
+    <div className="recording-count-row">
+      <p className="recording-count">{sub === "recycle" ? "回收站" : sub === "transcribed" ? "已转写" : sub === "untranscribed" ? "未转写" : "录音"} · {entries.length} 条</p>
+      {sub === "recycle" && entries.length > 0 && <span className="recording-recycle-actions">
+        {checked.size > 0 && <button type="button" className="btn-ghost" onClick={() => void deleteChecked([...checked])}>删除选中 {checked.size} 条</button>}
+        <button type="button" className="collapse-btn" aria-label="清空回收站" title="清空回收站"
+          onClick={() => void deleteChecked(entries.map((item) => item.id))}><FigIcon name="secondary-recycle" /></button>
+      </span>}
+    </div>
     {entries.length === 0 && <p className="empty-card">{sub ? "这里还没有录音" : "还没有录音，点上方的话筒图标开始录"}</p>}
-    {folder && entries.map((item) => <RecordingCard key={item.id} item={item} open={selected === item.id}
+    {folder && entries.map((item) => <div key={item.id} className="recording-row">
+      {sub === "recycle" && <input type="checkbox" className="trash-select recording-check" aria-label={`选中 ${recordingTitle(item)}`}
+        checked={checked.has(item.id)} onChange={() => setChecked((prev) => {
+          const next = new Set(prev);
+          if (next.has(item.id)) next.delete(item.id); else next.add(item.id);
+          return next;
+        })} />}
+      <RecordingCard item={item} open={selected === item.id}
       toggle={() => { setError(null); setSelected(selected === item.id ? null : item.id); }}
       folder={folder} busy={!!busy || recording.transcribing.has(item.id)}
       progress={recording.transcribing.has(item.id) ? "正在发送录音，等待转写结果…" : busy === item.id ? progress : ""}
@@ -337,6 +365,6 @@ export function RecordingList({ recording, folder, sub, asr, tencent, doubao, su
       exportNote={() => {
         const words = item.transcript || item.liveCaptions?.map((line) => line.text).join("\n");
         if (words) saveNote(recordingTitle(item), words);
-      }} />)}
+      }} /></div>)}
   </section>;
 }

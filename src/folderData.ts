@@ -15,6 +15,7 @@ export type FolderData = {
   cards: LocalCard[];
   cloudSync?: CloudSync;
   deletedCardIds?: string[];
+  cardDeletions?: Record<string, number>;
 };
 
 const tabs: AccountTab[] = ["memos", "notes", "recording", "news"];
@@ -54,11 +55,16 @@ function readData(value: unknown): FolderData {
     typeof sync.space === "string" && /^[a-z0-9-]{1,48}$/.test(sync.space) &&
     (sync.remoteId === undefined || typeof sync.remoteId === "string") &&
     (sync.lastSync === undefined || Number.isFinite(sync.lastSync)) &&
+    (sync.cleanedAudio === undefined || (Array.isArray(sync.cleanedAudio) &&
+      sync.cleanedAudio.every((key) => typeof key === "string" && /^[a-f0-9-]{36}-[a-f0-9]{64}$/.test(key)))) &&
     (sync.base === undefined || (isObject(sync.base) && Object.values(sync.base).every((hash) =>
       hash === null || (typeof hash === "string" && /^[a-f0-9]{64}$/.test(hash))))) ? sync as CloudSync : undefined;
   const deletedCardIds = Array.isArray(value.deletedCardIds) &&
     value.deletedCardIds.every((id) => typeof id === "string" && id.length > 0) ? value.deletedCardIds as string[] : undefined;
-  return { version: 1, cloudSync, deletedCardIds, accountId: typeof value.accountId === "string" ? value.accountId : undefined, profile: profile as AccountProfile, view: view as AccountView, cards };
+  const cardDeletions = isObject(value.cardDeletions) && Object.values(value.cardDeletions)
+    .every((time) => typeof time === "number" && Number.isSafeInteger(time) && time > 0)
+    ? value.cardDeletions as Record<string, number> : undefined;
+  return { version: 1, cloudSync, deletedCardIds, cardDeletions, accountId: typeof value.accountId === "string" ? value.accountId : undefined, profile: profile as AccountProfile, view: view as AccountView, cards };
 }
 
 export async function openFolderData(folder: string) {

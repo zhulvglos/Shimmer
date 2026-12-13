@@ -160,3 +160,74 @@ pub async fn write_nutstore(window: tauri::WebviewWindow, scope: String, account
     let result = request.body(body).send().await.map_err(network)?;
     if result.status().is_success() { Ok(()) } else { Err(status_error(result.status())) }
 }
+
+fn recording_location(space: &str, key: &str) -> Result<(String, String)> {
+    sync_url(space)?;
+    if !crate::recordings::valid_audio_key(key) {
+        return Err("云端录音标识无效".into());
+    }
+    let directory = format!("{DIRECTORY}{space}-audio/");
+    let url = format!("{directory}{key}.webm");
+    Ok((directory, url))
+}
+
+#[tauri::command]
+pub async fn upload_nutstore_audio(window: tauri::WebviewWindow, scope: String, account: String, space: String,
+    folder: String, id: String, key: String) -> Result<()> {
+    check_main(&window)?;
+    let (directory, url) = recording_location(&space, &key)?;
+    let password = stored_secret(&scope, &account)?;
+    let http = client()?;
+    for collection in [DIRECTORY, directory.as_str()] {
+        let response = http.request(Method::from_bytes(b"MKCOL").expect("valid method"), collection)
+            .basic_auth(&account, Some(&password)).send().await.map_err(network)?;
+        if !response.status().is_success() && response.status() != StatusCode::METHOD_NOT_ALLOWED {
+            return Err(status_error(response.status()));
+        }
+    }
+    let bytes = crate::recordings::audio_for_sync(folder, id, key).await?;
+    let response = http.put(&url).basic_auth(&account, Some(&password)).header(header::IF_NONE_MATCH, "*")
+        .header(header::CONTENT_TYPE, "audio/webm").body(bytes).send().await.map_err(network)?;
+    if response.status().is_success() || response.status() == StatusCode::PRECONDITION_FAILED { Ok(()) }
+    else { Err(status_error(response.status())) }
+}
+
+#[tauri::command]
+pub async fn download_nutstore_audio(window: tauri::WebviewWindow, scope: String, account: String, space: String,
+    folder: String, id: String, key: String) -> Result<()> {
+    check_main(&window)?;
+    let (_, url) = recording_location(&space, &key)?;
+    let password = stored_secret(&scope, &account)?;
+    let mut response = client()?.get(url).basic_auth(&account, Some(&password)).send().await.map_err(network)?;
+    if response.status() != StatusCode::OK { return Err(status_error(response.status())); }
+    if response.content_length().is_some_and(|size| size > LIMIT as u64) {
+        return Err("单条录音超过 96 MB 同步上限".into());
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(network)? {
+        if bytes.len() + chunk.len() > LIMIT { return Err("单条录音超过 96 MB 同步上限".into()); }
+        bytes.extend_from_slice(&chunk);
+    }
+    crate::recordings::stage_sync_audio(folder, id, key, bytes).await
+}
+
+#[tauri::command]
+pub async fn remove_nutstore_audio(window: tauri::WebviewWindow, scope: String, account: String, space: String,
+    key: String) -> Result<()> {
+    check_main(&window)?;
+    let (_, url) = recording_location(&space, &key)?;
+    let password = stored_secret(&scope, &account)?;
+    let http = client()?;
+    let file = read_remote(http.get(sync_url(&space)?).basic_auth(&account, Some(&password))
+        .send().await.map_err(network)?).await?;
+    let manifest: serde_json::Value = serde_json::from_str(file.body.as_deref().ok_or("同步文件不可用")?)
+        .map_err(|_| "同步文件无法读取")?;
+    let entries = manifest.get("recordings").and_then(|value| value.as_object()).ok_or("录音同步状态不可用")?;
+    if entries.values().any(|value| value.get("audio").and_then(|value| value.as_str()) == Some(&key)
+        && value.get("removedAt").is_none()) {
+        return Err("录音仍被云端记录使用，暂不清理".into());
+    }
+    let response = http.delete(url).basic_auth(&account, Some(&password)).send().await.map_err(network)?;
+    if response.status().is_success() || response.status() == StatusCode::NOT_FOUND { Ok(()) }
+    else { Err(status_error(response.status())) }
+}

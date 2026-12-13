@@ -35,11 +35,22 @@ export function readLegacyCards(key: string): LocalCard[] {
   return value as LocalCard[];
 }
 
+function sharedCardState(card: LocalCard) {
+  return JSON.stringify([card.title, card.body, card.lines, card.tags, card.reminderAt,
+    card.deletedAt, !!card.favorite, card.kind]);
+}
+
 export function changeCard(key: string, id: string, edit: (card: LocalCard | undefined) => LocalCard | undefined) {
   const cards = readCards(key);
   const current = cards.find((card) => card.id === id);
   const result = edit(current);
-  const next = result && { ...result, createdAt: current?.createdAt ?? current?.updatedAt ?? result.createdAt ?? result.updatedAt };
+  const next = result && { ...result,
+    updatedAt: current
+      ? sharedCardState(current) !== sharedCardState(result)
+        ? Math.max(Date.now(), current.updatedAt + 1, result.updatedAt)
+        : current.updatedAt
+      : result.updatedAt,
+    createdAt: current?.createdAt ?? current?.updatedAt ?? result.createdAt ?? result.updatedAt };
   const updated = next ? [next, ...cards.filter((card) => card.id !== id)] : cards.filter((card) => card.id !== id);
   if (!updateFolderData(key, { cards: updated })) localStorage.setItem(key, JSON.stringify(updated));
   window.dispatchEvent(new CustomEvent(changed, { detail: key }));
@@ -74,7 +85,10 @@ export function removeTrashedCards(key: string, kind: CardKind, ids: string[]) {
   const cards = readCards(key);
   const removed = new Set(cards.filter((card) => card.kind === kind && !!card.deletedAt && ids.includes(card.id)).map((card) => card.id));
   const updated = cards.filter((card) => !removed.has(card.id));
-  const deletedCardIds = [...new Set([...(getFolderData(key)?.deletedCardIds ?? []), ...removed])];
-  if (!updateFolderData(key, { cards: updated, deletedCardIds })) localStorage.setItem(key, JSON.stringify(updated));
+  const now = Date.now();
+  const cardDeletions = { ...getFolderData(key)?.cardDeletions,
+    ...Object.fromEntries(cards.filter((card) => removed.has(card.id))
+      .map((card) => [card.id, Math.max(now, card.updatedAt + 1)])) };
+  if (!updateFolderData(key, { cards: updated, cardDeletions })) localStorage.setItem(key, JSON.stringify(updated));
   window.dispatchEvent(new CustomEvent(changed, { detail: key }));
 }

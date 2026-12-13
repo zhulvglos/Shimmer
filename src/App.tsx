@@ -20,7 +20,7 @@ import { useCaptionOverlay } from "./CaptionOverlay";
 import { beginWindowDrag, isMovingWindow, revealDockedWindow, setWorkspaceVisible } from "./DesktopDock";
 import { BrowserCardWindows, useCardWindows } from "./CardWindows";
 import { cardTitle, cardStorageKey, changeCard, removeTrashedCards, readLegacyCards, useLocalCards, type LocalCard } from "./cardStore";
-import { fingerprints, localEntries, mergeEntries, readSnapshot, syncCards, type CloudSync, type SyncFile } from "./nutstoreSync";
+import { fingerprints, isDeletion, localEntries, mergeEntries, readSnapshot, syncCards, type CloudSync, type Entries, type RecordingData, type SyncFile } from "./nutstoreSync";
 import { AvatarCrop } from "./AvatarCrop";
 import {
   attachFolderData, createFolderData, dataErrorMessage, flushFolderData, getFolderData, loadFolderBackup,
@@ -2513,8 +2513,9 @@ export default function App() {
   const syncNow = () => void runCloudAction(async () => {
     const data = getFolderData(cardsKey);
     const binding = data?.cloudSync;
-    if (!data || !binding || !voiceScope || !loggedIn) throw new Error("请先连接坚果云");
+    if (!data || !binding || !voiceScope || !loggedIn || !activeFolder) throw new Error("请先连接坚果云");
     if (hasUnsavedNotes() || hasUnsavedFloats()) throw new Error("请先保存正在编辑的卡片，再同步");
+    if (recordingPending || recording.transcribing.size) throw new Error("请先完成录音或转写，再同步");
     const address = { scope: voiceScope, account: binding.account, space: binding.space };
     await flushFolderData(cardsKey);
     const file = syncPreview ?? await invoke<SyncFile>("read_nutstore", address);
@@ -2525,13 +2526,33 @@ export default function App() {
     }
     const atStart = getFolderData(cardsKey);
     if (!atStart || atStart.accountId !== voiceScope) throw new Error("本地账户已切换，请重新同步");
-    const local = localEntries(atStart.cards, binding.base, atStart.deletedCardIds);
+    const local = localEntries(atStart.cards, binding.base, atStart.deletedCardIds, atStart.cardDeletions);
     const merged = await mergeEntries(local, remote?.entries ?? {}, binding.base);
     const id = remote?.id ?? crypto.randomUUID();
-    if (!remote || JSON.stringify(merged.entries) !== JSON.stringify(remote.entries)) {
+    const folder = activeFolder;
+    const expected = await invoke<Entries<RecordingData>>("read_recording_sync_state", { folder });
+    const remoteRecordings = remote?.recordings ?? {};
+    const audioMerge = await mergeEntries(expected, remoteRecordings);
+    const liveAudio = Object.values(audioMerge.entries).filter((row) => !isDeletion(row)) as RecordingData[];
+    const remoteKeys = new Set(Object.values(remoteRecordings).flatMap((row) => isDeletion(row) ? [] : [row.audio]));
+    const localSource = new Map(Object.values(expected).flatMap((row) => isDeletion(row) ? [] : [[row.audio, row.id] as const]));
+    for (const row of liveAudio) {
+      if (remoteKeys.has(row.audio)) continue;
+      const source = localSource.get(row.audio);
+      if (!source) throw new Error("找不到同步所需的原录音");
+      await invoke("upload_nutstore_audio", { ...address, folder, id: source, key: row.audio });
+      remoteKeys.add(row.audio);
+    }
+    for (const row of liveAudio) {
+      const current = expected[row.id];
+      if (current && !isDeletion(current) && current.audio === row.audio) continue;
+      await invoke("download_nutstore_audio", { ...address, folder, id: row.id, key: row.audio });
+    }
+    if (remote?.version !== 2 || JSON.stringify(merged.entries) !== JSON.stringify(remote.entries)
+        || JSON.stringify(audioMerge.entries) !== JSON.stringify(remoteRecordings)) {
       try {
         await invoke("write_nutstore", { ...address, etag: file.etag, create: !remote,
-          body: JSON.stringify({ version: 1, id, entries: merged.entries }) });
+          body: JSON.stringify({ version: 2, id, entries: merged.entries, recordings: audioMerge.entries }) });
       } catch (error) {
         if (syncPreview) {
           const fresh = await invoke<SyncFile>("read_nutstore", address).catch(() => null);
@@ -2543,23 +2564,38 @@ export default function App() {
         throw error;
       }
     }
+    await invoke("apply_recording_sync", { folder, expected, entries: audioMerge.entries });
+    await recording.reload();
+    const activeKeys = new Set(liveAudio.map((row) => row.audio));
+    const cleanedAudio = new Set((binding.cleanedAudio ?? []).filter((key) => !activeKeys.has(key)));
+    const obsolete = new Set(Object.values(audioMerge.entries).flatMap((row) =>
+      row && isDeletion(row) && row.audio && !activeKeys.has(row.audio) && !cleanedAudio.has(row.audio) ? [row.audio] : []));
+    let cleanupFailed = false;
+    for (const key of obsolete) {
+      try {
+        await invoke("remove_nutstore_audio", { ...address, key });
+        cleanedAudio.add(key);
+      } catch { cleanupFailed = true; }
+    }
     const base = await fingerprints(merged.entries);
     const localBase = await fingerprints(local);
     for (;;) {
       const latest = getFolderData(cardsKey);
       if (!latest || latest.accountId !== voiceScope) throw new Error("本地账户已切换，请重新同步");
       const result = latest.cards === atStart.cards ? merged
-        : await mergeEntries(localEntries(latest.cards, localBase, latest.deletedCardIds), merged.entries, localBase);
+        : await mergeEntries(localEntries(latest.cards, localBase, latest.deletedCardIds, latest.cardDeletions), merged.entries, localBase);
       if (getFolderData(cardsKey)?.cards !== latest.cards) continue;
       updateFolderData(cardsKey, { cards: syncCards(result.entries, latest.cards),
-        cloudSync: { ...binding, remoteId: id, base, lastSync: Date.now() } });
+        cloudSync: { ...binding, remoteId: id, base, cleanedAudio: [...cleanedAudio], lastSync: Date.now() } });
       window.dispatchEvent(new CustomEvent("shimmer-cards-changed", { detail: cardsKey }));
       break;
     }
     await flushFolderData(cardsKey);
     setSyncPreview(null);
     setDialog(null);
-    showToast(merged.conflicts ? `同步完成，保留了 ${merged.conflicts} 份冲突副本` : "坚果云同步完成");
+    const conflicts = merged.conflicts + audioMerge.conflicts;
+    showToast(cleanupFailed ? "同步完成，部分云端录音待下次清理"
+      : conflicts ? `同步完成，保留了 ${conflicts} 份冲突副本` : "坚果云同步完成");
   });
 
   const openSync = () => void runCloudAction(async () => {
@@ -2606,7 +2642,9 @@ export default function App() {
 
   const visibleTab = tab;
   const sub = subByTab[tab] ?? (tab === "news" ? "interest" : "");
-  const previewCount = syncPreview ? Object.values(readSnapshot(syncPreview)?.entries ?? {}).filter(Boolean).length : null;
+  const preview = syncPreview ? readSnapshot(syncPreview) : null;
+  const previewCount = syncPreview ? Object.values(preview?.entries ?? {}).filter((row) => !isDeletion(row)).length : null;
+  const previewRecordings = Object.values(preview?.recordings ?? {}).filter((row) => !isDeletion(row)).length;
 
   return (
     <WorkspaceFrame maximized={maximized} cards={boot === null ? cards : []} jump={jumpToCard} unpin={toggleCardPin}>
@@ -2982,7 +3020,7 @@ export default function App() {
           <p className="confirm-text">同步空间 {cloudSync?.space}</p>
           {cloudSync?.lastSync && <p className="engine-note">上次同步 {new Date(cloudSync.lastSync).toLocaleString("zh-CN")}</p>}
           {previewCount !== null && <p className="confirm-text">
-            本地 {cards.length} 条，云端 {previewCount} 条。确认后合并两边的便签、笔记和回收站。
+            便签和笔记本地 {cards.length} 条，云端 {previewCount} 条。录音本地 {recording.recordings.length} 条，云端 {previewRecordings} 条。
           </p>}
           {syncError && <p className="recording-error" role="alert">{syncError}</p>}
           <div className="modal-actions">

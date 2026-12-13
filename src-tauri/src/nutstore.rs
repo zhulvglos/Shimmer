@@ -89,13 +89,19 @@ pub struct RemoteFile {
     etag: Option<String>,
 }
 
+fn strong_etag(value: &str) -> Option<String> {
+    let token = value.trim();
+    let content = token.strip_prefix('"')?.strip_suffix('"')?;
+    (content.bytes().all(|b| b == 0x21 || (0x23..=0x7e).contains(&b))).then(|| token.to_owned())
+}
+
 async fn read_remote(mut response: Response) -> Result<RemoteFile> {
     if response.status() == StatusCode::NOT_FOUND {
         return Ok(RemoteFile { body: None, etag: None });
     }
     if response.status() != StatusCode::OK { return Err(status_error(response.status())); }
     let etag = response.headers().get(header::ETAG).and_then(|value| value.to_str().ok())
-        .filter(|value| value.starts_with('"') && value.ends_with('"')).map(str::to_owned);
+        .and_then(strong_etag);
     if response.content_length().is_some_and(|size| size > LIMIT as u64) {
         return Err("云端同步文件超过 96 MB".into());
     }
@@ -106,6 +112,74 @@ async fn read_remote(mut response: Response) -> Result<RemoteFile> {
     }
     let content = String::from_utf8(bytes).map_err(|_| "云端同步文件格式无效")?;
     Ok(RemoteFile { body: Some(content), etag })
+}
+
+#[derive(Clone, Copy)]
+enum VersionSource { Head, Property }
+
+fn property_etag(xml: &str) -> Option<String> {
+    let document = roxmltree::Document::parse(xml).ok()?;
+    let root = document.root_element();
+    if !root.has_tag_name(("DAV:", "multistatus")) { return None; }
+    let mut responses = root.children().filter(|node| node.has_tag_name(("DAV:", "response")));
+    let response = responses.next()?;
+    if responses.next().is_some() { return None; }
+    response.children().filter(|node| node.has_tag_name(("DAV:", "propstat")))
+        .find_map(|status_block| {
+            let status = status_block.children().find(|node| node.has_tag_name(("DAV:", "status")))?.text()?;
+            if status.split_whitespace().nth(1) != Some("200") { return None; }
+            let properties = status_block.children().find(|node| node.has_tag_name(("DAV:", "prop")))?;
+            let field = properties.children().find(|node| node.has_tag_name(("DAV:", "getetag")))?;
+            strong_etag(field.text()?)
+        })
+}
+
+async fn metadata_etag(http: &Client, url: &str, account: &str, password: &str, source: VersionSource) -> Result<Option<String>> {
+    let request = match source {
+        VersionSource::Head => http.head(url),
+        VersionSource::Property => http.request(Method::from_bytes(b"PROPFIND").expect("valid method"), url)
+            .header("Depth", "0").header(header::CONTENT_TYPE, "application/xml; charset=utf-8")
+            .body(r#"<d:propfind xmlns:d="DAV:"><d:prop><d:getetag/></d:prop></d:propfind>"#),
+    };
+    let mut response = request.basic_auth(account, Some(password)).header(header::CACHE_CONTROL, "no-cache")
+        .send().await.map_err(network)?;
+    match source {
+        VersionSource::Head if response.status() == StatusCode::OK => Ok(response.headers().get(header::ETAG)
+            .and_then(|value| value.to_str().ok()).and_then(strong_etag)),
+        VersionSource::Property if response.status() == StatusCode::MULTI_STATUS => {
+            let mut body = Vec::new();
+            while let Some(chunk) = response.chunk().await.map_err(network)? {
+                if body.len() + chunk.len() > 128 * 1024 { return Ok(None); }
+                body.extend_from_slice(&chunk);
+            }
+            Ok(std::str::from_utf8(&body).ok().and_then(property_etag))
+        }
+        _ => Ok(None),
+    }
+}
+
+async fn get_remote(http: &Client, url: &str, account: &str, password: &str) -> Result<RemoteFile> {
+    read_remote(http.get(url).basic_auth(account, Some(password)).header(header::CACHE_CONTROL, "no-cache")
+        .send().await.map_err(network)?).await
+}
+
+async fn read_versioned(http: &Client, url: &str, account: &str, password: &str) -> Result<RemoteFile> {
+    let initial = get_remote(http, url, account, password).await?;
+    if initial.body.is_none() || initial.etag.is_some() { return Ok(initial); }
+    for source in [VersionSource::Head, VersionSource::Property] {
+        let Some(before) = metadata_etag(http, url, account, password, source).await? else { continue; };
+        // A separate metadata read may see a different revision. Only pair it
+        // with a fresh body bracketed by two matching strong version tags.
+        let mut fresh = get_remote(http, url, account, password).await?;
+        if fresh.etag.is_some() { return Ok(fresh); }
+        let after = metadata_etag(http, url, account, password, source).await?;
+        if fresh.body.is_none() || after.as_deref() != Some(before.as_str()) {
+            return Err("读取期间云端同步文件已变更，请重新同步".into());
+        }
+        fresh.etag = Some(before);
+        return Ok(fresh);
+    }
+    Ok(initial)
 }
 
 #[tauri::command]
@@ -119,7 +193,7 @@ pub async fn connect_nutstore(window: tauri::WebviewWindow, scope: String, accou
     let response = http.request(Method::from_bytes(b"PROPFIND").expect("valid method"), ROOT)
         .header("Depth", "0").basic_auth(account, Some(password)).send().await.map_err(network)?;
     if !response.status().is_success() { return Err(status_error(response.status())); }
-    let remote = read_remote(http.get(url).basic_auth(account, Some(password)).send().await.map_err(network)?).await?;
+    let remote = read_versioned(&http, &url, account, password).await?;
     #[cfg(windows)]
     credential(&scope)?.set_password(&format!("{account}\n{password}"))
         .map_err(|_| "无法保存到 Windows 凭据管理器".to_owned())?;
@@ -132,8 +206,7 @@ pub async fn connect_nutstore(window: tauri::WebviewWindow, scope: String, accou
 pub async fn read_nutstore(window: tauri::WebviewWindow, scope: String, account: String, space: String) -> Result<RemoteFile> {
     check_main(&window)?;
     let password = stored_secret(&scope, &account)?;
-    let response = client()?.get(sync_url(&space)?).basic_auth(account, Some(password)).send().await.map_err(network)?;
-    read_remote(response).await
+    read_versioned(&client()?, &sync_url(&space)?, &account, &password).await
 }
 
 #[tauri::command]
@@ -152,10 +225,10 @@ pub async fn write_nutstore(window: tauri::WebviewWindow, scope: String, account
             return Err(status_error(mkdir.status()));
         }
         request = request.header(header::IF_NONE_MATCH, "*");
-    } else if let Some(tag) = etag.filter(|tag| tag.starts_with('"') && tag.ends_with('"')) {
+    } else if let Some(tag) = etag.as_deref().and_then(strong_etag) {
         request = request.header(header::IF_MATCH, tag);
     } else {
-        return Err("坚果云未提供可用于并发保护的版本标识，已暂停上传".into());
+        return Err("坚果云未返回可安全覆盖的文件版本。两边数据已保留，请勿删除云端同步文件。".into());
     }
     let result = request.body(body).send().await.map_err(network)?;
     if result.status().is_success() { Ok(()) } else { Err(status_error(result.status())) }

@@ -2533,6 +2533,11 @@ export default function App() {
     const expected = await invoke<Entries<RecordingData>>("read_recording_sync_state", { folder });
     const remoteRecordings = remote?.recordings ?? {};
     const audioMerge = await mergeEntries(expected, remoteRecordings);
+    const willWrite = remote?.version !== 2 || JSON.stringify(merged.entries) !== JSON.stringify(remote.entries) ||
+      JSON.stringify(audioMerge.entries) !== JSON.stringify(remoteRecordings);
+    if (willWrite && remote && !file.etag) {
+      throw new Error("坚果云未返回可安全覆盖的文件版本。两边数据已保留，请勿删除云端同步文件。");
+    }
     const liveAudio = Object.values(audioMerge.entries).filter((row) => !isDeletion(row)) as RecordingData[];
     const remoteKeys = new Set(Object.values(remoteRecordings).flatMap((row) => isDeletion(row) ? [] : [row.audio]));
     const localSource = new Map(Object.values(expected).flatMap((row) => isDeletion(row) ? [] : [[row.audio, row.id] as const]));
@@ -2548,8 +2553,7 @@ export default function App() {
       if (current && !isDeletion(current) && current.audio === row.audio) continue;
       await invoke("download_nutstore_audio", { ...address, folder, id: row.id, key: row.audio });
     }
-    if (remote?.version !== 2 || JSON.stringify(merged.entries) !== JSON.stringify(remote.entries)
-        || JSON.stringify(audioMerge.entries) !== JSON.stringify(remoteRecordings)) {
+    if (willWrite) {
       try {
         await invoke("write_nutstore", { ...address, etag: file.etag, create: !remote,
           body: JSON.stringify({ version: 2, id, entries: merged.entries, recordings: audioMerge.entries }) });

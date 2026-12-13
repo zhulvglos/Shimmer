@@ -100,7 +100,8 @@ function RecordingPlayback({ item, player, folder, onError }: {
   </div>;
 }
 
-function RecordingCard({ item, open, toggle, folder, busy, progress, error, act, exportNote, asr, summary, onError }: {
+function RecordingCard({ item, open, toggle, folder, busy, progress, error, act, exportNote, asr, summary, onError, trashSelection }: {
+  trashSelection?: { checked: boolean; disabled: boolean };
   item: SavedRecording; open: boolean; toggle: () => void; folder: string; busy: boolean; progress: string; error: string;
   act: (command: string, params?: Record<string, unknown>) => Promise<boolean>;
   exportNote: () => void; asr: OnlineEngine; summary: OnlineEngine; onError: (message: string) => void;
@@ -170,7 +171,10 @@ function RecordingCard({ item, open, toggle, folder, busy, progress, error, act,
       }}
       onPointerUp={(event) => finish(event, false)} onPointerCancel={(event) => finish(event, true)}
       onLostPointerCapture={(event) => finish(event, true)}>
-      <header className="recording-entry-head">
+      <header className="recording-entry-head" onClick={trashSelection && !trashSelection.disabled ? toggle : undefined}>
+        {trashSelection && <input type="checkbox" className="trash-select" aria-label={`选中 ${previousTitle}`}
+          checked={trashSelection.checked} disabled={trashSelection.disabled}
+          onClick={(event) => event.stopPropagation()} onChange={toggle} />}
         <div className="recording-entry-heading">
           {open && !item.deleted && editing
             ? <input className="recording-title-input" aria-label="录音标题" autoFocus maxLength={120} value={title}
@@ -187,7 +191,7 @@ function RecordingCard({ item, open, toggle, folder, busy, progress, error, act,
         <span className={`recording-badge${!hasWords && !item.transcribeFailed ? " muted" : ""}`}>
           {progress ? "转写中…" : hasWords ? "已转写" : item.transcribeFailed ? "转写失败" : "未转写"}
         </span>
-        {!editing && <button type="button" className={`recording-toggle${open ? " recording-toggle-open" : ""}`}
+        {!editing && !trashSelection && <button type="button" className={`recording-toggle${open ? " recording-toggle-open" : ""}`}
           aria-label={`${open ? "收起" : "展开"} ${previousTitle}`} aria-expanded={open}
           onClick={(event) => {
             if (suppress.current && event.detail > 0) { suppress.current = false; return; }
@@ -265,19 +269,38 @@ export function RecordingList({ recording, folder, sub, asr, tencent, doubao, su
   const [progress, setProgress] = useState("");
   const [error, setError] = useState<{ id: string; message: string } | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
-  const [checked, setChecked] = useState<Set<string>>(new Set());
-  useEffect(() => { setChecked(new Set()); }, [sub]);
+  const [checked, setChecked] = useState<Set<string> | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  useEffect(() => { setChecked(null); setSelected(null); setError(null); }, [sub, folder]);
+  const selecting = sub === "recycle" && checked !== null;
+  const toggleChecked = (id: string) => setChecked((previous) => {
+    if (!previous) return previous;
+    const next = new Set(previous);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    return next;
+  });
   const deleteChecked = async (ids: string[]) => {
-    if (!folder || !ids.length) return;
-    if (!await confirm(`彻底删除 ${ids.length} 条录音？音频文件和转写记录都会一起删除，无法恢复。`, {
-      title: ids.length > 1 ? "清空回收站？" : "彻底删除录音？", okLabel: "彻底删除", cancelLabel: "取消",
-    })) return;
+    if (!folder || !ids.length || busyRef.current) return;
+    busyRef.current = true;
+    setDeleting(true);
+    setError(null);
     try {
+      if (!await confirm(`将永久删除选中的 ${ids.length} 条录音及其音频和转写记录，无法恢复。`, {
+        title: "永久删除？", okLabel: "确认删除", cancelLabel: "取消",
+      })) return;
       await invoke("delete_recordings", { folder, ids });
-      setChecked(new Set());
+      setChecked(null);
+      setSelected(null);
       await recording.reload();
       notice(`已彻底删除 ${ids.length} 条录音`);
-    } catch (error) { setError({ id: ids[0], message: audioError(error, "删除失败，请重试") }); }
+    } catch (error) {
+      await recording.reload();
+      setError({ id: ids[0], message: audioError(error, "删除失败，请重试") });
+    } finally {
+      busyRef.current = false;
+      setDeleting(false);
+    }
   };
   useEffect(() => {
     if (recording.recentlySaved) setSelected(recording.recentlySaved);
@@ -287,6 +310,9 @@ export function RecordingList({ recording, folder, sub, asr, tencent, doubao, su
     return sub === "recycle" ? item.deleted : !item.deleted &&
       (sub === "transcribed" ? hasWords : sub === "untranscribed" ? !hasWords : true);
   });
+
+  const selectedTrash = entries.filter((item) => checked?.has(item.id)).map((item) => item.id);
+  const allSelected = entries.length > 0 && selectedTrash.length === entries.length;
 
   const act = async (id: string, command: string, params: Record<string, unknown> = {}) => {
     if (!folder || busyRef.current) return false;
@@ -340,24 +366,34 @@ export function RecordingList({ recording, folder, sub, asr, tencent, doubao, su
     </div>}
     {recording.loadError && <div role="alert">{recording.loadError} <button onClick={() => void recording.reload()}>重新读取</button></div>}
     {error && selected !== error.id && <p role="alert" className="recording-error">{error.message}</p>}
-    <div className="recording-count-row">
-      <p className="recording-count">{sub === "recycle" ? "回收站" : sub === "transcribed" ? "已转写" : sub === "untranscribed" ? "未转写" : "录音"} · {entries.length} 条</p>
-      {sub === "recycle" && entries.length > 0 && <span className="recording-recycle-actions">
-        {checked.size > 0 && <button type="button" className="btn-ghost" onClick={() => void deleteChecked([...checked])}>删除选中 {checked.size} 条</button>}
-        <button type="button" className="collapse-btn" aria-label="清空回收站" title="清空回收站"
-          onClick={() => void deleteChecked(entries.map((item) => item.id))}><FigIcon name="secondary-recycle" /></button>
-      </span>}
+    <div className={sub === "recycle" ? "count-bar" : "recording-count-row"}>
+      <span className={sub === "recycle" ? undefined : "recording-count"}>{sub === "recycle" ? "回收站" : sub === "transcribed" ? "已转写" : sub === "untranscribed" ? "未转写" : "录音"} · {entries.length} 条</span>
+      {sub === "recycle" && <div className="card-count-actions">
+        {selecting && <>
+          <button type="button" className="trash-select-all" disabled={deleting || !entries.length}
+            onClick={() => setChecked(new Set(allSelected ? [] : entries.map((item) => item.id)))}>
+            {allSelected ? "取消全选" : "全选"}
+          </button>
+          <button type="button" className="count-export" aria-label="退出多选" title="退出多选"
+            disabled={deleting} onClick={() => setChecked(null)}>×</button>
+        </>}
+        <button type="button" className="count-export" aria-pressed={selecting}
+          aria-label={selecting ? "删除所选" : "多选删除"} title={selecting ? "删除所选" : "多选删除"}
+          disabled={deleting || !!busy || (selecting ? !selectedTrash.length : !entries.length)}
+          onClick={() => {
+            if (selecting) void deleteChecked(selectedTrash);
+            else { setSelected(null); setChecked(new Set()); }
+          }}><FigIcon name="secondary-recycle" /></button>
+      </div>}
     </div>
-    {entries.length === 0 && <p className="empty-card">{sub ? "这里还没有录音" : "还没有录音，点上方的话筒图标开始录"}</p>}
-    {folder && entries.map((item) => <div key={item.id} className="recording-row">
-      {sub === "recycle" && <input type="checkbox" className="trash-select recording-check" aria-label={`选中 ${recordingTitle(item)}`}
-        checked={checked.has(item.id)} onChange={() => setChecked((prev) => {
-          const next = new Set(prev);
-          if (next.has(item.id)) next.delete(item.id); else next.add(item.id);
-          return next;
-        })} />}
-      <RecordingCard item={item} open={selected === item.id}
-      toggle={() => { setError(null); setSelected(selected === item.id ? null : item.id); }}
+    {entries.length === 0 && <p className="empty-card">{sub === "recycle" ? "回收站是空的" : sub ? "这里还没有录音" : "还没有录音，点上方的话筒图标开始录"}</p>}
+    {folder && entries.map((item) => <RecordingCard key={item.id} item={item} open={!selecting && selected === item.id}
+      trashSelection={selecting ? { checked: !!checked?.has(item.id), disabled: deleting } : undefined}
+      toggle={() => {
+        if (selecting) { if (!deleting) toggleChecked(item.id); return; }
+        setError(null);
+        setSelected(selected === item.id ? null : item.id);
+      }}
       folder={folder} busy={!!busy || recording.transcribing.has(item.id)}
       progress={recording.transcribing.has(item.id) ? "正在发送录音，等待转写结果…" : busy === item.id ? progress : ""}
       error={error?.id === item.id ? error.message : ""} asr={asr} summary={summary}
@@ -365,6 +401,6 @@ export function RecordingList({ recording, folder, sub, asr, tencent, doubao, su
       exportNote={() => {
         const words = item.transcript || item.liveCaptions?.map((line) => line.text).join("\n");
         if (words) saveNote(recordingTitle(item), words);
-      }} /></div>)}
+      }} />)}
   </section>;
 }

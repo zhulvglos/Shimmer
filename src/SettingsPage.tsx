@@ -120,6 +120,7 @@ export function SettingsPage({
   recordingFolder,
   testRecordings,
   onSaveSpeech,
+  aiScope,
   aiState,
   onAiState,
   mic,
@@ -149,6 +150,7 @@ export function SettingsPage({
   recordingFolder: string | null;
   testRecordings: SavedRecording[];
   onSaveSpeech: (config: OnlineEngine, activate: boolean) => void;
+  aiScope?: string;
   aiState: AiProfilesState;
   onAiState: (v: AiProfilesState) => void;
   mic: string;
@@ -167,6 +169,11 @@ export function SettingsPage({
   const [expanded, setExpanded] = useState<string[]>(() => speechSetup ? ["transcription"] : []);
   const [draftProvider, setDraftProvider] = useState(speechSetup ?? asrProvider);
   const activeAi = aiState.profiles.find((profile) => profile.id === aiState.activeId) ?? aiState.profiles[0];
+  const [aiKeys, setAiKeys] = useState<Record<string, boolean>>({});
+  const aiConfigured = (profile: AiProfile) => !!(profile.apiUrl.trim() && profile.modelId.trim() && aiKeys[profile.id]);
+  const aiLabel = (profile: AiProfile) => profile.name.trim() ||
+    (profile.id === "doubao" ? "火山豆包" : profile.id === "hunyuan" ? "腾讯混元" : "自定义模型");
+  const activeAiConnected = aiConfigured(activeAi);
   const updateAiProfile = (changes: Partial<AiProfile>) => onAiState({
     ...aiState,
     profiles: aiState.profiles.map((profile) => profile.id === activeAi.id ? { ...profile, ...changes } : profile),
@@ -486,58 +493,46 @@ export function SettingsPage({
           </div>
         </SetRow>
 
-        <div className="set-row-wrap" data-panel="summary">
-          <div className="set-row ai-engine-row">
-            <button type="button" className="ai-engine-toggle" aria-expanded={expanded.includes("summary")}
-              onClick={() => toggle("summary")}>
-              <span className="set-icon"><FigIcon name="settings-summary" /></span>
-              <span className="set-texts">
-                <span className="set-title">AI 引擎</span>
-                <span className="set-sub">在线大模型 · 纪要 / 摘要</span>
-              </span>
-            </button>
-            <span className="ai-engine-value">{activeAi.name}</span>
-            <button type="button" className="ai-engine-chevron" aria-label="展开 AI 引擎配置"
-              aria-expanded={expanded.includes("summary")} onClick={() => toggle("summary")}>
-              <span className={`set-chevron${expanded.includes("summary") ? " open" : ""}`}><Chevron dir="right" /></span>
-            </button>
+        <SetRow icon="settings-summary" title="AI 引擎" sub="在线大模型 · 纪要 / 摘要"
+          value={activeAiConnected ? aiLabel(activeAi) : "未连接"}
+          panel="summary" expanded={expanded.includes("summary")} onToggle={() => toggle("summary")}>
+          <div className="speech-settings">
+            <div className="engine-head">
+              <strong>大模型</strong>
+              <span className="engine-badge">{activeAiConnected ? "已连接" : "未连接"}</span>
+            </div>
+            <select aria-label="大模型" className="device-select speech-select" value={activeAi.id} disabled={!aiScope}
+              onChange={(e) => onAiState({ ...aiState, activeId: e.target.value })}>
+              {aiState.profiles.map((profile) => (
+                <option key={profile.id} value={profile.id}>{aiLabel(profile)}{aiConfigured(profile) ? " · 已连接" : " · 未连接"}</option>
+              ))}
+            </select>
+            {!activeAiConnected && activeAi.id !== "custom" && <p className="speech-account-help">
+              还没有{activeAi.id === "doubao" ? "火山引擎" : "腾讯云"}账号？ <a href={activeAi.id === "doubao" ? "https://console.volcengine.com/ark" : "https://console.cloud.tencent.com/tokenhub"}
+                onClick={(event) => { event.preventDefault(); void invoke("open_external_url", { url: activeAi.id === "doubao" ? "https://console.volcengine.com/ark" : "https://console.cloud.tencent.com/tokenhub" }).catch(() => {}); }}>去注册并开通大模型 ›</a>
+              <small>开通后在控制台获取 API 地址、模型 ID 和 API Key，填到下面</small>
+            </p>}
+            <label className="engine-field">
+              <span>名称</span>
+              <input type="text" disabled={!aiScope} value={activeAi.name}
+                onChange={(e) => updateAiProfile({ name: e.target.value })} />
+            </label>
+            <label className="engine-field">
+              <span>API 地址</span>
+              <input type="text" placeholder="在此填入接口地址" disabled={!aiScope} value={activeAi.apiUrl}
+                onChange={(e) => updateAiProfile({ apiUrl: e.target.value })} />
+            </label>
+            <label className="engine-field">
+              <span>模型 ID</span>
+              <input type="text" disabled={!aiScope} value={activeAi.modelId}
+                onChange={(e) => updateAiProfile({ modelId: e.target.value })} />
+            </label>
+            <ModelConnection key={activeAi.id}
+              config={{ apiUrl: activeAi.apiUrl, modelId: activeAi.modelId, credential: activeAi.credential, scope: aiScope }}
+              onSaved={(saved) => setAiKeys((keys) => ({ ...keys, [activeAi.id]: saved }))} />
+            <p className="engine-note">测试使用内置文字。生成纪要、摘要或推荐标签时会向当前模型发送正文。</p>
           </div>
-          {expanded.includes("summary") && <div className="set-detail ai-detail">
-              <div className="engine-head">
-                <strong>大模型</strong>
-                <span className="engine-badge">{activeAi.apiUrl.trim() && activeAi.modelId.trim() ? "已填写" : "未配置"}</span>
-              </div>
-              <select aria-label="大模型" className="device-select speech-select" value={activeAi.id}
-                onChange={(e) => onAiState({ ...aiState, activeId: e.target.value })}>
-                {aiState.profiles.map((profile) => (
-                  <option key={profile.id} value={profile.id}>{profile.name}{profile.apiUrl.trim() && profile.modelId.trim() ? " · 已填写" : " · 未配置"}</option>
-                ))}
-              </select>
-              {activeAi.id !== "custom" && <p className="speech-account-help">
-                还没有{activeAi.id === "doubao" ? "火山引擎" : "腾讯云"}账号？ <a href={activeAi.id === "doubao" ? "https://console.volcengine.com/ark" : "https://console.cloud.tencent.com/tokenhub"}
-                  onClick={(event) => { event.preventDefault(); void invoke("open_external_url", { url: activeAi.id === "doubao" ? "https://console.volcengine.com/ark" : "https://console.cloud.tencent.com/tokenhub" }).catch(() => {}); }}>去注册并开通大模型 ›</a>
-                <small>开通后在控制台获取 API 地址、模型 ID 和 API Key，填到下面</small>
-              </p>}
-              <label className="engine-field">
-                <span>名称</span>
-                <input type="text" value={activeAi.name}
-                  onChange={(e) => updateAiProfile({ name: e.target.value })} />
-              </label>
-              <label className="engine-field">
-                <span>API 地址</span>
-                <input type="text" placeholder="在此填入接口地址" value={activeAi.apiUrl}
-                  onChange={(e) => updateAiProfile({ apiUrl: e.target.value })} />
-              </label>
-              <label className="engine-field">
-                <span>模型 ID</span>
-                <input type="text" value={activeAi.modelId}
-                  onChange={(e) => updateAiProfile({ modelId: e.target.value })} />
-              </label>
-              <ModelConnection key={activeAi.id} engine="summary"
-                config={{ apiUrl: activeAi.apiUrl, modelId: activeAi.modelId, credential: activeAi.credential }} />
-              <p className="engine-note">测试使用内置文字。生成纪要、摘要或推荐标签时会向当前模型发送正文。</p>
-          </div>}
-        </div>
+        </SetRow>
 
         <div className="set-row-wrap">
           <div className="set-row">

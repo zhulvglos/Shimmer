@@ -1377,16 +1377,10 @@ export interface AiProfile {
 }
 export interface AiProfilesState { profiles: AiProfile[]; activeId: string }
 export const AI_SLOTS: AiProfile[] = [
-  { id: "doubao", name: "火山豆包", apiUrl: "", modelId: "", credential: "summary" },
-  { id: "hunyuan", name: "腾讯混元", apiUrl: "", modelId: "", credential: "summary-hunyuan" },
-  { id: "custom", name: "自定义模型", apiUrl: "", modelId: "", credential: "summary-custom" },
+  { id: "doubao", name: "", apiUrl: "", modelId: "", credential: "summary" },
+  { id: "hunyuan", name: "", apiUrl: "", modelId: "", credential: "summary-hunyuan" },
+  { id: "custom", name: "", apiUrl: "", modelId: "", credential: "summary-custom" },
 ];
-export function aiProfileName(apiUrl: string): string {
-  if (apiUrl.includes("volces.com")) return "火山豆包";
-  if (apiUrl.includes("tencentmaas.com") || apiUrl.includes("hunyuan")) return "腾讯混元";
-  return "自定义模型";
-}
-
 export const DOUBAO_ASR_DEFAULTS: OnlineEngine = {
   provider: "doubao-standard",
   apiUrl: "https://openspeech.bytedance.com/api/v3/auc/bigmodel/submit",
@@ -1967,28 +1961,17 @@ export default function App() {
   const tencentAsr: OnlineEngine = { ...TENCENT_ASR_DEFAULTS, ...voice?.tencent, scope: voiceScope };
   const doubaoAsr = { ...DOUBAO_ASR_DEFAULTS, scope: voiceScope };
   const activeAsr = asrProvider === "doubao-standard" ? doubaoAsr : tencentAsr;
-  const [aiState, setAiState] = useStored<AiProfilesState>("shimmer.aiProfiles", (() => {
-    const previous = readStored<OnlineEngine | null>("shimmer.summary", null);
-    const profiles = AI_SLOTS.map((slot) => ({ ...slot }));
-    if (previous?.apiUrl) {
-      const slot = profiles.find((item) => item.name === aiProfileName(previous.apiUrl)) ?? profiles[2];
-      slot.apiUrl = previous.apiUrl;
-      slot.modelId = previous.modelId;
-      return { profiles, activeId: slot.id };
-    }
-    return { profiles, activeId: "doubao" };
-  })());
+  const [aiProfiles, setAiProfiles] = useStored<Record<string, AiProfilesState>>("shimmer.accountAiProfiles", {});
+  const aiState = (voiceScope && aiProfiles[voiceScope]) || { profiles: AI_SLOTS, activeId: "doubao" };
+  const setAiState = (next: AiProfilesState) => {
+    if (!voiceScope) return;
+    const profiles = readStored<Record<string, AiProfilesState>>("shimmer.accountAiProfiles", {});
+    setAiProfiles({ ...profiles, [voiceScope]: next });
+  };
   const activeAi = aiState.profiles.find((profile) => profile.id === aiState.activeId) ?? aiState.profiles[0];
-  const summary: OnlineEngine = { apiUrl: activeAi.apiUrl, modelId: activeAi.modelId, credential: activeAi.credential };
-  useEffect(() => {
-    if (!isTauri()) return;
-    const previous = readStored<OnlineEngine & { apiKey?: string } | null>("shimmer.summary", null);
-    if (!previous?.apiKey) return;
-    void invoke("has_model_key", { engine: "summary" }).then((hasKey) => hasKey ? undefined :
-      invoke("set_model_key", { engine: "summary", secret: previous.apiKey }))
-      .then(() => undefined)
-      .catch(() => showToast("原密钥无法迁入 Windows 凭据，请在设置中重新保存"));
-  }, []);
+  const summary: OnlineEngine = {
+    apiUrl: activeAi.apiUrl, modelId: activeAi.modelId, credential: activeAi.credential, scope: voiceScope,
+  };
   const [mic, setMic] = useStored("shimmer.mic", "mic-array");
   const [speaker, setSpeaker] = useStored("shimmer.speaker", "spk-realtek");
   const recFolder = voice?.recFolder ?? DEFAULT_RECORDINGS;
@@ -2794,6 +2777,7 @@ export default function App() {
                 recordingFolder={activeFolder}
                 testRecordings={recording.recordings}
                 onSaveSpeech={saveSpeech}
+                aiScope={voiceScope}
                 aiState={aiState}
                 onAiState={setAiState}
                 mic={mic}

@@ -1162,24 +1162,8 @@ body.caption-overlay-body { background: transparent; overflow: hidden; }
 .caption-overlay-close { position: absolute; top: 4px; right: 6px; width: 30px; height: 30px; border: 0; border-radius: 50%; background: rgb(0 0 0 / 45%); color: #fff; font-size: 19px; line-height: 1; cursor: pointer; opacity: 0; transition: opacity .15s ease; }
 .caption-overlay:hover .caption-overlay-close { opacity: 1; }
 .caption-overlay:hover { background: rgb(0 0 0 / 14%); border-radius: 14px; }
-.ai-engine-row { display: flex; align-items: center; gap: 6px; }
-.ai-engine-toggle { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; padding: 0; }
-.ai-engine-select { flex: none; max-width: 118px; }
-.ai-engine-chevron { flex: none; border: 0; background: transparent; color: inherit; cursor: pointer; padding: 4px 0 4px 2px; }
 
-.ai-engine-picker { position: relative; flex: none; }
-.ai-engine-value { border: 0; background: transparent; color: var(--muted); font: inherit; font-size: var(--font-sm); padding: 6px 2px; cursor: pointer; white-space: nowrap; }
-.ai-engine-value:hover { color: var(--accent-hover); text-decoration: underline; }
-.ai-engine-menu { position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 60; display: grid; min-width: 132px; padding: 6px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); box-shadow: 0 10px 28px rgb(0 0 0 / 18%); }
-.ai-engine-menu button { border: 0; border-radius: 7px; background: transparent; color: var(--text); font: inherit; font-size: var(--font-sm); text-align: left; padding: 8px 10px; cursor: pointer; white-space: nowrap; }
-.ai-engine-menu button:hover { background: var(--panel-soft); }
-.ai-engine-menu button.selected { background: var(--tint); color: var(--accent-hover); font-weight: 700; }
 
 .am-head { padding: 8px 12px 6px; font-size: var(--font-sm); font-weight: 700; color: var(--text); border-bottom: 1px solid var(--border); margin-bottom: 4px; }
 
 .recording-count-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.recording-recycle-actions { display: flex; align-items: center; gap: 6px; }
-.recording-row { display: flex; align-items: flex-start; gap: 6px; }
-.recording-row > .card-swipe, .recording-row > article, .recording-row > div:not(.recording-check) { flex: 1; min-width: 0; }
-.recording-check { margin-top: 14px; flex: none; }
-.ai-detail .engine-field input, .ai-detail .device-select { background: var(--surface); }

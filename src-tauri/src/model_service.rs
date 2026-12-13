@@ -44,6 +44,7 @@ fn credential(engine: &str, scope: Option<&str>) -> Result<keyring::Entry> {
 #[tauri::command]
 pub fn set_model_key(window: tauri::WebviewWindow, engine: String, secret: String, scope: Option<String>) -> Result<()> {
     check_main(&window)?;
+    require_summary_scope(&engine, scope.as_deref())?;
     purpose(&engine)?;
     #[cfg(windows)]
     {
@@ -70,7 +71,15 @@ pub fn has_model_key(window: tauri::WebviewWindow, engine: String, scope: Option
     Ok(stored_key(&engine, scope.as_deref())?.is_some())
 }
 
+fn require_summary_scope(engine: &str, scope: Option<&str>) -> Result<()> {
+    if engine.starts_with("summary") && scope.is_none() {
+        return Err("请先打开闪念账户，再配置 AI 引擎".into());
+    }
+    Ok(())
+}
+
 pub(crate) fn stored_key(engine: &str, scope: Option<&str>) -> Result<Option<String>> {
+    require_summary_scope(engine, scope)?;
     purpose(engine)?;
     #[cfg(windows)]
     {
@@ -371,7 +380,7 @@ pub async fn transcribe_recording(window: tauri::WebviewWindow, folder: String, 
 #[tauri::command]
 pub async fn summarize_recording(window: tauri::WebviewWindow, folder: String, id: String, config: ModelConfig) -> Result<Recording> {
     check_main(&window)?;
-    let key = model_key(config.credential.as_deref().unwrap_or("summary"), None)?;
+    let key = model_key(config.credential.as_deref().unwrap_or("summary"), config.scope.as_deref())?;
     let transcript = recordings::transcript(&folder, &id).await?;
     let summary = summarize(&config, &key, &transcript, false).await?;
     recordings::update(folder, id, "summary", Some(summary)).await
@@ -387,7 +396,7 @@ pub async fn suggest_tags(
     current_tags: Vec<String>,
 ) -> Result<Vec<String>> {
     check_main(&window)?;
-    let key = model_key(config.credential.as_deref().unwrap_or("summary"), None)?;
+    let key = model_key(config.credential.as_deref().unwrap_or("summary"), config.scope.as_deref())?;
     let url = endpoint(&config, "summary")?;
     let prompt = format!(
         "给下面这篇笔记推荐 3 到 5 个标签。优先从已有标签里选相类似话题的，没有合适的才造新标签。         不要推荐这篇已有的标签。标签要短（2 到 6 个字）。只输出 JSON 数组，如 [\"产品\",\"生活\"]，不要其他文字。\n         已有标签：{}\n这篇已有标签：{}\n标题：{}\n正文：{}",

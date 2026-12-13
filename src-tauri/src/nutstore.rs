@@ -95,13 +95,24 @@ fn strong_etag(value: &str) -> Option<String> {
     (content.bytes().all(|b| b == 0x21 || (0x23..=0x7e).contains(&b))).then(|| token.to_owned())
 }
 
+fn sync_etag(value: &str) -> Option<String> {
+    let token = value.trim();
+    // Nutstore's GET also returns bare tags. Its If-Match implementation
+    // compares them verbatim and rejects the quoted spelling of the same tag.
+    if !token.is_empty() && token.len() <= 256 &&
+        token.bytes().all(|b| b.is_ascii_alphanumeric() || b"._:+/=~-".contains(&b)) {
+        return Some(token.to_owned());
+    }
+    strong_etag(token)
+}
+
 async fn read_remote(mut response: Response) -> Result<RemoteFile> {
     if response.status() == StatusCode::NOT_FOUND {
         return Ok(RemoteFile { body: None, etag: None });
     }
     if response.status() != StatusCode::OK { return Err(status_error(response.status())); }
     let etag = response.headers().get(header::ETAG).and_then(|value| value.to_str().ok())
-        .and_then(strong_etag);
+        .and_then(sync_etag);
     if response.content_length().is_some_and(|size| size > LIMIT as u64) {
         return Err("云端同步文件超过 96 MB".into());
     }
@@ -209,6 +220,67 @@ pub async fn read_nutstore(window: tauri::WebviewWindow, scope: String, account:
     read_versioned(&client()?, &sync_url(&space)?, &account, &password).await
 }
 
+async fn put_file(http: &Client, url: &str, account: &str, password: &str, body: String,
+    version: Option<&str>) -> Result<StatusCode> {
+    let mut request = http.put(url).basic_auth(account, Some(password))
+        .header(header::CONTENT_TYPE, "application/json; charset=utf-8");
+    if let Some(tag) = version { request = request.header(header::IF_MATCH, tag); }
+    let response = request.body(body).send().await.map_err(network)?;
+    Ok(response.status())
+}
+
+async fn move_new_file(http: &Client, source: &str, destination: &str, account: &str, password: &str) -> Result<StatusCode> {
+    let response = http.request(Method::from_bytes(b"MOVE").expect("valid method"), source)
+        .header("Destination", destination).header("Overwrite", "F")
+        .basic_auth(account, Some(password)).send().await.map_err(network)?;
+    Ok(response.status())
+}
+
+async fn delete_temporary(http: &Client, url: &str, account: &str, password: &str) {
+    let _ = http.delete(url).basic_auth(account, Some(password)).send().await;
+}
+
+async fn create_sync_file(http: &Client, directory: &str, url: &str, account: &str, password: &str, body: String) -> Result<()> {
+    let mkdir = http.request(Method::from_bytes(b"MKCOL").expect("valid method"), directory)
+        .basic_auth(account, Some(password)).send().await.map_err(network)?;
+    if !mkdir.status().is_success() && mkdir.status() != StatusCode::METHOD_NOT_ALLOWED {
+        return Err(status_error(mkdir.status()));
+    }
+
+    // If-None-Match can silently overwrite on Nutstore. Test Overwrite: F
+    // using disposable files before allowing it to publish an actual snapshot.
+    let nonce = uuid::Uuid::new_v4();
+    let probe = format!("{directory}shimmer-probe-{nonce}.json");
+    let occupied = format!("{directory}shimmer-probe-target-{nonce}.json");
+    let check = async {
+        let source_content = "{\"check\":1}";
+        let target_content = "{\"check\":2}";
+        for (path, content) in [(&probe, source_content), (&occupied, target_content)] {
+            let status = put_file(http, path, account, password, content.to_owned(), None).await?;
+            if !status.is_success() { return Err(status_error(status)); }
+        }
+        let status = move_new_file(http, &probe, &occupied, account, password).await?;
+        if status != StatusCode::PRECONDITION_FAILED ||
+            get_remote(http, &occupied, account, password).await?.body.as_deref() != Some(target_content) {
+            return Err("坚果云未能验证首次同步的防覆盖保护，已保留本地和现有云端数据。".into());
+        }
+        Ok(())
+    }.await;
+    delete_temporary(http, &probe, account, password).await;
+    delete_temporary(http, &occupied, account, password).await;
+    check?;
+
+    let staged = format!("{directory}shimmer-pending-{nonce}.json");
+    let result = async {
+        let status = put_file(http, &staged, account, password, body, None).await?;
+        if !status.is_success() { return Err(status_error(status)); }
+        let status = move_new_file(http, &staged, url, account, password).await?;
+        if status == StatusCode::CREATED { Ok(()) } else { Err(status_error(status)) }
+    }.await;
+    if result.is_err() { delete_temporary(http, &staged, account, password).await; }
+    result
+}
+
 #[tauri::command]
 pub async fn write_nutstore(window: tauri::WebviewWindow, scope: String, account: String, space: String, etag: Option<String>, create: bool, body: String) -> Result<()> {
     check_main(&window)?;
@@ -216,22 +288,13 @@ pub async fn write_nutstore(window: tauri::WebviewWindow, scope: String, account
     let password = stored_secret(&scope, &account)?;
     let http = client()?;
     let url = sync_url(&space)?;
-    let mut request = http.put(url).basic_auth(&account, Some(&password))
-        .header(header::CONTENT_TYPE, "application/json; charset=utf-8");
     if create && etag.is_none() {
-        let mkdir = http.request(Method::from_bytes(b"MKCOL").expect("valid method"), DIRECTORY)
-            .basic_auth(&account, Some(&password)).send().await.map_err(network)?;
-        if !mkdir.status().is_success() && mkdir.status() != StatusCode::METHOD_NOT_ALLOWED {
-            return Err(status_error(mkdir.status()));
-        }
-        request = request.header(header::IF_NONE_MATCH, "*");
-    } else if let Some(tag) = etag.as_deref().and_then(strong_etag) {
-        request = request.header(header::IF_MATCH, tag);
-    } else {
-        return Err("坚果云未返回可安全覆盖的文件版本。两边数据已保留，请勿删除云端同步文件。".into());
+        return create_sync_file(&http, DIRECTORY, &url, &account, &password, body).await;
     }
-    let result = request.body(body).send().await.map_err(network)?;
-    if result.status().is_success() { Ok(()) } else { Err(status_error(result.status())) }
+    let tag = etag.as_deref().and_then(sync_etag)
+        .ok_or("坚果云未返回可安全覆盖的文件版本。两边数据已保留，请勿删除云端同步文件。")?;
+    let status = put_file(&http, &url, &account, &password, body, Some(&tag)).await?;
+    if status.is_success() { Ok(()) } else { Err(status_error(status)) }
 }
 
 fn recording_location(space: &str, key: &str) -> Result<(String, String)> {

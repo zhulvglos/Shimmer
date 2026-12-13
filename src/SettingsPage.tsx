@@ -520,6 +520,23 @@ export function SettingsPage({
           </div>
           {expanded.includes("summary") && <div className="set-detail">
             <div className="engine-card selected">
+              <div className="engine-head">
+                <strong>大模型</strong>
+                <span className="engine-badge">{activeAi.apiUrl.trim() && activeAi.modelId.trim() ? "已填写" : "未配置"}</span>
+              </div>
+              <select aria-label="大模型" className="device-select speech-select" value={activeAi.id}
+                onChange={(e) => onAiState({ ...aiState, activeId: e.target.value })}>
+                {aiState.profiles.map((profile) => (
+                  <option key={profile.id} value={profile.id}>{profile.name}{profile.apiUrl.trim() && profile.modelId.trim() ? " · 已填写" : " · 未配置"}</option>
+                ))}
+              </select>
+              {!activeAi.apiUrl.trim() && activeAi.id !== "custom" && <p className="speech-account-help">
+                还没有{activeAi.id === "doubao" ? "火山引擎" : "腾讯云"}账号？ <a href={activeAi.id === "doubao" ? "https://console.volcengine.com/ark" : "https://console.cloud.tencent.com/tokenhub"}
+                  onClick={(event) => { event.preventDefault(); void invoke("open_external_url", { url: activeAi.id === "doubao" ? "https://console.volcengine.com/ark" : "https://console.cloud.tencent.com/tokenhub" }).catch(() => {}); }}>去注册并开通大模型 ›</a>
+                <small>{activeAi.id === "doubao"
+                  ? "开通后填 API 地址 https://ark.cn-beijing.volces.com/api/v3 和模型 ID"
+                  : "开通后填 API 地址 https://tokenhub.tencentmaas.com/v1 和模型 ID"}</small>
+              </p>}
               <p className="engine-note">每个模型单独保存自己的 API Key，切换不覆盖。只用在线，不接本地。</p>
               <label className="engine-field">
                 <span>名称</span>

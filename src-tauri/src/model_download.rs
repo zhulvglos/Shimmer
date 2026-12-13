@@ -13,6 +13,20 @@ pub fn open_download_page() -> Result<(), String> {
 }
 
 #[tauri::command]
+pub fn open_external_url(window: tauri::WebviewWindow, url: String) -> Result<(), String> {
+    crate::folder_data::check_main(&window)?;
+    if !url.starts_with("https://") { return Err("只能打开 https 链接".into()); }
+    #[cfg(windows)]
+    let browser = "explorer.exe";
+    #[cfg(target_os = "macos")]
+    let browser = "open";
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let browser = "xdg-open";
+    std::process::Command::new(browser).arg(&url).spawn()
+        .map(|_| ()).map_err(|_| "无法打开浏览器".into())
+}
+
+#[tauri::command]
 pub fn open_model_download(window: tauri::WebviewWindow) -> Result<(), String> {
     crate::folder_data::check_main(&window)?;
     open_download_page()

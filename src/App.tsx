@@ -602,6 +602,7 @@ interface BbMessage {
 }
 function BottomBar({
   accountName,
+  folderName,
   avatarDataUrl,
   loggedIn,
   message,
@@ -614,6 +615,7 @@ function BottomBar({
   onLogoutAccount,
 }: {
   accountName: string;
+  folderName: string;
   avatarDataUrl: string | null;
   loggedIn: boolean;
   message: BbMessage | null;
@@ -662,6 +664,7 @@ function BottomBar({
             onMouseDown={() => setMenuOpen(false)}
           />
           <div className="avatar-menu" role="menu">
+            <div className="am-head">{accountName}{folderName && folderName !== accountName ? `（文件夹 ${folderName}）` : ""}</div>
             <button
               type="button"
               className="am-item"
@@ -1374,8 +1377,8 @@ export interface AiProfile {
 }
 export interface AiProfilesState { profiles: AiProfile[]; activeId: string }
 export const AI_SLOTS: AiProfile[] = [
-  { id: "doubao", name: "火山豆包", apiUrl: "https://ark.cn-beijing.volces.com/api/v3", modelId: "doubao-seed-2-1-lite-260915", credential: "summary" },
-  { id: "hunyuan", name: "腾讯混元", apiUrl: "https://tokenhub.tencentmaas.com/v1", modelId: "hy4-flash", credential: "summary-hunyuan" },
+  { id: "doubao", name: "火山豆包", apiUrl: "", modelId: "", credential: "summary" },
+  { id: "hunyuan", name: "腾讯混元", apiUrl: "", modelId: "", credential: "summary-hunyuan" },
   { id: "custom", name: "自定义模型", apiUrl: "", modelId: "", credential: "summary-custom" },
 ];
 export function aiProfileName(apiUrl: string): string {
@@ -2840,6 +2843,7 @@ export default function App() {
           </main>
           <BottomBar
             accountName={accountName}
+            folderName={activeFolder ? folderNameOf(activeFolder) : ""}
             avatarDataUrl={avatarDataUrl}
             loggedIn={loggedIn}
             message={bbMessage}

@@ -44,6 +44,7 @@ fn main() {
             recordings::export_recording_wav,
             recordings::move_recording_to_trash,
             model_download::open_model_download,
+            model_download::open_external_url,
             model_download::check_local_model_file,
             recording_storage::read_recording_storage,
             recording_storage::save_recording_storage,

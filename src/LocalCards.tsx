@@ -21,7 +21,7 @@ export function CardPinIcon({ floating = false, selected = false }: { floating?:
 }
 
 export function CardLines({ lines, update, readOnly = false }: { lines: MemoLine[]; update?: (lines: MemoLine[]) => void; readOnly?: boolean }) {
-  const refs = useRef<(HTMLInputElement | null)[]>([]);
+  const refs = useRef<(HTMLTextAreaElement | null)[]>([]);
   const targetFocus = useRef<number | null>(null);
   useEffect(() => {
     if (targetFocus.current === null) return;
@@ -37,7 +37,7 @@ export function CardLines({ lines, update, readOnly = false }: { lines: MemoLine
   return <div className="innercard checkwrap"><div className="checklist" aria-label="便签清单">
     {lines.map((line, index) => <div className={`ckrow${line.done ? " done" : ""}`} key={index}>
       <input type="checkbox" disabled={readOnly} checked={line.done} aria-label="打勾" onChange={(e) => update?.(lines.map((row, i) => i === index ? { ...row, done: e.target.checked } : row))} />
-      <input className="cktxt" readOnly={readOnly} aria-label={`清单第 ${index + 1} 行`} value={line.text} ref={(el) => { refs.current[index] = el; }}
+      <textarea className="cktxt" rows={1} readOnly={readOnly} aria-label={`清单第 ${index + 1} 行`} value={line.text} ref={(el) => { refs.current[index] = el; }}
         onChange={(e) => update?.(lines.map((row, i) => i === index ? { ...row, text: e.target.value } : row))}
         onKeyDown={(e) => { if (!readOnly && e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); add(index + 1); } }} />
       {!readOnly && <button type="button" className="ckdel" aria-label="删掉这行" onClick={() => update?.(lines.filter((_, i) => i !== index))}>✕</button>}
@@ -142,14 +142,13 @@ function CardRow({ scope, card, kind, open, onToggle, save, pin, unpin, float, f
     const body = noteText(saved.body).trim();
     if (!saved.title.trim() && body.length < 10) { setTagState("error"); setTagError("内容太少，先写一点再推荐"); return; }
     const key = `${saved.title}\n${body}`;
-    if (key === lastSuggestKey.current && tagSuggestions.length) return;
     if (!aiEngine?.apiUrl.trim() || !aiEngine.modelId.trim() || !isTauri()) {
       setTagState("error"); setTagError("还没配置 AI 引擎，去设置里填好再推荐"); return;
     }
     setTagState("loading"); setTagError("");
     void invoke<string[]>("suggest_tags", {
       config: modelRequest(aiEngine), title: saved.title, noteBody: body.slice(0, 4000),
-      existingTags: existingTags ?? [], currentTags: saved.tags,
+      existingTags: existingTags ?? [], currentTags: [...saved.tags, ...tagSuggestions],
     }).then((tags) => {
       lastSuggestKey.current = key;
       setTagSuggestions(tags.filter((tag) => !working.current.tags.includes(tag)).slice(0, 5));

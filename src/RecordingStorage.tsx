@@ -238,10 +238,10 @@ export function SpeechConnection({ provider, active, tencent, captionSetup, sele
       <option value="tencent-flash">腾讯云极速版（默认）{!doubao ? connected ? " · 已连接" : " · 未连接" : ""}</option>
       <option value="doubao-standard">豆包标准版 2.0{doubao ? connected ? " · 已连接" : " · 未连接" : ""}</option>
     </select>}
-    {captionSetup && <p className="engine-note">录音还在继续。连接后从当时开始出字幕。</p>}
+    {captionSetup && <p className="engine-note">录音还在继续。连接后从当时开始出字幕。这里与设置里腾讯云极速版共用同一套配置，填一次两边都能用。</p>}
     {!connected && !captionSetup && <p className="speech-account-help">
       还没有{doubao ? "火山引擎" : "腾讯云"}账号？ <a href={doubao ? "https://console.volcengine.com/speech/new/" : "https://console.cloud.tencent.com/asr"}
-        target="_blank" rel="noreferrer">去注册并开通语音识别 ›</a>
+        onClick={(event) => { event.preventDefault(); void invoke("open_external_url", { url: doubao ? "https://console.volcengine.com/speech/new/" : "https://console.cloud.tencent.com/asr" }).catch(() => {}); }}>去注册并开通语音识别 ›</a>
       <small>{doubao ? "开通后获取识别凭据，并创建一个 TOS 私有桶" : "开通后在控制台获取 AppID、SecretId、SecretKey"}</small>
     </p>}
     {!doubao && <>

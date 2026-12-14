@@ -16,10 +16,28 @@ tauri = { version = "2", features = ["tray-icon", "image-png"] }
 tauri-plugin-sql = { version = "2", features = ["sqlite"] }
 # 开机自启：官方插件 tauri-plugin-autostart v2（JS 侧 @tauri-apps/plugin-autostart）。
 tauri-plugin-autostart = { version = "2" }
+tauri-plugin-dialog = { version = "2" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+roxmltree = "0.21"
+base64 = "0.22"
+hmac = "0.12"
+sha1 = "0.10"
+sha2 = "0.10"
+rusty-s3 = { version = "0.8", default-features = false }
+tokio = { version = "1", features = ["time", "sync"] }
+tempfile = "3"
+uuid = { version = "1", features = ["v4"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "multipart"] }
 
 [profile.release]
 lto = true
 codegen-units = 1
 panic = "abort"
+
+[target.'cfg(windows)'.dependencies]
+arboard = "3"
+keyring = { version = "3", features = ["windows-native"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.61", features = ["Foundation", "Foundation_Collections", "Data_Xml_Dom", "UI_Notifications", "Win32_System_WinRT"] }
+winreg = "0.55"

@@ -1,15 +1,34 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import "./styles/themes.css";
-import { getCurrentWindow, LogicalPosition } from "@tauri-apps/api/window";
+import { flushSync } from "react-dom";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { TrayIcon } from "@tauri-apps/api/tray";
 import { Menu } from "@tauri-apps/api/menu";
 import { Image as TauriImage } from "@tauri-apps/api/image";
-import { resolveResource } from "@tauri-apps/api/path";
+import { documentDir, resolveResource } from "@tauri-apps/api/path";
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import { confirm, open, save } from "@tauri-apps/plugin-dialog";
 import { FIG_ICONS } from "./icons";
 import { SettingsPage } from "./SettingsPage";
+import { CardsPane, exportCards, hasUnsavedNotes, noteText } from "./LocalCards";
+import { INTEREST_NEWS, MODEL_NEWS } from "./demoNews";
+import { RecordingPreview } from "./RecordingPreview";
+import { RecordingList } from "./RecordingList";
+import { SpeechConnection } from "./RecordingStorage";
+import { WorkspaceFrame } from "./WorkspaceFrame";
+import { useMicrophones, useRecording, DEFAULT_RECORDINGS } from "./recordings";
+import { useCaptionOverlay } from "./CaptionOverlay";
+import { beginWindowDrag, isMovingWindow, revealDockedWindow, setWorkspaceVisible } from "./DesktopDock";
+import { BrowserCardWindows, useCardWindows } from "./CardWindows";
+import { cardTitle, cardStorageKey, changeCard, removeTrashedCards, readLegacyCards, useLocalCards, type LocalCard } from "./cardStore";
+import { fingerprints, isDeletion, localEntries, mergeEntries, readSnapshot, syncCards, type CloudSync, type Entries, type RecordingData, type SyncFile } from "./nutstoreSync";
+import { AvatarCrop } from "./AvatarCrop";
+import {
+  attachFolderData, createFolderData, dataErrorMessage, flushFolderData, getFolderData, loadFolderBackup,
+  openFolderData, saveFolderBackup, updateFolderData, type FolderData,
+} from "./folderData";
 
 type TabId = "memos" | "notes" | "recording" | "news";
-
 /* ---------- localStorage 小工具 ---------- */
 function useStored<T>(key: string, initial: T): [T, (v: T) => void] {
   const [value, setValue] = useState<T>(() => {
@@ -34,7 +53,7 @@ function useStored<T>(key: string, initial: T): [T, (v: T) => void] {
   return [value, set];
 }
 
-/* ---------- P1：数据目录（localStorage 模拟；真实文件系统待接，见 stage1-breakdown.md P1 记录） ---------- */
+/* ---------- 本地账号目录 ---------- */
 type FolderKind = "shimmer" | "empty" | "foreign";
 interface FolderRecord {
   path: string;
@@ -120,7 +139,7 @@ export function Chevron({ dir }: { dir: "left" | "right" | "up" | "down" }) {
           ? "M18 15l-6-6-6 6"
           : "M6 9l6 6 6-6";
   return (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d={d} />
     </svg>
   );
@@ -132,7 +151,7 @@ function FeatherIcon({
   kind,
   className,
 }: {
-  kind: "login" | "edit" | "image" | "folder" | "logout" | "cloudUp" | "folderPlus" | "folderOpen" | "ul" | "ol";
+  kind: "login" | "edit" | "image" | "folder" | "logout" | "cloudUp" | "folderPlus" | "folderOpen" | "key" | "ul" | "ol";
   className?: string;
 }) {
   const paths: Record<string, React.ReactNode> = {
@@ -177,6 +196,12 @@ function FeatherIcon({
       <>
         <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
         <path d="M2 13h20l-2.2 6.2a2 2 0 0 1-1.9 1.3H6.1a2 2 0 0 1-1.9-1.3L2 13Z" />
+      </>
+    ),
+    key: (
+      <>
+        <circle cx="7.5" cy="15.5" r="4.3" />
+        <path d="m10.7 12.3 9.3-9.3M15.5 7.5l2.8 2.8" />
       </>
     ),
     /* 笔记工具栏的无序 / 有序列表图标，照抄 Demo 的 ulSVG / olSVG */
@@ -253,19 +278,20 @@ function NavIcon({ paths }: { paths: string[] }) {
 
 // 左上角品牌：Figma「闪念-logo」的渐变 logo（莫比乌斯 N + 圆点，透明底）
 // + “闪念”文字；效果同欢迎页左上角。
-function BrandLogo({ size = 20 }: { size?: number }) {
+function BrandLogo({ size = 20, watermark = false }: { size?: number; watermark?: boolean }) {
+  const id = useId();
   return (
     <svg viewBox="0 0 272 272" fill="none" aria-hidden="true" style={{ width: size, height: size, flex: "none" }}>
 
-<g id="&#230;&#152;&#159;&#230;&#154;&#174;&#231;&#180;&#171;&#232;&#147;&#157; &#194;&#183; &#231;&#159;&#162;&#233;&#135;&#143; Logo">
-<g id="logo-body">
-<use xlinkHref="#stroke0_0_4" fill="url(#paint0_linear_0_4)"/>
-<use xlinkHref="#stroke0_0_4" fill="url(#paint1_radial_0_4)"/>
+<g>
+<g>
+<use href={`#${id}-shape`} fill={watermark ? "currentColor" : `url(#${id}-linear)`}/>
+{!watermark && <use href={`#${id}-shape`} fill={`url(#${id}-radial)`}/>}
 </g>
-<path id="logo-dot" d="M99.7901 71.264C106.7 71.264 112.302 65.6622 112.302 58.752C112.302 51.8418 106.7 46.24 99.7901 46.24C92.8799 46.24 87.2781 51.8418 87.2781 58.752C87.2781 65.6622 92.8799 71.264 99.7901 71.264Z" fill="url(#paint2_linear_0_4)"/>
+<path d="M99.7901 71.264C106.7 71.264 112.302 65.6622 112.302 58.752C112.302 51.8418 106.7 46.24 99.7901 46.24C92.8799 46.24 87.2781 51.8418 87.2781 58.752C87.2781 65.6622 92.8799 71.264 99.7901 71.264Z" fill={watermark ? "currentColor" : `url(#${id}-dot)`}/>
 </g>
 <defs>
-<linearGradient id="paint0_linear_0_4" x1="40.8" y1="187" x2="195.5" y2="173.4" gradientUnits="userSpaceOnUse">
+<linearGradient id={`${id}-linear`} x1="40.8" y1="187" x2="195.5" y2="173.4" gradientUnits="userSpaceOnUse">
 <stop stopColor="#E8C5FF"/>
 <stop offset="0.26" stopColor="#CE8FFA"/>
 <stop offset="0.43" stopColor="#8E5ED6"/>
@@ -274,20 +300,20 @@ function BrandLogo({ size = 20 }: { size?: number }) {
 <stop offset="0.86" stopColor="#2456FF"/>
 <stop offset="1" stopColor="#4F6BFF"/>
 </linearGradient>
-<radialGradient id="paint1_radial_0_4" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(211.48 60.86) scale(78.2 126.48)">
+<radialGradient id={`${id}-radial`} cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(211.48 60.86) scale(78.2 126.48)">
 <stop stopColor="#73D5FC"/>
 <stop offset="0.27" stopColor="#4BC7FC" stopOpacity="0.960784"/>
 <stop offset="0.56" stopColor="#0EA8FC" stopOpacity="0.87451"/>
 <stop offset="0.83" stopColor="#008DFC" stopOpacity="0.419608"/>
 <stop offset="1" stopColor="#008DFC" stopOpacity="0"/>
 </radialGradient>
-<linearGradient id="paint2_linear_0_4" x1="95.5401" y1="48.62" x2="106.42" y2="67.32" gradientUnits="userSpaceOnUse">
+<linearGradient id={`${id}-dot`} x1="95.5401" y1="48.62" x2="106.42" y2="67.32" gradientUnits="userSpaceOnUse">
 <stop stopColor="#E8C5FF"/>
 <stop offset="0.27" stopColor="#DFA6FC"/>
 <stop offset="0.69" stopColor="#8E5ED6"/>
 <stop offset="1" stopColor="#7738F2"/>
 </linearGradient>
-<path id="stroke0_0_4" d="M214.88 59.16C188.068 63.9608 167.379 94.0338 150.62 114.58C135.714 99.3684 121.611 77.6288 99.28 77.86C78.7746 78.591 66.4326 97.7636 57.12 113.56C44.9786 137.19 34.0986 162.421 33.32 190.74C33.4084 203.922 38.0664 220.612 54.06 220.32C82.5656 217.216 104.516 184.46 124.1 164.56L174.76 225.76C192.44 201.8 208.066 177.167 220.32 150.96C228.562 131.23 237.14 111.173 238 88.4C238.289 80.1516 236.83 72.6614 232.56 66.3C227.82 60.7376 222.112 58.6772 214.88 59.16ZM89.76 123.42L120.36 160.14C104.224 176.729 85.8398 201.001 64.6 207.4C59.6564 208.661 56.3618 203.16 56.78 198.56C58.7112 171.173 75.038 145.316 89.76 123.42ZM208.08 72.08C213.078 72.9334 214.367 76.8332 214.88 81.26C212.626 107.467 198.132 132.029 184.62 153.34L154.36 118.32C169.058 101.949 186.449 76.7312 208.08 72.08Z" fillRule="evenodd" clipRule="evenodd"/>
+<path id={`${id}-shape`} d="M214.88 59.16C188.068 63.9608 167.379 94.0338 150.62 114.58C135.714 99.3684 121.611 77.6288 99.28 77.86C78.7746 78.591 66.4326 97.7636 57.12 113.56C44.9786 137.19 34.0986 162.421 33.32 190.74C33.4084 203.922 38.0664 220.612 54.06 220.32C82.5656 217.216 104.516 184.46 124.1 164.56L174.76 225.76C192.44 201.8 208.066 177.167 220.32 150.96C228.562 131.23 237.14 111.173 238 88.4C238.289 80.1516 236.83 72.6614 232.56 66.3C227.82 60.7376 222.112 58.6772 214.88 59.16ZM89.76 123.42L120.36 160.14C104.224 176.729 85.8398 201.001 64.6 207.4C59.6564 208.661 56.3618 203.16 56.78 198.56C58.7112 171.173 75.038 145.316 89.76 123.42ZM208.08 72.08C213.078 72.9334 214.367 76.8332 214.88 81.26C212.626 107.467 198.132 132.029 184.62 153.34L154.36 118.32C169.058 101.949 186.449 76.7312 208.08 72.08Z" fillRule="evenodd" clipRule="evenodd"/>
 </defs>
     </svg>
   );
@@ -376,15 +402,6 @@ export const SHORTCUT_DEFAULTS: Record<string, string> = {
   "tab-recording": "Ctrl+3",
   "tab-news": "Ctrl+4",
 };
-
-/* ---------- 兴趣资讯五个方向（总览卡片名 / 列表标题名） ---------- */
-const NEWS_DIRS = [
-  { id: "ai", card: "AI", list: "AI" },
-  { id: "finance", card: "财经", list: "财经" },
-  { id: "money", card: "金融", list: "金融" },
-  { id: "world", card: "政治", list: "国际局势" },
-  { id: "design", card: "海外设计", list: "海外设计" },
-];
 
 /* ---------- 热点榜（Demo 原文照抄） ----------
  * 顶部三个下拉（地区 / 需求 / 榜单）的组合决定下面唯一的列表，显示前 10 名：
@@ -525,10 +542,10 @@ export function comboOf(e: KeyboardEvent | React.KeyboardEvent): string | null {
 }
 
 /* ---------- 通用弹窗 ---------- */
-function Modal({ children, onClose }: { children: React.ReactNode; onClose: () => void }) {
+function Modal({ children, onClose, className = "" }: { children: React.ReactNode; onClose: () => void; className?: string }) {
   return (
     <div className="modal-overlay" onClick={onClose}>
-      <div className="modal-box" onClick={(e) => e.stopPropagation()}>
+      <div className={`modal-box ${className}`} role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
         {children}
       </div>
     </div>
@@ -541,23 +558,26 @@ function ConfirmDialog({
   confirmLabel,
   onConfirm,
   onCancel,
+  icon,
 }: {
   title: string;
   text?: string;
   confirmLabel: string;
   onConfirm: () => void;
   onCancel: () => void;
+  icon: React.ReactNode;
 }) {
   return (
-    <Modal onClose={onCancel}>
+    <Modal onClose={onCancel} className="account-dialog">
+      <span className="account-dialog-icon">{icon}</span>
       <div className="confirm-title">{title}</div>
       {text ? <p className="confirm-text">{text}</p> : null}
       <div className="modal-actions">
-        <button type="button" className="btn-ghost" onClick={onCancel}>
-          取消
-        </button>
         <button type="button" className="btn-primary" onClick={onConfirm}>
           {confirmLabel}
+        </button>
+        <button type="button" className="btn-ghost" onClick={onCancel}>
+          取消
         </button>
       </div>
     </Modal>
@@ -572,12 +592,14 @@ interface BbMessage {
 }
 function BottomBar({
   accountName,
+  folderName,
   avatarDataUrl,
   loggedIn,
   message,
   onMessageDone,
-  onBell,
   onOpenLogin,
+  onSync,
+  syncStatus,
   onOpenRename,
   onOpenAvatar,
   onOpenSwitch,
@@ -585,12 +607,14 @@ function BottomBar({
   onLogoutAccount,
 }: {
   accountName: string;
+  folderName: string;
   avatarDataUrl: string | null;
   loggedIn: boolean;
   message: BbMessage | null;
   onMessageDone: () => void;
-  onBell: () => void;
   onOpenLogin: () => void;
+  onSync: () => void;
+  syncStatus: string;
   onOpenRename: () => void;
   onOpenAvatar: () => void;
   onOpenSwitch: () => void;
@@ -619,21 +643,13 @@ function BottomBar({
       </button>
       <span className="account-name">{accountName}</span>
       <div className="bb-msg">
-        {message ? (
+        {syncStatus ? <span className="bb-sync-status" role="status">{syncStatus}</span> : message ? (
           <span key={message.key} className="bb-msg-text" onAnimationEnd={onMessageDone}>
             {message.text}
           </span>
         ) : null}
       </div>
-      <div className="bb-emoji-slot">
-        {message ? (
-          <span className="bb-emoji">{message.emoji}</span>
-        ) : (
-          <button type="button" className="bb-bell" title="提醒" aria-label="提醒" onClick={onBell}>
-            <FigIcon name="bell-unset" className="bb-bell-icon" />
-          </button>
-        )}
-      </div>
+      {message && <div className="bb-emoji-slot"><span className="bb-emoji">{message.emoji}</span></div>}
       {menuOpen ? (
         <>
           <div
@@ -642,6 +658,7 @@ function BottomBar({
             onMouseDown={() => setMenuOpen(false)}
           />
           <div className="avatar-menu" role="menu">
+            <div className="am-head">{accountName}{folderName && folderName !== accountName ? `（文件夹 ${folderName}）` : ""}</div>
             <button
               type="button"
               className="am-item"
@@ -651,6 +668,10 @@ function BottomBar({
               <FeatherIcon kind="login" />
               <span>{loggedIn ? "退出登录" : "登录坚果云"}</span>
             </button>
+            {loggedIn && <button type="button" className="am-item" role="menuitem" onClick={pick(onSync)}>
+              <FeatherIcon kind="folder" />
+              <span>立即同步</span>
+            </button>}
             <button type="button" className="am-item" role="menuitem" onClick={pick(onOpenRename)}>
               <FeatherIcon kind="edit" />
               <span>修改用户名</span>
@@ -679,18 +700,38 @@ function BottomBar({
   );
 }
 
-/* ---------- 全局搜索条（顶栏与一级导航之间；P0 无数据，搜什么都无结果） ---------- */
+/* ---------- 全局搜索条 ---------- */
 function SearchBar({
   query,
+  cards,
+  onSelect,
   onQuery,
   onClose,
   inputRef,
 }: {
   query: string;
+  cards: LocalCard[];
+  onSelect: (id: string) => void;
   onQuery: (q: string) => void;
   onClose: () => void;
   inputRef: React.RefObject<HTMLInputElement | null>;
 }) {
+  const normalize = (value: string) => value.normalize("NFKC").toLocaleLowerCase().replace(/\s+/g, " ");
+  const terms = normalize(query.trim()).split(" ").filter(Boolean);
+  const matches = terms.length ? cards.flatMap((card) => {
+    if (card.deletedAt) return [];
+    const title = cardTitle(card);
+    const body = card.kind === "notes" ? noteText(card.body) : card.lines.map((line) => line.text).join(" ");
+    const tags = card.tags.join(" · ");
+    const haystack = normalize([title, body, tags].join(" "));
+    if (!terms.every((term) => haystack.includes(term))) return [];
+    const index = normalize(body).indexOf(terms[0]);
+    const from = Math.max(0, index - 16);
+    const tagHit = card.tags.find((tag) => terms.some((term) => normalize(tag).includes(term)));
+    const preview = index < 0 && tagHit ? `标签命中：${tagHit}` :
+      `${from ? "…" : ""}${body.replace(/\s+/g, " ").slice(from, from + 100)}`;
+    return [{ card, title, preview }];
+  }) : [];
   return (
     <div className="search-wrap">
       <div className="searchbar">
@@ -700,7 +741,7 @@ function SearchBar({
           className="search-input"
           type="text"
           value={query}
-          placeholder="搜索便签和笔记"
+          placeholder="搜索便签和笔记 · 含标签"
           aria-label="全局搜索"
           onChange={(e) => onQuery(e.target.value)}
         />
@@ -716,9 +757,19 @@ function SearchBar({
           ✕
         </button>
       </div>
-      {query ? (
+      {terms.length > 0 ? (
         <div className="search-results">
-          <div className="search-no-result">没有找到相关内容</div>
+          {!matches.length && <div className="search-no-result">没有找到相关内容</div>}
+          {(["memos", "notes"] as const).map((kind) => {
+            const group = matches.filter(({ card }) => card.kind === kind);
+            if (!group.length) return null;
+            return <section className="search-group" key={kind}>
+              <div className="search-group-title">{kind === "memos" ? `便签 · ${group.length} 条` : `笔记 · ${group.length} 篇`}</div>
+              {group.map(({ card, title, preview }) => <button type="button" className="search-hit" key={card.id} onClick={() => onSelect(card.id)}>
+                <strong>{title}</strong>{preview && <span>{preview}</span>}
+              </button>)}
+            </section>;
+          })}
         </div>
       ) : null}
     </div>
@@ -739,7 +790,9 @@ function BootTopBar({ title, onBack }: { title: string; onBack?: () => void }) {
     <div className="boot-topbar">
       {onBack ? (
         <button type="button" className="boot-back" aria-label="返回" onClick={onBack}>
-          <Chevron dir="left" />
+          <svg width="4" height="9" viewBox="0 0 4 9" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M3.3 .8L.8 4.5l2.5 3.7" />
+          </svg>
         </button>
       ) : null}
       <span className="boot-title">{title}</span>
@@ -757,7 +810,7 @@ function BootHero({
   title: string;
   sub: string;
   align?: "center" | "left";
-  variant?: "welcome" | "login" | "new";
+  variant?: "welcome" | "local" | "login" | "new";
   children?: React.ReactNode;
 }) {
   return (
@@ -773,15 +826,17 @@ function BootOption({
   title,
   sub,
   icon,
+  selected = false,
   onClick,
 }: {
   title: string;
   sub: string;
   icon?: "cloudUp" | "folder" | "folderPlus" | "folderOpen";
+  selected?: boolean;
   onClick: () => void;
 }) {
   return (
-    <button type="button" className="boot-option" onClick={onClick}>
+    <button type="button" className={`boot-option${selected ? " boot-option--selected" : ""}`} onClick={onClick}>
       {icon ? (
         <span className="boot-option-tile">
           <FeatherIcon kind={icon} />
@@ -861,39 +916,72 @@ function BootFlow({
   accountName,
   activeFolder,
   onNavigate,
-  onEnterMain,
-  onBackToMain,
   onBackToRecovery,
   onReopenSwitch,
   onFolderReady,
   onRegisterFolder,
-  onLoginAttempt,
   showToast,
 }: {
   boot: BootState;
   accountName: string;
   activeFolder: string | null;
   onNavigate: (b: BootState) => void;
-  onEnterMain: () => void;
-  onBackToMain: () => void;
   onBackToRecovery: () => void;
   onReopenSwitch: () => void;
-  onFolderReady: (rec: FolderRecord) => void;
+  onFolderReady: (rec: FolderRecord, openNewMemo?: boolean, create?: boolean) => void;
   onRegisterFolder: (rec: FolderRecord) => void;
-  onLoginAttempt: (account: string, password: string) => void;
   showToast: (text: string, ms?: number) => void;
 }) {
-  const [folderPath, setFolderPath] = useState("D:\\闪念数据");
+  const [folderPath, setFolderPath] = useState(() => isTauri() ? "" : "D:\\闪念数据");
+  useEffect(() => {
+    if (!isTauri()) return;
+    let live = true;
+    void documentDir().then((path) => {
+      if (live) setFolderPath((current) => current || `${normalizePath(path)}\\闪念数据`);
+    }).catch(() => {});
+    return () => { live = false; };
+  }, []);
   const [openPath, setOpenPath] = useState("");
-  const [loginAccount, setLoginAccount] = useState("");
-  const [loginPassword, setLoginPassword] = useState("");
+  const directoryInput = useRef<HTMLInputElement>(null);
+  const pickingDirectory = useRef(false);
   /* P1-3 模拟：没有真实文件系统时，用这里指定待打开文件夹里的内容，走 D41 三条分支 */
   const [simKind, setSimKind] = useState<FolderKind>("shimmer");
   const [openConfirm, setOpenConfirm] = useState<null | "empty" | "foreign">(null);
 
-  const cleanPath = folderPath.replace(/[\\/]+$/, "");
+  const cleanPath = folderPath.trim().replace(/[\\/]+$/, "");
   const actualFolder = cleanPath ? `${cleanPath}\\${accountName}` : "";
   const openTarget = normalizePath(openPath);
+
+  const openSelectedFolder = (path: string) => {
+    const normalPath = normalizePath(path);
+    onFolderReady({
+      path: normalPath,
+      kind: "shimmer",
+      accountName: folderNameOf(normalPath) || accountName,
+      avatar: null,
+      nutstoreAccount: null,
+    }, boot.page === "local");
+    if (!isTauri()) showToast("已打开所选文件夹里的数据");
+  };
+
+  const chooseDirectory = async (purpose: "open" | "new") => {
+    if (!isTauri()) {
+      if (purpose === "open") directoryInput.current?.click();
+      else showToast("演示：这里会打开系统的文件夹选择框");
+      return;
+    }
+    if (pickingDirectory.current) return;
+    pickingDirectory.current = true;
+    try {
+      const path = await open({ directory: true, title: purpose === "open" ? "打开已有的数据文件夹" : "选择存储位置" });
+      if (path && purpose === "open") openSelectedFolder(path);
+      else if (path) setFolderPath(path);
+    } catch {
+      showToast("无法打开文件夹选择器，请重试");
+    } finally {
+      pickingDirectory.current = false;
+    }
+  };
 
   /* P1-3：打开已有文件夹的三条分支（D41） */
   const handleOpenExisting = () => {
@@ -902,14 +990,7 @@ function BootFlow({
       return;
     }
     if (simKind === "shimmer") {
-      onFolderReady({
-        path: openTarget,
-        kind: "shimmer",
-        accountName: folderNameOf(openTarget) || accountName,
-        avatar: null,
-        nutstoreAccount: null,
-      });
-      showToast("已打开所选文件夹里的数据");
+      openSelectedFolder(openTarget);
     } else if (simKind === "empty") {
       setOpenConfirm("empty");
     } else {
@@ -926,7 +1007,7 @@ function BootFlow({
         </div>
         <BootHero title="欢迎使用闪念" sub="选择数据存放方式，开始使用。" variant="welcome">
           <div className="boot-hero-wm">
-            <BrandLogo size={242} />
+            <BrandLogo size={242} watermark />
           </div>
         </BootHero>
         <div className="boot-group-title">选择一种方式</div>
@@ -949,21 +1030,36 @@ function BootFlow({
 
   if (boot.page === "local") {
     return (
-      <div className="boot-page">
+      <div className="boot-page boot-local">
         <BootTopBar title="数据位置" onBack={() => onNavigate({ page: "welcome" })} />
-        <BootHero title="数据存本地" sub="数据保存在这台设备的文件夹里，不联网也能使用。" />
+        <BootHero title="数据存本地" sub="数据保存在这台设备的文件夹里，不联网也能使用。" align="left" variant="local">
+          <FeatherIcon kind="folder" className="boot-folder-watermark" />
+          <div className="boot-hero-tile"><FeatherIcon kind="folder" /></div>
+        </BootHero>
         <div className="boot-group-title">选择数据文件夹</div>
         <BootOption
           icon="folderPlus"
           title="新建数据文件夹"
           sub="首次使用，选一个文件夹保存数据"
+          selected
           onClick={() => onNavigate({ page: "newFolder", from: "local" })}
         />
         <BootOption
           icon="folderOpen"
           title="打开已有的数据文件夹"
           sub="选中存有闪念数据的文件夹"
-          onClick={() => onNavigate({ page: "openExisting", from: "local" })}
+          onClick={() => void chooseDirectory("open")}
+        />
+        <input
+          ref={directoryInput}
+          type="file"
+          hidden
+          {...{ webkitdirectory: "" }}
+          onChange={(event) => {
+            const file = event.currentTarget.files?.[0];
+            if (file) openSelectedFolder(file.webkitRelativePath.split("/")[0]);
+            event.currentTarget.value = "";
+          }}
         />
         <BootInfo title="文件夹与账号" text="打开哪个文件夹，就使用它绑定的头像、用户名和坚果云账号。" />
       </div>
@@ -972,7 +1068,7 @@ function BootFlow({
 
   if (boot.page === "newFolder") {
     return (
-      <div className="boot-page">
+      <div className="boot-page boot-new">
         <BootTopBar
           title="新建数据文件夹"
           onBack={() => {
@@ -982,27 +1078,33 @@ function BootFlow({
           }}
         />
         <BootHero title="新建数据文件夹" sub="便签、笔记和录音保存在本机，离线也能用。" align="left" variant="new">
+          <FeatherIcon kind="folder" className="boot-folder-watermark boot-folder-watermark--thin" />
           <div className="boot-hero-tile">
-            <FigIcon name="settings-recording-folder" />
+            <FeatherIcon kind="folder" />
           </div>
         </BootHero>
         <label className="boot-field-title" htmlFor="new-folder-path">
           选择存储位置
         </label>
-        <input
-          id="new-folder-path"
-          className="boot-input"
-          type="text"
-          value={folderPath}
-          onChange={(e) => setFolderPath(e.target.value)}
-        />
+        <div className="boot-path-row">
+          <input
+            id="new-folder-path"
+            className="boot-input"
+            type="text"
+            value={folderPath}
+            onChange={(e) => setFolderPath(e.target.value)}
+          />
+          <button type="button" className="boot-path-picker" aria-label="选择文件夹" title="选择文件夹" onClick={() => void chooseDirectory("new")}>
+            <FeatherIcon kind="folder" />
+          </button>
+        </div>
         <div className="boot-preview">
           <div className="boot-preview-title">实际文件夹</div>
-          <div className="boot-preview-value">{actualFolder || "—"}</div>
+          <div className="boot-preview-value">{actualFolder || "（先选存放位置）"}</div>
           <div className="boot-preview-note">将在所选位置下按账户名创建文件夹。</div>
         </div>
-        <div className="boot-list-title">文件夹中保存的内容</div>
         <div className="boot-list">
+          <div className="boot-list-title">文件夹中保存的内容</div>
           {["账户头像", "便签", "笔记", "录音信息", "图片", "坚果云账号（如云端同步）"].map((x) => (
             <div className="boot-list-item" key={x}>
               {x}
@@ -1024,8 +1126,7 @@ function BootFlow({
               accountName,
               avatar: null,
               nutstoreAccount: null,
-            });
-            showToast(`开始使用：数据存在 ${actualFolder}，登录坚果云在底部头像菜单里`);
+            }, boot.from !== "recovery", true);
           }}
         >
           开始使用
@@ -1056,7 +1157,7 @@ function BootFlow({
           className="boot-input"
           type="text"
           value={openPath}
-          placeholder="D:\闪念数据\小朱"
+          placeholder="闪念数据文件夹"
           onChange={(e) => setOpenPath(e.target.value)}
         />
         <div className="boot-preview">
@@ -1202,84 +1303,67 @@ function BootFlow({
     );
   }
 
-  /* login */
   return (
-    <div className="boot-page">
-      <BootTopBar
-        title="登录同步账号"
-        onBack={() => {
-          if (boot.from === "menu") onBackToMain();
-          else onNavigate({ page: "welcome" });
-        }}
-      />
-      <BootHero title="登录坚果云" sub="登录后同步已有数据，也可以跳过。" align="left" variant="login">
+    <div className="boot-page boot-login">
+      <BootTopBar title="从坚果云同步" onBack={() => onNavigate({ page: "welcome" })} />
+      <BootHero title="先选择本地数据目录" sub="闪念会把同步内容保存到这个目录。" align="left" variant="login">
         <NutstoreLogo />
       </BootHero>
-      <div className="login-field">
-        <label className="login-label" htmlFor="login-account">
-          账号
-        </label>
-        <input
-          id="login-account"
-          className="boot-input login-input"
-          type="text"
-          value={loginAccount}
-          placeholder="邮箱或手机号"
-          onChange={(e) => setLoginAccount(e.target.value)}
-        />
-        <button
-          type="button"
-          className="login-register"
-          onClick={() => showToast("去坚果云官网注册")}
-        >
-          注册
-        </button>
-      </div>
-      <div className="login-field">
-        <label className="login-label" htmlFor="login-password">
-          应用密码
-        </label>
-        <input
-          id="login-password"
-          className="boot-input login-input"
-          type="password"
-          value={loginPassword}
-          placeholder="坚果云生成的应用密码"
-          onChange={(e) => setLoginPassword(e.target.value)}
-        />
-      </div>
-      <div className="login-tip">
-        请在坚果云「账号安全」中生成应用密码，应用密码与坚果云登录密码不同。
-      </div>
-      <button
-        type="button"
-        className="btn-primary boot-primary"
-        onClick={() => onLoginAttempt(loginAccount.trim(), loginPassword)}
-      >
-        登录
-      </button>
-      <button type="button" className="login-skip" onClick={onEnterMain}>
-        先不登录
-      </button>
+      <BootOption icon="folder" title="选择本地目录" sub="进入闪念后，从底栏头像菜单连接坚果云"
+        onClick={() => onNavigate({ page: "local" })} />
     </div>
   );
 }
 
 /* ---------- 设置 ---------- */
+export type AsrProvider = "openai" | "tencent-flash" | "doubao-standard";
+
 export interface OnlineEngine {
   apiUrl: string;
   modelId: string;
-  apiKey: string;
+  provider?: AsrProvider;
+  appId?: string;
+  secretId?: string;
+  scope?: string;
+  credential?: string;
 }
 
+/* AI 引擎可保存多套在线大模型配置，切换时各自的密钥互不覆盖。 */
+export interface AiProfile {
+  id: string;
+  name: string;
+  apiUrl: string;
+  modelId: string;
+  credential: string;
+}
+export interface AiProfilesState { profiles: AiProfile[]; activeId: string }
+export const AI_SLOTS: AiProfile[] = [
+  { id: "doubao", name: "", apiUrl: "", modelId: "", credential: "summary" },
+  { id: "hunyuan", name: "", apiUrl: "", modelId: "", credential: "summary-hunyuan" },
+  { id: "custom", name: "", apiUrl: "", modelId: "", credential: "summary-custom" },
+];
+export const DOUBAO_ASR_DEFAULTS: OnlineEngine = {
+  provider: "doubao-standard",
+  apiUrl: "https://openspeech.bytedance.com/api/v3/auc/bigmodel/submit",
+  modelId: "volc.seedasr.auc",
+};
+
+const TENCENT_ASR_DEFAULTS: OnlineEngine = {
+  provider: "tencent-flash",
+  apiUrl: "https://asr.cloud.tencent.com/asr/flash/v1",
+  modelId: "16k_zh",
+};
+
 /* ---------- 各页内容区（P0：全部为空态，不编造内容） ---------- */
-function CountBar({ label, onExport }: { label: string; onExport?: () => void }) {
+function CountBar({ label, onExport, onClearTrash }: { label: string; onExport?: () => void; onClearTrash?: () => void }) {
+  const labelForAction = onClearTrash ? "清空回收站" : "导出";
+  const action = onClearTrash ?? onExport;
   return (
     <div className="count-bar">
       <span>{label}</span>
-      {onExport ? (
-        <button type="button" className="count-export" title="导出" aria-label="导出" onClick={onExport}>
-          <FigIcon name="export" />
+      {action ? (
+        <button type="button" className="count-export" title={labelForAction} aria-label={labelForAction} onClick={action}>
+          <FigIcon name={onClearTrash ? "secondary-recycle" : "export"} />
         </button>
       ) : null}
     </div>
@@ -1319,6 +1403,8 @@ function NewsContent({
   onHotRetry: () => void;
   showToast: (text: string, ms?: number) => void;
 }) {
+  const [openNews, setOpenNews] = useState<string[]>([]);
+  const toggleNews = (id: string) => setOpenNews((open) => open.includes(id) ? open.filter((value) => value !== id) : [...open, id]);
   if (sub === "hot") {
     /* Demo：三个下拉的组合决定下面唯一的列表，显示前 10 名（购物需求筛后有几条
        显示几条、上限 10 条，不硬凑）；榜单只对应用需求有效，选购物需求时变灰，
@@ -1328,7 +1414,7 @@ function NewsContent({
     const items = hotItems(region, hotKind, hotChart).slice(0, 10);
     const isShop = hotKind === "shop";
     return (
-      <div className="news-page">
+      <div className="news-page news-page--hot">
         <div className="hot-filters">
           <label className="hotf">
             <select value={region} onChange={(e) => onRegion(e.target.value as HotRegion)} aria-label="热点榜地区">
@@ -1432,44 +1518,61 @@ function NewsContent({
     );
   }
   if (sub === "model") {
-    return (
-      <div className="news-page">
-        <div className="news-error">
-          <p>没拉到模型资讯，也没有缓存可显示。</p>
-          <button type="button" className="btn-ghost" onClick={() => showToast("来源暂不可用")}>
-            重试
+    const items = MODEL_NEWS.filter((item) => !item.deadline || new Date(`${item.deadline}T23:59:59`).getTime() >= Date.now());
+    return <section className="news-page news-feed">
+      <CountBar label={`模型资讯 · ${items.length} 条`} />
+      {items.map((item) => {
+        const key = `model-${item.id}`;
+        const open = openNews.includes(key);
+        return <article className={`news-story${open ? " open" : ""}`} key={key}>
+          <button type="button" className="news-story-head" aria-expanded={open} onClick={() => toggleNews(key)}>
+            <span><small>限时免费 · {item.deadline ? `截止 ${item.deadline.replaceAll("-", "/")}` : "期限待确认"}</small>
+              <strong>{item.model} · {item.free}</strong></span>
+            <Chevron dir={open ? "down" : "right"} />
           </button>
-        </div>
-      </div>
-    );
+          {open && <div className="news-story-detail">
+            <small>来源：{item.src}</small>
+            <h4>限免内容</h4><p>{item.desc}</p>
+            <h4>截止时间</h4><p>{item.deadlineText}</p>
+            <details><summary>来源依据</summary><p>{item.srcNote}</p></details>
+          </div>}
+        </article>;
+      })}
+    </section>;
   }
-  if (domain) {
-    const dir = NEWS_DIRS.find((d) => d.id === domain);
-    return (
-      <div className="news-page">
-        <div className="news-domain-head">
-          <button type="button" className="news-back" aria-label="返回" onClick={() => onDomain(null)}>
-            <Chevron dir="left" />
-          </button>
-          <span className="news-domain-title">{dir ? dir.list : ""} · 0 条</span>
-        </div>
-        <div className="news-status">暂无新内容</div>
-      </div>
-    );
-  }
-  return (
-    <div className="news-page">
-      {NEWS_DIRS.map((d) => (
-        <button key={d.id} type="button" className="news-dir-card" onClick={() => onDomain(d.id)}>
-          <span>{d.card}</span>
-          <span className="news-dir-chevron">
-            <Chevron dir="right" />
-          </span>
-        </button>
-      ))}
-      <div className="news-status">暂无新内容</div>
+  const dir = INTEREST_NEWS.find((item) => item.key === domain);
+  return <section className="news-page news-feed">
+    <div className="count-bar">
+      <span>{dir ? `${dir.listName} · ${dir.items.length} 条` : `兴趣 · ${INTEREST_NEWS.length} 条`}</span>
+      {dir ? <button type="button" className="count-export" aria-label="返回兴趣总览" onClick={() => onDomain(null)}>
+        <Chevron dir="left" />
+      </button> : <button type="button" className="count-export" aria-label="刷新兴趣资讯" onClick={() => showToast("已显示 Demo 资讯快照")}>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6" />
+        </svg>
+      </button>}
     </div>
-  );
+    {dir ? dir.items.map((item, index) => {
+      const key = `${dir.key}-${index}`;
+      const open = openNews.includes(key);
+      return <article className={`news-story${open ? " open" : ""}`} key={key}>
+        <button type="button" className="news-story-head" aria-expanded={open} onClick={() => toggleNews(key)}>
+          <span><small>{item.src} · {item.time || "发布时间未知"}{index === 0 ? " · 重点" : ""}</small><strong>{item.title}</strong></span>
+          <Chevron dir={open ? "down" : "right"} />
+        </button>
+        {open && <div className="news-story-detail"><p>{item.sum}</p>
+          <a href={item.url} target="_blank" rel="noreferrer">查看原文</a>
+        </div>}
+      </article>;
+    }) : INTEREST_NEWS.map((item) => (
+      <article className="news-story" key={item.key}>
+        <button type="button" className="news-story-head" onClick={() => onDomain(item.key)}>
+          <span><small><b>{item.tag}</b> · {item.items[0].src} · {item.items[0].time}</small><strong>{item.items[0].title}</strong></span>
+          <Chevron dir="right" />
+        </button>
+      </article>
+    ))}
+  </section>;
 }
 
 function TabContent({
@@ -1480,6 +1583,8 @@ function TabContent({
   showToast,
   mic,
   onMic,
+  localCards,
+  recording, recordingList, microphones,
 }: {
   tab: TabId;
   sub: string;
@@ -1488,15 +1593,11 @@ function TabContent({
   showToast: (text: string, ms?: number) => void;
   mic: string;
   onMic: (v: string) => void;
+  localCards: React.ReactNode;
+  recording: ReturnType<typeof useRecording>;
+  recordingList: React.ReactNode;
+  microphones: DeviceOpt[];
 }) {
-  const [memoTitle, setMemoTitle] = useState("");
-  const [memoLines, setMemoLines] = useState<{ done: boolean; text: string }[]>([{ done: false, text: "" }]);
-  const [noteTitle, setNoteTitle] = useState("无标题笔记");
-  const [noteTags, setNoteTags] = useState<string[]>([]);
-  const [savedFlash, setSavedFlash] = useState(false);
-  const savedTimer = useRef<number | undefined>(undefined);
-  const noteBodyRef = useRef<HTMLDivElement>(null);
-  const [recPaused, setRecPaused] = useState(false);
   const [newsDomain, setNewsDomain] = useState<string | null>(null);
   const [hotRegion, setHotRegion] = useState<HotRegion>("asia");
   const [hotKind, setHotKind] = useState<HotKind>("app");
@@ -1511,32 +1612,9 @@ function TabContent({
   const [hotPopOpen, setHotPopOpen] = useState(false);
   const [hotTipOpen, setHotTipOpen] = useState(false);
   const hotTipTimer = useRef<number | undefined>(undefined);
-  const [focusLine, setFocusLine] = useState<number | null>(null);
-  const lineInputRefs = useRef<(HTMLInputElement | null)[]>([]);
-  const memoListRef = useRef<HTMLDivElement>(null);
-  const memoTitleRef = useRef<HTMLDivElement>(null);
-  const noteTitleRef = useRef<HTMLDivElement>(null);
-
   useEffect(() => {
     setNewsDomain(null);
   }, [sub]);
-
-  /* 新建卡片的标题是 contentEditable div（Demo 同款）：初始文案只在切进新建页时
-     写一次，之后用户打字只走 onInput 进内存草稿，React 不再回写 DOM，避免光标跳动。
-     便签标题初始为空（只显示占位文案），笔记标题初始是「无标题笔记」。 */
-  useEffect(() => {
-    const memoEl = memoTitleRef.current;
-    if (memoEl && memoEl.textContent !== memoTitle) memoEl.textContent = memoTitle;
-    const noteEl = noteTitleRef.current;
-    if (noteEl && noteEl.textContent !== noteTitle) noteEl.textContent = noteTitle;
-  }, [sub]);
-
-  /* 新加一行待办后把焦点移到那一行的输入框（Demo：回车加行 / 点 + 加行后直接能打字） */
-  useEffect(() => {
-    if (focusLine === null) return;
-    lineInputRefs.current[focusLine]?.focus();
-    setFocusLine(null);
-  }, [focusLine]);
 
   const runHotFetch = () => {
     if (hotFetching) return;
@@ -1565,51 +1643,39 @@ function TabContent({
     setHotOpen((cur) => (cur.includes(idx) ? cur.filter((x) => x !== idx) : [...cur, idx]));
   };
 
-  const exec = (cmd: string, value?: string) => {
-    noteBodyRef.current?.focus();
-    document.execCommand(cmd, false, value);
-  };
-  /* Demo：新建笔记按 Ctrl+S 保存，卡片底部「✓ 已保存」短暂出现 2 秒，
-     再动手改任何一处提示立刻收起；平时不显示、不弹 Toast。 */
-  const onNoteKeyDown = (e: React.KeyboardEvent) => {
-    if (e.ctrlKey && (e.key === "s" || e.key === "S")) {
-      e.preventDefault();
-      setSavedFlash(true);
-      window.clearTimeout(savedTimer.current);
-      savedTimer.current = window.setTimeout(() => setSavedFlash(false), 2000);
-    }
-  };
-  /* Demo：标题可编辑 div 粘贴只贴纯文本；清空后把浏览器塞的 <br> 清掉，
-     占位文案（data-ph）才能正常显示。 */
-  const pastePlain = (e: React.ClipboardEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    const text = e.clipboardData.getData("text/plain");
-    document.execCommand("insertText", false, text);
-  };
-  const clearIfEmpty = (e: React.FormEvent<HTMLDivElement>) => {
-    const el = e.currentTarget;
-    if (!el.textContent) el.innerHTML = "";
-  };
-
   const subnav = SUBNAV[tab];
   const countLabel = COUNT_LABEL[tab][sub] ?? "";
   const emptyText = EMPTY_TEXT[tab][sub] ?? "";
 
+  const recordingPanel = (compact: boolean) => recording.active && (
+    <RecordingPreview recording={recording} mic={mic} devices={microphones} onMic={onMic}
+      icon={<FigIcon name="secondary-recording-mic" />} compact={compact}
+      onEnd={recording.end}
+    />
+  );
+
   return (
-    <div className="tab-content">
+    <div className="tab-content" data-tab={tab}>
       <div className={tab === "notes" || tab === "news" ? "subnav subnav--3" : "subnav"}>
         {subnav.map((s) => {
           const btn = (
             <button
               key={s.id}
               type="button"
-              className={`sub-capsule${sub === s.id ? " selected" : ""}${s.muted ? " muted" : ""}`}
+              className={`sub-capsule${sub === s.id ? " selected" : ""}${s.muted ? " muted" : ""}${s.id === "mic" && recording.active ? " rec-active" : ""}`}
               title={s.title}
               aria-label={s.title}
-              aria-pressed={sub === s.id}
-              onClick={() => onSub(s.id)}
+              aria-pressed={s.id === "mic" ? recording.active : sub === s.id}
+              onClick={() => {
+                if (tab === "recording" && s.id === "mic") {
+                  onSub("");
+                  void recording.toggle();
+                }
+                else onSub(s.id);
+              }}
             >
               <FigIcon name={s.icon} />
+              {s.id === "mic" && recording.active && !recording.paused && <i className="rec-nav-dot" aria-hidden="true" />}
             </button>
           );
           /* Demo：热点榜拉取失败时，胶囊右上角出现红点（平时没有）；
@@ -1661,254 +1727,8 @@ function TabContent({
         })}
       </div>
 
-      {tab === "memos" && sub === "new" ? (
-        /* Demo 新建便签卡（buildNewStickyCard）：卡头是可编辑标题（占位「写个主题，比如『下午买菜』」）
-           + 铃铛 + 占位收起箭头；详情里先是「新建便签 · 写完自动保存」，下面是清单卡片，
-           每行待办带删除 ×，最后是虚线 + 加行。草稿只在内存里，不落盘。 */
-        <div className="tcard open">
-          <div className="tcard-head">
-            <div className="tcard-main">
-              <div
-                ref={memoTitleRef}
-                className="tcard-title"
-                contentEditable
-                suppressContentEditableWarning
-                spellCheck={false}
-                data-ph="写个主题，比如「下午买菜」"
-                aria-label="新便签主题"
-                onInput={(e) => {
-                  clearIfEmpty(e);
-                  setMemoTitle(e.currentTarget.textContent.replace(/[\r\n]/g, ""));
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    memoListRef.current?.querySelector<HTMLInputElement>(".cktxt")?.focus();
-                  }
-                }}
-                onPaste={pastePlain}
-              />
-            </div>
-            <button
-              type="button"
-              className="bell-btn"
-              title="提醒"
-              aria-label="设置提醒"
-              onClick={() => showToast("提醒在后续阶段接入")}
-            >
-              <FigIcon name="bell-unset" />
-            </button>
-            <span className="collapse-btn slot-off" aria-hidden="true">
-              <Chevron dir="up" />
-            </span>
-          </div>
-          <div className="tcard-detail">
-            <div className="edmeta">新建便签 · 写完自动保存</div>
-            <div className="innercard checkwrap">
-              <div className="checklist" ref={memoListRef} aria-label="便签清单">
-                {memoLines.map((line, i) => (
-                  <div className={`ckrow${line.done ? " done" : ""}`} key={i}>
-                    <input
-                      type="checkbox"
-                      checked={line.done}
-                      aria-label="打勾"
-                      onChange={() =>
-                        setMemoLines((ls) => ls.map((l, j) => (j === i ? { ...l, done: !l.done } : l)))
-                      }
-                    />
-                    <input
-                      ref={(el) => {
-                        lineInputRefs.current[i] = el;
-                      }}
-                      className="cktxt"
-                      type="text"
-                      value={line.text}
-                      onChange={(e) =>
-                        setMemoLines((ls) => ls.map((l, j) => (j === i ? { ...l, text: e.target.value } : l)))
-                      }
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") {
-                          e.preventDefault();
-                          setMemoLines((ls) => {
-                            const next = [...ls];
-                            next.splice(i + 1, 0, { done: false, text: "" });
-                            return next;
-                          });
-                          setFocusLine(i + 1);
-                        }
-                      }}
-                    />
-                    <button
-                      type="button"
-                      className="ckdel"
-                      title="删掉这行"
-                      aria-label="删掉这行"
-                      onClick={() => setMemoLines((ls) => ls.filter((_, j) => j !== i))}
-                    >
-                      ✕
-                    </button>
-                  </div>
-                ))}
-                <button
-                  type="button"
-                  className="ckadd"
-                  title="加一行"
-                  aria-label="加一行"
-                  onClick={() => {
-                    setMemoLines((ls) => [...ls, { done: false, text: "" }]);
-                    setFocusLine(memoLines.length);
-                  }}
-                >
-                  +
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      ) : tab === "notes" && sub === "new" ? (
-        /* Demo 新建笔记卡（buildNewDocCard + buildDocDetail）：卡头是可编辑标题
-           （预填「无标题笔记」，删空后占位仍是「无标题笔记」）+「新笔记」角标 + 占位收起箭头；
-           详情里是工具栏（H / B / I / 无序 / 有序）+ 正文（初始一段占位文案）+ 标签行 + AI 推荐
-           （+ 产品 / + 备忘 / + API，取自推荐池前 3 个未用的）+ 底部「✓ 已保存」。
-           草稿只在内存里，不落盘。 */
-        <div className="tcard open">
-          <div className="tcard-head">
-            <div className="tcard-main">
-              <div
-                ref={noteTitleRef}
-                className="tcard-title"
-                contentEditable
-                suppressContentEditableWarning
-                spellCheck={false}
-                data-ph="无标题笔记"
-                aria-label="新笔记标题"
-                onInput={(e) => {
-                  clearIfEmpty(e);
-                  setNoteTitle(e.currentTarget.textContent.replace(/[\r\n]/g, ""));
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    noteBodyRef.current?.focus();
-                  } else {
-                    onNoteKeyDown(e);
-                  }
-                }}
-                onPaste={pastePlain}
-              />
-            </div>
-            <span className="tcard-date">新笔记</span>
-            <span className="collapse-btn slot-off" aria-hidden="true">
-              <Chevron dir="up" />
-            </span>
-          </div>
-          <div className="tcard-detail">
-            <div className="innercard">
-              <div className="innertools">
-                <button type="button" data-fmt="h" title="标题" onClick={() => exec("formatBlock", "h3")}>
-                  <span className="hletter">H</span>
-                </button>
-                <button type="button" data-fmt="b" title="加粗" onClick={() => exec("bold")}>
-                  <span className="bletter">B</span>
-                </button>
-                <button type="button" data-fmt="i" title="斜体" onClick={() => exec("italic")}>
-                  <span style={{ fontStyle: "italic", fontWeight: 700, fontSize: 14 }}>I</span>
-                </button>
-                <button type="button" data-fmt="ul" title="无序列表" onClick={() => exec("insertUnorderedList")}>
-                  <FeatherIcon kind="ul" />
-                </button>
-                <button type="button" data-fmt="ol" title="序号列表" onClick={() => exec("insertOrderedList")}>
-                  <FeatherIcon kind="ol" />
-                </button>
-              </div>
-              <div
-                ref={noteBodyRef}
-                className="docarea"
-                contentEditable
-                suppressContentEditableWarning
-                aria-label="笔记正文"
-                onKeyDown={onNoteKeyDown}
-                dangerouslySetInnerHTML={{ __html: "<p>在这里开始写…先起个标题，再慢慢排结构。</p>" }}
-              />
-            </div>
-            <div className="tagrow">
-              <span className="lbl">标签：</span>
-              {noteTags.length === 0 ? (
-                <span className="hint">还没有标签</span>
-              ) : (
-                noteTags.map((t) => (
-                  <span key={t} className="tag">
-                    {t}
-                  </span>
-                ))
-              )}
-            </div>
-            <div className="tagrow">
-              <span className="lbl">AI 推荐：</span>
-              {["产品", "备忘", "API", "生活", "计划", "同步"]
-                .filter((t) => !noteTags.includes(t))
-                .slice(0, 3)
-                .map((t) => (
-                  <button
-                    key={t}
-                    type="button"
-                    className="aitag"
-                    onClick={() => setNoteTags((cur) => [...cur, t])}
-                  >
-                    + {t}
-                  </button>
-                ))}
-              {["产品", "备忘", "API", "生活", "计划", "同步"].filter((t) => !noteTags.includes(t)).length ===
-                0 ? (
-                <span className="hint">暂无推荐</span>
-              ) : null}
-            </div>
-            <div className="detailfoot">
-              <span className={`savedtip${savedFlash ? " show" : ""}`}>✓ 已保存</span>
-            </div>
-          </div>
-        </div>
-      ) : tab === "recording" && sub === "mic" ? (
-        <div className="rec-panel">
-          <div className="rec-timer">00:00</div>
-          <svg className="rec-wave" viewBox="0 0 280 48" aria-hidden="true">
-            <path d="M0 24 C15 24 20 14 30 24 S50 34 60 24 80 14 90 24 110 34 120 24 140 14 150 24 170 34 180 24 200 14 210 24 230 34 240 24 260 14 270 24 L280 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-          </svg>
-          <select
-            className="device-select rec-mic"
-            value={mic}
-            aria-label="麦克风"
-            onChange={(e) => {
-              onMic(e.target.value);
-              showToast(`麦克风：${deviceLabel(MIC_OPTIONS, e.target.value)}`);
-            }}
-          >
-            {MIC_OPTIONS.map((o) => (
-              <option key={o.id} value={o.id}>
-                {o.virtual ? `${o.label}（虚拟）` : o.label}
-              </option>
-            ))}
-          </select>
-          <div className="rec-actions">
-            <button type="button" className="btn-ghost" onClick={() => setRecPaused((v) => !v)}>
-              {recPaused ? "继续" : "暂停"}
-            </button>
-            <button type="button" className="btn-ghost" onClick={() => showToast("录音功能在 P4 接入")}>
-              停止
-            </button>
-            <button
-              type="button"
-              className="btn-ghost"
-              onClick={() => {
-                onSub("mic");
-                showToast("已取消，这段录音没有保存");
-              }}
-            >
-              取消
-            </button>
-          </div>
-        </div>
-      ) : tab === "news" ? (
+      {tab === "recording" && recordingPanel(false)}
+      {tab === "news" ? (
         <NewsContent
           sub={sub}
           domain={newsDomain}
@@ -1924,12 +1744,13 @@ function TabContent({
           onHotRetry={runHotFetch}
           showToast={showToast}
         />
-      ) : (
+      ) : tab === "recording" ? recordingList : localCards ?? (
         <>
           {countLabel ? (
             <CountBar
               label={countLabel}
               onExport={tab === "memos" || tab === "notes" ? onExport : undefined}
+              onClearTrash={sub === "recycle" ? () => showToast("回收站是空的") : undefined}
             />
           ) : null}
           {emptyText ? <EmptyCard text={emptyText} /> : null}
@@ -1940,39 +1761,15 @@ function TabContent({
 }
 
 /* ---------- 主应用 ---------- */
-/* ---------- 手动拖动窗口 ---------- */
-/* startDragging / data-tauri-drag-region 在用户 Windows 上不生效，
-   改用手动拖动：按下记下窗口位置与鼠标屏坐标，移动时按差值调窗口位置。
-   用 LogicalPosition + scaleFactor 处理高分屏缩放。 */
-async function beginManualDrag(e: React.MouseEvent) {
-  if ((e.target as HTMLElement).closest("button, input, select, textarea, a")) return;
-  const win = getCurrentWindow();
-  try {
-    const scale = await win.scaleFactor();
-    const pos = await win.outerPosition();
-    const startX = pos.x / scale;
-    const startY = pos.y / scale;
-    const startMouseX = e.screenX;
-    const startMouseY = e.screenY;
-    const onMove = (ev: MouseEvent) => {
-      const nx = startX + (ev.screenX - startMouseX);
-      const ny = startY + (ev.screenY - startMouseY);
-      win.setPosition(new LogicalPosition(nx, ny)).catch(() => {});
-    };
-    const onUp = () => {
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
-    };
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
-  } catch {
-    // 手动拖动也起不来时不做任何事，窗口留在原地。
-  }
-}
-
 export default function App() {
   const [theme, setTheme] = useStored("shimmer.theme", "starlit_purple_blue");
   const [fontSize, setFontSize] = useStored("shimmer.fontSize", "standard");
+  useLayoutEffect(() => {
+    const { dataset } = document.documentElement;
+    dataset.theme = theme;
+    dataset.fontSize = fontSize;
+  }, [theme, fontSize]);
+
   const [, setBooted] = useStored("shimmer.booted", false);
   /* P1-6 / P1-4：启动时决定去向——没完成过启动进欢迎页；绑定的文件夹丢了或数据坏了进恢复页；否则回主界面（读 shimmer.lastTab） */
   const [boot, setBoot] = useState<BootState | null>(() => {
@@ -1987,7 +1784,7 @@ export default function App() {
     if (readStored("shimmer.dataCorrupt", false)) return "corrupt";
     return "missing";
   });
-  /* P1：数据目录与三者绑定（localStorage 模拟；真实文件系统待接，见 stage1-breakdown.md P1 记录） */
+  /* 本机保留最近目录索引，数据以目录里的账号文件为准。 */
   const [folders, setFolders] = useStored<Record<string, FolderRecord>>("shimmer.folders", {});
   const [activeFolder, setActiveFolder] = useStored<string | null>("shimmer.activeFolder", null);
   const [, setFolderMissing] = useStored("shimmer.folderMissing", false);
@@ -2001,8 +1798,23 @@ export default function App() {
     news: "interest",
   });
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [selectedCard, setSelectedCard] = useState<string | null>(null);
+  const [loadingFolder, setLoadingFolder] = useState(() => isTauri() && boot === null && !!activeFolder);
+  const [folderBusy, setFolderBusy] = useState(false);
+  const folderOperation = useRef(false);
+  const startedFolder = useRef(false);
+  const restoredSelection = useRef<string | null>(null);
+  const cardsKey = cardStorageKey(activeFolder);
+  const { cards, failed: cardsFailed } = useLocalCards(cardsKey);
+  useEffect(() => {
+    setSelectedCard(restoredSelection.current);
+    restoredSelection.current = null;
+  }, [cardsKey]);
   const [pinned, setPinned] = useState(false);
   const [maximized, setMaximized] = useState(false);
+  const [maximizing, setMaximizing] = useState(false);
+  const maximizeBusy = useRef(false);
+  const resizeRevision = useRef(0);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -2010,20 +1822,25 @@ export default function App() {
   /* 托盘：启动时建一个托盘图标，点一下显示窗口；托盘菜单「显示 / 退出」。
      托盘是 Tauri core 功能（Cargo 里开 tray-icon feature），不用另装插件包。
      建不起来不影响主界面，失败就静默跳过。 */
+  const closeApp = useRef<() => Promise<void>>(async () => {});
+  const allowClose = useRef(false);
   const trayRef = useRef<TrayIcon | null>(null);
+  const quitting = useRef(false);
+  const showWorkspace = useCallback(async () => {
+    const win = getCurrentWindow();
+    await setWorkspaceVisible(true).catch(() => {});
+    await win.unminimize().catch(() => {});
+    await revealDockedWindow();
+    await win.setFocus().catch(() => {});
+  }, []);
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        const win = getCurrentWindow();
-        const showWin = async () => {
-          await win.show().catch(() => {});
-          await win.setFocus().catch(() => {});
-        };
         const menu = await Menu.new({
           items: [
-            { id: "show", text: "显示", action: () => { void showWin(); } },
-            { id: "quit", text: "退出", action: () => { void win.close().catch(() => {}); } },
+            { id: "show", text: "显示", action: () => { void showWorkspace(); } },
+            { id: "quit", text: "退出", action: () => { void closeApp.current(); } },
           ],
         });
         /* 托盘图标：明确用打包进安装包的 32x32 图标文件。之前用 defaultWindowIcon()
@@ -2047,7 +1864,7 @@ export default function App() {
           menu,
           tooltip: "闪念",
           action: (event) => {
-            if (event.type === "Click" && event.button === "Left") void showWin();
+            if (event.type === "Click" && event.button === "Left") void showWorkspace();
           },
         });
         trayRef.current = tray;
@@ -2071,43 +1888,129 @@ export default function App() {
   }, []);
 
   const [bbMessage, setBbMessage] = useState<BbMessage | null>(null);
-  const [loggedIn, setLoggedIn] = useStored("shimmer.loggedIn", false);
-  const [accountName, setAccountName] = useStored("shimmer.accountName", "小朱");
+
+  const [accountName, setAccountName] = useStored("shimmer.accountName", "本地账户");
   const [avatarDataUrl, setAvatarDataUrl] = useStored<string | null>("shimmer.avatar", null);
   const [reviewFreq, setReviewFreq] = useStored("shimmer.reviewFreq", "weekly");
   const [shortcuts, setShortcuts] = useStored<Record<string, string>>(
     "shimmer.shortcuts",
     SHORTCUT_DEFAULTS,
   );
-  const [engineDefault, setEngineDefault] = useStored<"online" | "local">(
-    "shimmer.engineDefault",
-    "local",
-  );
-  const [onlineAsr, setOnlineAsr] = useStored<OnlineEngine>("shimmer.onlineAsr", {
-    apiUrl: "https://ark.cn-beijing.volces.com/api/v3/audio",
-    modelId: "doubao-asr-2.0",
-    apiKey: "",
-  });
-  const [summary, setSummary] = useStored<OnlineEngine>("shimmer.summary", {
-    apiUrl: "https://ark.cn-beijing.volces.com/api/v3/chat",
-    modelId: "doubao-seed-1.6",
-    apiKey: "",
-  });
-  const [summaryDefault, setSummaryDefault] = useStored("shimmer.summaryDefault", false);
+  const voiceScope = loadingFolder ? undefined : getFolderData(cardsKey)?.accountId;
+  type VoiceSettings = { provider?: "tencent-flash" | "doubao-standard"; tencent?: OnlineEngine; recFolder?: string; liveConsent?: boolean };
+  const [voiceSettings, setVoiceSettings] = useStored<Record<string, VoiceSettings>>("shimmer.voiceProfiles", {});
+  const voice = voiceScope ? voiceSettings[voiceScope] : undefined;
+  const saveVoice = (changes: VoiceSettings) => {
+    if (!voiceScope) return;
+    const profiles = readStored<Record<string, VoiceSettings>>("shimmer.voiceProfiles", {});
+    setVoiceSettings({ ...profiles, [voiceScope]: { ...profiles[voiceScope], ...changes } });
+  };
+  const asrProvider = voice?.provider ?? "tencent-flash";
+  const tencentAsr: OnlineEngine = { ...TENCENT_ASR_DEFAULTS, ...voice?.tencent, scope: voiceScope };
+  const doubaoAsr = { ...DOUBAO_ASR_DEFAULTS, scope: voiceScope };
+  const activeAsr = asrProvider === "doubao-standard" ? doubaoAsr : tencentAsr;
+  const [aiProfiles, setAiProfiles] = useStored<Record<string, AiProfilesState>>("shimmer.accountAiProfiles", {});
+  const aiState = (voiceScope && aiProfiles[voiceScope]) || { profiles: AI_SLOTS, activeId: "doubao" };
+  const setAiState = (next: AiProfilesState) => {
+    if (!voiceScope) return;
+    const profiles = readStored<Record<string, AiProfilesState>>("shimmer.accountAiProfiles", {});
+    setAiProfiles({ ...profiles, [voiceScope]: next });
+  };
+  const activeAi = aiState.profiles.find((profile) => profile.id === aiState.activeId) ?? aiState.profiles[0];
+  const summary: OnlineEngine = {
+    apiUrl: activeAi.apiUrl, modelId: activeAi.modelId, credential: activeAi.credential, scope: voiceScope,
+  };
   const [mic, setMic] = useStored("shimmer.mic", "mic-array");
   const [speaker, setSpeaker] = useStored("shimmer.speaker", "spk-realtek");
-  const [recFolder, setRecFolder] = useStored("shimmer.recFolder", "数据文件夹 / recordings");
+  const recFolder = voice?.recFolder ?? DEFAULT_RECORDINGS;
+  const microphones = useMicrophones();
+  const setupResolve = useRef<((config?: OnlineEngine) => void) | null>(null);
+  const [speechSetup, setSpeechSetup] = useState<"tencent-flash" | "doubao-standard" | undefined>();
+  const [captionSetupOpen, setCaptionSetupOpen] = useState(false);
+  useEffect(() => {
+    if (!settingsOpen) {
+      setSpeechSetup(undefined);
+    }
+  }, [settingsOpen]);
+  const hasTencent = () => !!(voiceScope && tencentAsr.appId && tencentAsr.secretId) &&
+    invoke<boolean>("has_model_key", { engine: "asr-tencent", scope: voiceScope });
+  const chooseAutoTranscription = async () => {
+    if (asrProvider === "doubao-standard") {
+      try {
+        const [hasKey, storage] = await Promise.all([
+          invoke<boolean>("has_model_key", { engine: "asr-doubao", scope: voiceScope }),
+          invoke<{ settings: unknown; enabled: boolean }>("read_recording_storage", { scope: voiceScope }),
+        ]);
+        if (hasKey && storage.settings && storage.enabled) return activeAsr;
+      } catch { /* fall through to the explicit, non-switching notice below */ }
+      showToast("录音已保存，豆包正式转写未启用或配置不完整，未自动切换服务商", 5200);
+      return undefined;
+    }
+    if (await hasTencent()) return activeAsr;
+    showToast("录音已保存，连接腾讯云后即可转写", 4500);
+  };
+  const finishCaptionSetup = (config?: OnlineEngine) => {
+    setupResolve.current?.(config);
+    setupResolve.current = null;
+    setCaptionSetupOpen(false);
+  };
+  const getCaptionConfig = async () => {
+    if (!voice?.liveConsent) {
+      if (!await confirm("开启后，录音时会实时上传音频到腾讯云进行识别。", {
+        title: "开启实时字幕？", okLabel: "开启", cancelLabel: "取消",
+      })) return;
+      saveVoice({ liveConsent: true });
+    }
+    if (await hasTencent()) return tencentAsr;
+    return new Promise<OnlineEngine | undefined>((resolve) => {
+      setupResolve.current = resolve;
+      setCaptionSetupOpen(true);
+    });
+  };
+  const saveSpeech = (config: OnlineEngine, activate: boolean) => {
+    if (config.provider === "doubao-standard") {
+      if (activate) saveVoice({ provider: "doubao-standard" });
+      return;
+    }
+    const { scope, ...deviceConfig } = config;
+    saveVoice({ tencent: deviceConfig, ...(activate ? { provider: "tencent-flash" } : {}) });
+  };
+  const recording = useRecording(boot === null && !loadingFolder ? activeFolder : null, recFolder, mic, showToast,
+    chooseAutoTranscription, getCaptionConfig);
+  useEffect(() => {
+    if (!recording.active && captionSetupOpen) finishCaptionSetup();
+  }, [recording.active, captionSetupOpen]);
+  useCaptionOverlay(recording);
+  const recordingPending = recording.phase !== "idle";
+  const recordingActions = useRef(recording);
+  recordingActions.current = recording;
 
   const [dialog, setDialog] = useState<
-    null | "rename" | "avatar" | "switch" | "switchConfirm" | "logout" | "logoutAccount"
+    null | "login" | "sync" | "rename" | "avatar" | "switch" | "logout" | "logoutAccount"
   >(null);
   const [switchPending, setSwitchPending] = useState<string | null>(null);
-  const [pendingNutstore, setPendingNutstore] = useState("");
+  const [switchPicked, setSwitchPicked] = useState<FolderRecord | null>(null);
+  const [loginEmail, setLoginEmail] = useState("");
+  const [loginSecret, setLoginSecret] = useState("");
   const [renameName, setRenameName] = useState("");
   const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
   const avatarFileRef = useRef<HTMLInputElement>(null);
-  const [syncing, setSyncing] = useState(false);
-  const [noCloud, setNoCloud] = useState(false);
+  const [syncSpace, setSyncSpace] = useState("default");
+  const [syncPreview, setSyncPreview] = useState<SyncFile | null>(null);
+  const [syncBusy, setSyncBusy] = useState(false);
+  const syncLock = useRef(false);
+  const [syncError, setSyncError] = useState("");
+  const [connectedScope, setConnectedScope] = useState<string | null>(null);
+  const cloudSync = voiceScope ? getFolderData(cardsKey)?.cloudSync : undefined;
+  const loggedIn = !!(voiceScope && connectedScope === voiceScope && cloudSync);
+  useEffect(() => {
+    if (!voiceScope || !cloudSync?.account) return;
+    let live = true;
+    void invoke<boolean>("has_nutstore_connection", { scope: voiceScope, account: cloudSync.account })
+      .then((connected) => { if (live) setConnectedScope(connected ? voiceScope : null); })
+      .catch(() => { if (live) setConnectedScope(null); });
+    return () => { live = false; };
+  }, [voiceScope, cloudSync?.account]);
 
   /* 进入主界面即显示欢迎语（滑入、停 15 秒、滑走；P0 每打开一次都显示，P9 接真实消息队列） */
   useEffect(() => {
@@ -2119,22 +2022,39 @@ export default function App() {
   }, [boot]);
 
   useEffect(() => {
+    if (!isTauri()) return;
     const win = getCurrentWindow();
-    win.isMaximized().then(setMaximized).catch(() => undefined);
-    /* 双击标题栏 / Windows 贴靠也会改最大化状态，监听尺寸变化保持图标同步 */
-    let unlisten: (() => void) | undefined;
-    win
-      .onResized(() => {
-        win.isMaximized().then(setMaximized).catch(() => undefined);
-      })
-      .then((fn) => {
-        unlisten = fn;
-      })
-      .catch(() => undefined);
+    let live = true;
+    const refresh = () => {
+      if (maximizeBusy.current) return;
+      const revision = ++resizeRevision.current;
+      void win.isMaximized().then((value) => {
+        if (live && revision === resizeRevision.current && !maximizeBusy.current) setMaximized(value);
+      }).catch(() => {});
+    };
+    refresh();
+    const unlisten = win.onResized(refresh);
     return () => {
-      unlisten?.();
+      live = false;
+      void unlisten.then((remove) => remove()).catch(() => {});
     };
   }, []);
+
+  const toggleWorkspaceSize = async () => {
+    if (!isTauri() || maximizeBusy.current) return;
+    maximizeBusy.current = true;
+    resizeRevision.current++;
+    // Hide the rail in the current paint before Windows grows the window.
+    flushSync(() => setMaximizing(true));
+    try {
+      setMaximized(await invoke<boolean>("set_workspace_maximized", { maximized: !maximized }));
+    } catch {
+      await getCurrentWindow().isMaximized().then(setMaximized).catch(() => {});
+    } finally {
+      maximizeBusy.current = false;
+      setMaximizing(false);
+    }
+  };
 
   const enterMain = useCallback(() => {
     setBooted(true);
@@ -2142,29 +2062,38 @@ export default function App() {
     setSettingsOpen(false);
   }, [setBooted]);
 
-  /* P1-5 三者绑定：绑定一个文件夹 = 登记它 + 设为当前 + 应用它绑定的头像/用户名/坚果云账号 + 清掉丢失/损坏标记。
-   * 已登记过的闪念文件夹以登记的身份为准（新建时传进来的空身份不覆盖已有身份）。 */
+  /* 绑定账号目录时，磁盘资料优先于本机的最近目录索引。 */
   const bindFolder = useCallback(
-    (rec: FolderRecord) => {
+    (rec: FolderRecord, data?: FolderData) => {
       const stored = folders[rec.path];
-      const finalRec = stored && stored.kind === "shimmer" ? stored : rec;
+      const finalRec = data ? { ...rec, ...data.profile }
+        : stored && stored.kind === "shimmer" ? stored : rec;
+      if (data) {
+        const key = cardStorageKey(finalRec.path);
+        attachFolderData(key, finalRec.path, data);
+        restoredSelection.current = key === cardsKey ? null : data.view.selected ?? null;
+        setSelectedCard(data.view.selected ?? null);
+        setTab(data.view.tab);
+        setSubByTab(data.view.sub);
+      }
       setFolders({ ...folders, [finalRec.path]: finalRec });
       setActiveFolder(finalRec.path);
       setAccountName(finalRec.accountName);
       setAvatarDataUrl(finalRec.avatar);
       setNutstoreAccount(finalRec.nutstoreAccount);
-      setLoggedIn(!!finalRec.nutstoreAccount);
       setFolderMissing(false);
       setDataCorrupt(false);
     },
     [
       folders,
+      cardsKey,
+      setTab,
+      setSubByTab,
       setFolders,
       setActiveFolder,
       setAccountName,
       setAvatarDataUrl,
       setNutstoreAccount,
-      setLoggedIn,
       setFolderMissing,
       setDataCorrupt,
     ],
@@ -2178,22 +2107,138 @@ export default function App() {
     [folders, setFolders],
   );
 
-  /* 文件夹就绪（新建 / 打开已有 / 恢复定位成功）：绑定后进主界面；P1-6 由 shimmer.lastTab 恢复上次 tab */
-  const handleFolderReady = useCallback(
-    (rec: FolderRecord) => {
-      bindFolder(rec);
-      enterMain();
-    },
-    [bindFolder, enterMain],
-  );
-
   const goRecovery = useCallback((reason: "missing" | "corrupt") => {
     setRecoveryReason(reason);
     setBoot({ page: "recovery", reason });
   }, []);
 
+  const runFolderOperation = async (action: () => Promise<void>) => {
+    if (folderOperation.current) return;
+    folderOperation.current = true;
+    setFolderBusy(true);
+    try { await action(); } catch (error) { showToast(dataErrorMessage(error), 4800); }
+    finally {
+      folderOperation.current = false;
+      setFolderBusy(false);
+    }
+  };
+
+  const loadAccount = async (rec: FolderRecord, newMemo: boolean, create: boolean) => {
+    if (!isTauri()) {
+      bindFolder(rec);
+      if (newMemo) {
+        setTab("memos");
+        setSubByTab({ ...subByTab, memos: "new" });
+      }
+      return true;
+    }
+    const key = cardStorageKey(rec.path);
+    if (key === cardsKey && getFolderData(key)) await flushFolderData(key);
+    let data = create ? null : await openFolderData(rec.path);
+    if (!data) {
+      const legacy = Object.values(folders).find((folder) => folder.kind === "shimmer" && cardStorageKey(folder.path) === key);
+      const oldCards = readLegacyCards(key);
+      if (legacy || oldCards.length) {
+        const accepted = await confirm("这个目录关联了旧版闪念数据。将便签、笔记和账号资料写入所选目录，旧版数据会保留。", {
+          title: "将旧版数据写入目录", okLabel: "写入目录", cancelLabel: "取消",
+        });
+        if (!accepted) return false;
+      } else if (!create) {
+        const accepted = await confirm("所选目录没有闪念数据文件。要在这里初始化一个本地账号吗？", {
+          title: "初始化本地账号", okLabel: "初始化", cancelLabel: "取消",
+        });
+        if (!accepted) return false;
+      }
+      const profile = legacy ?? rec;
+      data = {
+        version: 1,
+        profile: { accountName: profile.accountName, avatar: profile.avatar, nutstoreAccount: profile.nutstoreAccount },
+        cards: oldCards,
+        view: legacy && key === cardsKey ? { tab, sub: subByTab } : {
+          tab: "memos", sub: { memos: newMemo ? "new" : "", notes: "", recording: "", news: "interest" },
+        },
+      };
+      await createFolderData(rec.path, data);
+    }
+    bindFolder(rec, data);
+    return true;
+  };
+
+  const handleFolderReady = (rec: FolderRecord, openNewMemo = false, create = false) => {
+    void runFolderOperation(async () => {
+      if (await loadAccount(rec, openNewMemo, create)) {
+        enterMain();
+        if (isTauri()) showToast(`数据目录已打开 · ${rec.path}`);
+      }
+    });
+  };
+
+  useEffect(() => {
+    if (!loadingFolder || !activeFolder || startedFolder.current) return;
+    startedFolder.current = true;
+    const rec = folders[activeFolder] ?? {
+      path: activeFolder, kind: "shimmer" as const, accountName, avatar: avatarDataUrl, nutstoreAccount,
+    };
+    void (async () => {
+      try {
+        if (!await loadAccount(rec, false, false)) goRecovery("missing");
+      } catch (error) {
+        const message = dataErrorMessage(error);
+        goRecovery(message.includes("找不到数据目录") ? "missing" : "corrupt");
+        showToast(message, 4800);
+      } finally {
+        setLoadingFolder(false);
+      }
+    })();
+  });
+
+  useEffect(() => {
+    if (!isTauri() || loadingFolder || boot !== null) return;
+    const data = getFolderData(cardsKey);
+    if (!data) return;
+    const view = { tab, sub: subByTab, selected: selectedCard };
+    const profile = { accountName, avatar: avatarDataUrl, nutstoreAccount };
+    const changes: Partial<FolderData> = {};
+    if (JSON.stringify(data.view) !== JSON.stringify(view)) changes.view = view;
+    if (JSON.stringify(data.profile) !== JSON.stringify(profile)) changes.profile = profile;
+    if (changes.view || changes.profile) updateFolderData(cardsKey, changes);
+  }, [cardsKey, loadingFolder, boot, tab, subByTab, selectedCard, accountName, avatarDataUrl, nutstoreAccount]);
+
+  useEffect(() => {
+    const dataError = (event: Event) => showToast((event as CustomEvent<string>).detail, 4800);
+    window.addEventListener("shimmer-data-error", dataError);
+    return () => window.removeEventListener("shimmer-data-error", dataError);
+  }, [showToast]);
+
+  const backupAccount = () => void runFolderOperation(async () => {
+    const data = getFolderData(cardsKey);
+    if (!isTauri() || !data) throw new Error("请先在 Windows 上打开一个本地账号");
+    const name = data.profile.accountName.replace(/[<>:"/\\|?*]/g, "_");
+    const date = new Intl.DateTimeFormat("sv-SE").format(new Date());
+    const path = await save({ title: "备份完整数据", defaultPath: `闪念-${name}-${date}-${Date.now()}.zip`,
+      filters: [{ name: "闪念备份", extensions: ["zip"] }] });
+    if (!path) return;
+    await saveFolderBackup(path, getFolderData(cardsKey) ?? data);
+    showToast("备份已保存到所选位置");
+  });
+
+  const restoreAccount = () => void runFolderOperation(async () => {
+    if (recordingPending) { showToast("请先完成当前录音，再切换数据目录"); return; }
+    if (!isTauri()) throw new Error("请使用 Windows 版恢复备份");
+    const path = await open({ title: "选择闪念备份", filters: [{ name: "闪念备份", extensions: ["zip"] }] });
+    if (!path) return;
+    const data = await loadFolderBackup(path);
+    const folder = await open({ directory: true, title: "选择一个空文件夹以恢复账号" });
+    if (!folder) return;
+    await createFolderData(folder, data, true);
+    bindFolder({ path: folder, kind: "shimmer", ...data.profile }, data);
+    enterMain();
+    showToast(`已恢复「${data.profile.accountName}」· ${data.cards.length} 张卡片`);
+  });
+
   /* 打开切换本地账号弹窗：本机已有账号按登记的文件夹列出；旧状态下当前文件夹未登记时先补登记 */
   const openSwitch = useCallback(() => {
+    if (recordingPending) { showToast("请先完成当前录音，再切换账号"); return; }
     if (activeFolder && !folders[activeFolder]) {
       setFolders({
         ...folders,
@@ -2206,23 +2251,42 @@ export default function App() {
         },
       });
     }
-    setSwitchPending(activeFolder);
+    const alternative = Object.values(folders).find((folder) => folder.kind === "shimmer" && folder.path !== activeFolder);
+    setSwitchPicked(null);
+    setSwitchPending(alternative?.path ?? activeFolder);
     setDialog("switch");
-  }, [activeFolder, folders, setFolders, accountName, avatarDataUrl, nutstoreAccount]);
+  }, [activeFolder, folders, setFolders, accountName, avatarDataUrl, nutstoreAccount, recordingPending, showToast]);
 
-  /* P1-5：确认切换后才一起换三者 */
   const applySwitch = () => {
+    if (recordingPending) { showToast("请先完成当前录音，再切换账号"); return; }
     const target = switchPending;
-    setDialog(null);
     if (!target || target === activeFolder) return;
-    const rec = folders[target];
-    if (!rec) return;
-    bindFolder(rec);
-    showToast(`已切换到「${rec.accountName}」：头像、用户名和坚果云账号一起换过来了`);
+    const selected = folders[target] ?? (switchPicked?.path === target ? switchPicked : null);
+    if (!selected) return;
+    void runFolderOperation(async () => {
+      if (await loadAccount(selected, false, false)) {
+        setDialog(null);
+        enterMain();
+        showToast("已切换本地账号");
+      }
+    });
   };
+
+  const chooseExistingAccount = () => void runFolderOperation(async () => {
+    const path = await open({ directory: true, title: "打开闪念数据文件夹" });
+    if (!path) return;
+    if (!folders[path]) {
+      const data = await openFolderData(path);
+      setSwitchPicked({ path, kind: "shimmer", ...(data?.profile ?? {
+        accountName: folderNameOf(path), avatar: null, nutstoreAccount: null,
+      }) });
+    }
+    setSwitchPending(path);
+  });
 
   const switchTab = useCallback(
     (id: TabId) => {
+      setSelectedCard(null);
       setTab(id);
       setSettingsOpen(false);
     },
@@ -2230,22 +2294,29 @@ export default function App() {
   );
 
   const onSub = (id: string) => {
+    setSelectedCard(null);
     const cur = subByTab[tab];
     const next = cur === id ? (tab === "news" ? "interest" : "") : id;
     setSubByTab({ ...subByTab, [tab]: next });
   };
 
+  const changingPin = useRef(false);
   const togglePin = async () => {
-    const w = getCurrentWindow();
+    if (changingPin.current) return;
+    changingPin.current = true;
     const next = !pinned;
-    /* 先改按钮状态再调系统接口：接口在个别机器上抛错时按钮也不会卡在旧态；
-     * 若接口真的失败，再把状态翻回去。 */
-    setPinned(next);
     try {
-      await w.setAlwaysOnTop(next);
+      if (isTauri()) await invoke("set_workspace_topmost", { enabled: next });
+      setPinned(next);
+      if (isTauri()) {
+        try { await raiseFloats(); }
+        catch { showToast("主窗口置顶状态已更新，浮贴置顶失败，请重新打开浮贴"); return; }
+      }
       showToast(next ? "窗口已置顶" : "已取消置顶");
-    } catch {
-      setPinned(!next);
+    } catch (error) {
+      showToast(typeof error === "string" ? error : "无法切换窗口置顶");
+    } finally {
+      changingPin.current = false;
     }
   };
 
@@ -2282,7 +2353,15 @@ export default function App() {
       const combo = comboOf(e);
       if (!combo) return;
       const sc = (id: string) => shortcuts[id] ?? SHORTCUT_DEFAULTS[id];
-      if (combo === sc("tab-memos")) {
+      if (combo === sc("rec-toggle")) {
+        e.preventDefault();
+        setSettingsOpen(false);
+        switchTab("recording");
+        void recordingActions.current.toggle();
+      } else if (combo === sc("rec-stop") && recordingActions.current.active) {
+        e.preventDefault();
+        recordingActions.current.end(false);
+      } else if (combo === sc("tab-memos")) {
         e.preventDefault();
         switchTab("memos");
       } else if (combo === sc("tab-notes")) {
@@ -2300,41 +2379,270 @@ export default function App() {
         window.setTimeout(() => searchInputRef.current?.focus(), 0);
       } else if (combo === sc("minimize")) {
         e.preventDefault();
-        getCurrentWindow().minimize().catch(() => undefined);
+        if (isTauri()) getCurrentWindow().minimize().catch(() => undefined);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [boot, dialog, searchOpen, shortcuts, switchTab]);
 
-  const handleLoginAttempt = (account: string, password: string) => {
-    if (!account || !password) {
-      showToast("先填坚果云账号和应用密码（演示可随便填）");
-      return;
+  const scheduled = JSON.stringify(cards.filter((card) => !card.deletedAt && card.reminderAt !== undefined)
+    .map((card) => ({ id: card.id, title: cardTitle(card), at: card.reminderAt }))
+    .sort((left, right) => left.id.localeCompare(right.id)));
+  const reminderQueue = useRef(Promise.resolve());
+  useEffect(() => {
+    if (!isTauri() || !/Windows/.test(navigator.userAgent) || loadingFolder || boot !== null || cardsFailed) return;
+    reminderQueue.current = reminderQueue.current.catch(() => {}).then(async () => {
+      await flushFolderData(cardsKey);
+      await invoke("sync_windows_reminders", { scope: getFolderData(cardsKey)?.accountId ?? cardsKey, reminders: JSON.parse(scheduled) });
+    }).catch(() => { showToast("Windows 提醒登记失败，便签已保存在本机", 4800); });
+  }, [scheduled, cardsKey, loadingFolder, boot, cardsFailed, showToast]);
+
+  closeApp.current = async () => {
+    if (quitting.current) return;
+    quitting.current = true;
+    try {
+      if (recordingPending) {
+        await showWorkspace();
+        showToast("请先完成或丢弃当前录音，再退出闪念");
+        return;
+      }
+      if (hasUnsavedNotes() || hasUnsavedFloats()) {
+        await showWorkspace();
+        if (!await confirm("有笔记尚未按 Ctrl+S 保存。退出将放弃这些修改。", {
+          title: "仍有未保存的笔记", okLabel: "放弃并退出", cancelLabel: "继续编辑",
+        })) return;
+      }
+      await flushFolderData(cardsKey);
+      // A queued notification must not hold the tray Exit action open indefinitely.
+      let timeout = 0;
+      try {
+        await Promise.race([reminderQueue.current.catch(() => {}), new Promise<void>((resolve) => {
+          timeout = window.setTimeout(resolve, 1500);
+        })]);
+      } finally { window.clearTimeout(timeout); }
+      allowClose.current = true;
+      await invoke("exit_shimmer");
+    } catch {
+      allowClose.current = false;
+      await showWorkspace().catch(() => {});
+      showToast("暂时无法完成退出，请重试");
+    } finally { quitting.current = false; }
+  };
+  useEffect(() => {
+    if (!isTauri()) return;
+    const listener = getCurrentWindow().onCloseRequested((event) => {
+      if (allowClose.current) return;
+      event.preventDefault();
+      void closeApp.current();
+    });
+    return () => { void listener.then((remove) => remove()).catch(() => {}); };
+  }, []);
+
+  const jumpToCard = (id: string) => {
+    const card = cards.find((entry) => entry.id === id && !entry.deletedAt);
+    if (!card || boot) return;
+    setTab(card.kind);
+    setSubByTab({ ...subByTab, [card.kind]: "" });
+    setSettingsOpen(false);
+    setSelectedCard(id);
+    requestAnimationFrame(() => document.querySelector(`[data-card-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "nearest" }));
+  };
+  const saveFloat = (id: string, changes: Partial<Pick<LocalCard, "title" | "body" | "lines">>) => {
+    try {
+      changeCard(cardsKey, id, (current) => current && !current.deletedAt ? { ...current, ...changes, updatedAt: Date.now() } : current);
+      return true;
+    } catch {
+      showToast("浮贴保存失败");
+      return false;
     }
-    setPendingNutstore(account);
-    setSyncing(true);
-    window.setTimeout(() => {
-      setSyncing(false);
-      setNoCloud(true);
-    }, 1200);
+  };
+  const { floats, toggleFloat, closeFloat, raiseFloats, hasUnsavedFloats } = useCardWindows(cardsKey, cards, boot === null, jumpToCard, (id) => toggleCardPin(id), saveFloat, showToast);
+
+  const saveCard = (card: LocalCard) => {
+    try {
+      changeCard(cardsKey, card.id, (saved) => ({ ...card, pinned: card.deletedAt ? false : saved?.pinned }));
+      return true;
+    } catch {
+      showToast("保存失败，当前修改还留在编辑器里");
+      return false;
+    }
+  };
+  const saveRecordingNote = (title: string, text: string) => {
+    const now = Date.now();
+    const paragraphs = document.createElement("div");
+    for (const line of text.split(/\r?\n/)) {
+      const paragraph = document.createElement("p");
+      paragraph.textContent = line;
+      paragraphs.append(paragraph);
+    }
+    const card: LocalCard = {
+      id: crypto.randomUUID(), kind: "notes", title, body: paragraphs.innerHTML,
+      tags: [], lines: [], createdAt: now, updatedAt: now,
+    };
+    if (saveCard(card)) showToast("已保存为笔记");
+  };
+  const toggleCardPin = (id: string) => {
+    try { changeCard(cardsKey, id, (card) => card && { ...card, pinned: !card.pinned }); }
+    catch { showToast("贴边状态保存失败"); }
   };
 
-  /* P1-5：退出登录只解绑坚果云账号（数据还在本地），回到欢迎页；P0 导航行为不变 */
-  const exitNutstoreLogin = () => {
-    setLoggedIn(false);
-    setNutstoreAccount(null);
-    if (activeFolder && folders[activeFolder]) {
-      setFolders({ ...folders, [activeFolder]: { ...folders[activeFolder], nutstoreAccount: null } });
-    }
-    setBooted(false);
-    setBoot({ page: "welcome" });
+  const closeAccountDialog = () => {
+    if (syncLock.current) return;
     setDialog(null);
+    setLoginSecret("");
+    setSyncError("");
+    setSyncPreview(null);
+  };
+
+  const runCloudAction = async (operation: () => Promise<void>) => {
+    if (syncLock.current) return;
+    syncLock.current = true;
+    setSyncBusy(true);
+    setSyncError("");
+    try { await operation(); }
+    catch (error) { setSyncError(dataErrorMessage(error)); }
+    finally { syncLock.current = false; setSyncBusy(false); }
+  };
+
+  const loginFromMenu = () => void runCloudAction(async () => {
+    const account = loginEmail.trim().toLowerCase();
+    const space = syncSpace.trim().toLowerCase();
+    const data = getFolderData(cardsKey);
+    if (!voiceScope || !data) throw new Error("请先打开本地闪念账户");
+    if (!account || !loginSecret.trim()) throw new Error("请填写坚果云邮箱和应用密码");
+    if (!/^[a-z0-9-]{1,48}$/.test(space)) throw new Error("同步空间仅支持小写英文字母、数字和连字符");
+    const previous = data.cloudSync;
+    if (previous?.remoteId && (previous.account !== account || previous.space !== space)) {
+      throw new Error("该本地账户已绑定另一个同步空间，请使用原空间，或切换到另一个本地账户");
+    }
+    const remote = await invoke<SyncFile>("connect_nutstore", { scope: voiceScope, account, password: loginSecret, space });
+    setLoginSecret("");
+    readSnapshot(remote);
+    const binding: CloudSync = previous?.account === account && previous.space === space ? previous : { account, space };
+    const latest = getFolderData(cardsKey);
+    if (!latest || latest.accountId !== voiceScope) throw new Error("本地账户已切换，请重新连接");
+    updateFolderData(cardsKey, { cloudSync: binding, profile: { ...latest.profile, nutstoreAccount: account } });
+    await flushFolderData(cardsKey);
+    setNutstoreAccount(account);
+    setConnectedScope(voiceScope);
+    setSyncPreview(binding.remoteId ? null : remote);
+    setDialog("sync");
+  });
+
+  const syncNow = () => void runCloudAction(async () => {
+    const data = getFolderData(cardsKey);
+    const binding = data?.cloudSync;
+    if (!data || !binding || !voiceScope || !loggedIn || !activeFolder) throw new Error("请先连接坚果云");
+    if (hasUnsavedNotes() || hasUnsavedFloats()) throw new Error("请先保存正在编辑的卡片，再同步");
+    if (recordingPending || recording.transcribing.size) throw new Error("请先完成录音或转写，再同步");
+    const address = { scope: voiceScope, account: binding.account, space: binding.space };
+    await flushFolderData(cardsKey);
+    const file = syncPreview ?? await invoke<SyncFile>("read_nutstore", address);
+    const remote = readSnapshot(file);
+    if (binding.remoteId && (remote?.id !== binding.remoteId ||
+        Object.keys(binding.base ?? {}).some((id) => !Object.hasOwn(remote?.entries ?? {}, id)))) {
+      throw new Error("云端同步文件已丢失或被替换，已暂停同步。本地数据仍可使用。");
+    }
+    const atStart = getFolderData(cardsKey);
+    if (!atStart || atStart.accountId !== voiceScope) throw new Error("本地账户已切换，请重新同步");
+    const local = localEntries(atStart.cards, binding.base, atStart.deletedCardIds, atStart.cardDeletions);
+    const merged = await mergeEntries(local, remote?.entries ?? {}, binding.base);
+    const id = remote?.id ?? crypto.randomUUID();
+    const folder = activeFolder;
+    const expected = await invoke<Entries<RecordingData>>("read_recording_sync_state", { folder });
+    const remoteRecordings = remote?.recordings ?? {};
+    const audioMerge = await mergeEntries(expected, remoteRecordings);
+    const willWrite = remote?.version !== 2 || JSON.stringify(merged.entries) !== JSON.stringify(remote.entries) ||
+      JSON.stringify(audioMerge.entries) !== JSON.stringify(remoteRecordings);
+    if (willWrite && remote && !file.etag) {
+      throw new Error("坚果云未返回可安全覆盖的文件版本。两边数据已保留，请勿删除云端同步文件。");
+    }
+    const liveAudio = Object.values(audioMerge.entries).filter((row) => !isDeletion(row)) as RecordingData[];
+    const remoteKeys = new Set(Object.values(remoteRecordings).flatMap((row) => isDeletion(row) ? [] : [row.audio]));
+    const localSource = new Map(Object.values(expected).flatMap((row) => isDeletion(row) ? [] : [[row.audio, row.id] as const]));
+    for (const row of liveAudio) {
+      if (remoteKeys.has(row.audio)) continue;
+      const source = localSource.get(row.audio);
+      if (!source) throw new Error("找不到同步所需的原录音");
+      await invoke("upload_nutstore_audio", { ...address, folder, id: source, key: row.audio });
+      remoteKeys.add(row.audio);
+    }
+    for (const row of liveAudio) {
+      const current = expected[row.id];
+      if (current && !isDeletion(current) && current.audio === row.audio) continue;
+      await invoke("download_nutstore_audio", { ...address, folder, id: row.id, key: row.audio });
+    }
+    if (willWrite) {
+      try {
+        await invoke("write_nutstore", { ...address, etag: file.etag, create: !remote,
+          body: JSON.stringify({ version: 2, id, entries: merged.entries, recordings: audioMerge.entries }) });
+      } catch (error) {
+        if (syncPreview) {
+          const fresh = await invoke<SyncFile>("read_nutstore", address).catch(() => null);
+          if (fresh) {
+            readSnapshot(fresh);
+            setSyncPreview(fresh);
+          }
+        }
+        throw error;
+      }
+    }
+    await invoke("apply_recording_sync", { folder, expected, entries: audioMerge.entries });
+    await recording.reload();
+    const activeKeys = new Set(liveAudio.map((row) => row.audio));
+    const cleanedAudio = new Set((binding.cleanedAudio ?? []).filter((key) => !activeKeys.has(key)));
+    const obsolete = new Set(Object.values(audioMerge.entries).flatMap((row) =>
+      row && isDeletion(row) && row.audio && !activeKeys.has(row.audio) && !cleanedAudio.has(row.audio) ? [row.audio] : []));
+    let cleanupFailed = false;
+    for (const key of obsolete) {
+      try {
+        await invoke("remove_nutstore_audio", { ...address, key });
+        cleanedAudio.add(key);
+      } catch { cleanupFailed = true; }
+    }
+    const base = await fingerprints(merged.entries);
+    const localBase = await fingerprints(local);
+    for (;;) {
+      const latest = getFolderData(cardsKey);
+      if (!latest || latest.accountId !== voiceScope) throw new Error("本地账户已切换，请重新同步");
+      const result = latest.cards === atStart.cards ? merged
+        : await mergeEntries(localEntries(latest.cards, localBase, latest.deletedCardIds, latest.cardDeletions), merged.entries, localBase);
+      if (getFolderData(cardsKey)?.cards !== latest.cards) continue;
+      updateFolderData(cardsKey, { cards: syncCards(result.entries, latest.cards),
+        cloudSync: { ...binding, remoteId: id, base, cleanedAudio: [...cleanedAudio], lastSync: Date.now() } });
+      window.dispatchEvent(new CustomEvent("shimmer-cards-changed", { detail: cardsKey }));
+      break;
+    }
+    await flushFolderData(cardsKey);
+    setSyncPreview(null);
+    setDialog(null);
+    const conflicts = merged.conflicts + audioMerge.conflicts;
+    showToast(cleanupFailed ? "同步完成，部分云端录音待下次清理"
+      : conflicts ? `同步完成，保留了 ${conflicts} 份冲突副本` : "坚果云同步完成");
+  });
+
+  const openSync = () => void runCloudAction(async () => {
+    setDialog("sync");
+    if (!voiceScope || !cloudSync || cloudSync.remoteId) return;
+    const file = await invoke<SyncFile>("read_nutstore", { scope: voiceScope, account: cloudSync.account, space: cloudSync.space });
+    readSnapshot(file);
+    setSyncPreview(file);
+  });
+
+  const exitNutstoreLogin = () => {
+    const scope = voiceScope;
+    if (!scope) return;
+    void invoke("disconnect_nutstore", { scope }).then(() => {
+      setConnectedScope(null);
+      closeAccountDialog();
+      showToast("已断开坚果云，本地数据仍可使用");
+    }).catch((error) => showToast(dataErrorMessage(error)));
   };
 
   /* P1-5：退出账号 = 本地与坚果云一起退出，解绑当前文件夹，回到欢迎页；登记的文件夹记录保留，下次可再选 */
   const exitAccount = () => {
-    setLoggedIn(false);
+    if (recordingPending) { setDialog(null); showToast("请先完成当前录音，再退出账号"); return; }
     setNutstoreAccount(null);
     setActiveFolder(null);
     setFolderMissing(false);
@@ -2347,37 +2655,28 @@ export default function App() {
   const onAvatarFile = (file: File | undefined) => {
     if (!file) return;
     const reader = new FileReader();
+    reader.onerror = () => showToast("无法读取图片");
     reader.onload = () => {
-      const img = new Image();
-      img.onload = () => {
-        const size = 256;
-        const canvas = document.createElement("canvas");
-        canvas.width = size;
-        canvas.height = size;
-        const ctx = canvas.getContext("2d");
-        if (!ctx) {
-          setAvatarPreview(reader.result as string);
-          return;
-        }
-        const side = Math.min(img.width, img.height);
-        const sx = (img.width - side) / 2;
-        const sy = (img.height - side) / 2;
-        ctx.drawImage(img, sx, sy, side, side, 0, 0, size, size);
-        setAvatarPreview(canvas.toDataURL("image/jpeg", 0.85));
-      };
-      img.src = reader.result as string;
+      if (typeof reader.result !== "string") return;
+      setAvatarPreview(reader.result);
+      setDialog("avatar");
     };
     reader.readAsDataURL(file);
   };
 
+  const visibleTab = tab;
   const sub = subByTab[tab] ?? (tab === "news" ? "interest" : "");
+  const preview = syncPreview ? readSnapshot(syncPreview) : null;
+  const previewCount = syncPreview ? Object.values(preview?.entries ?? {}).filter((row) => !isDeletion(row)).length : null;
+  const previewRecordings = Object.values(preview?.recordings ?? {}).filter((row) => !isDeletion(row)).length;
 
   return (
+    <WorkspaceFrame maximized={maximized} maximizing={maximizing} cards={boot === null ? cards : []} jump={jumpToCard} unpin={toggleCardPin}>
     <div className="app-shell" data-theme={theme} data-font-size={fontSize}>
       {boot === null && (
       <header
         className="titlebar"
-        onMouseDown={beginManualDrag}
+        onPointerDown={beginWindowDrag}
       >
         <div className="brand">
           <BrandLogo size={30} />
@@ -2389,7 +2688,7 @@ export default function App() {
               <button
                 type="button"
                 className="window-btn"
-                onClick={toggleSearch}
+                onClick={() => { setSettingsOpen(false); toggleSearch(); }}
                 title="全局搜索"
                 aria-label="全局搜索"
               >
@@ -2400,7 +2699,7 @@ export default function App() {
                 className={`window-btn${pinned ? " pin-on" : ""}`}
                 onClick={togglePin}
                 title={pinned ? "取消置顶" : "置顶窗口"}
-                aria-label="置顶窗口"
+                aria-label={pinned ? "取消置顶" : "置顶窗口"}
                 aria-pressed={pinned}
               >
                 <span className="window-pin-icon">
@@ -2422,7 +2721,7 @@ export default function App() {
           <button
             type="button"
             className="window-btn"
-            onClick={() => getCurrentWindow().minimize()}
+            onClick={() => { if (isTauri()) void getCurrentWindow().minimize(); }}
             title="最小化"
             aria-label="最小化"
           >
@@ -2431,13 +2730,7 @@ export default function App() {
           <button
             type="button"
             className="window-btn"
-            onClick={async () => {
-              const w = getCurrentWindow();
-              const next = !(await w.isMaximized());
-              if (next) await w.maximize();
-              else await w.unmaximize();
-              setMaximized(next);
-            }}
+            onClick={() => void toggleWorkspaceSize()}
             title={maximized ? "还原" : "最大化"}
             aria-label={maximized ? "还原" : "最大化"}
           >
@@ -2446,7 +2739,7 @@ export default function App() {
           <button
             type="button"
             className="window-btn close"
-            onClick={() => getCurrentWindow().hide()}
+            onClick={() => { if (isTauri()) void setWorkspaceVisible(false); }}
             title="最小化到托盘"
             aria-label="最小化到托盘"
           >
@@ -2456,8 +2749,15 @@ export default function App() {
       </header>
       )}
 
-      {boot === null && searchOpen && (
+      {boot === null && recording.active && (settingsOpen || tab !== "recording") && (
+        <RecordingPreview recording={recording} mic={mic} devices={microphones} onMic={setMic}
+          icon={<FigIcon name="secondary-recording-mic" />} compact onEnd={recording.end} />
+      )}
+
+      {boot === null && !settingsOpen && searchOpen && (
         <SearchBar
+          cards={cards}
+          onSelect={(id) => { jumpToCard(id); setSearchOpen(false); setSearchQuery(""); }}
           query={searchQuery}
           onQuery={setSearchQuery}
           onClose={() => {
@@ -2468,18 +2768,16 @@ export default function App() {
         />
       )}
 
-      {boot !== null ? (
+      {loadingFolder ? <main className="content-stage" role="status">正在打开本地数据…</main> : boot !== null ? (
         <main
           className="content-stage boot-stage"
-          onMouseDown={beginManualDrag}
+          onPointerDown={beginWindowDrag}
         >
           <BootFlow
             boot={boot}
             accountName={accountName}
             activeFolder={activeFolder}
             onNavigate={setBoot}
-            onEnterMain={enterMain}
-            onBackToMain={() => setBoot(null)}
             onBackToRecovery={() => goRecovery(recoveryReason)}
             onReopenSwitch={() => {
               setBoot(null);
@@ -2487,7 +2785,6 @@ export default function App() {
             }}
             onFolderReady={handleFolderReady}
             onRegisterFolder={registerFolder}
-            onLoginAttempt={handleLoginAttempt}
             showToast={showToast}
           />
         </main>
@@ -2499,18 +2796,18 @@ export default function App() {
               <button
                 key={t.id}
                 type="button"
-                className={tab === t.id ? "active" : ""}
+                className={visibleTab === t.id ? "active" : ""}
                 onClick={() => switchTab(t.id)}
                 title={t.label}
                 aria-label={t.label}
-                aria-pressed={tab === t.id}
+                aria-pressed={visibleTab === t.id}
               >
                 <NavIcon paths={t.paths} />
               </button>
             ))}
           </nav>
           )}
-          <main className="content-stage">
+          <main className={settingsOpen ? "content-stage settings-stage" : "content-stage"}>
             {settingsOpen ? (
               <SettingsPage
                 theme={theme}
@@ -2521,57 +2818,93 @@ export default function App() {
                 onReviewFreq={setReviewFreq}
                 shortcuts={shortcuts}
                 onShortcut={(id, combo) => setShortcuts({ ...shortcuts, [id]: combo })}
-                engineDefault={engineDefault}
-                onEngineDefault={setEngineDefault}
-                onlineAsr={onlineAsr}
-                onOnlineAsr={setOnlineAsr}
-                summary={summary}
-                onSummary={setSummary}
-                summaryDefault={summaryDefault}
-                onSummaryDefault={setSummaryDefault}
+                key={voiceScope ?? cardsKey}
+                asrProvider={asrProvider}
+                tencentAsr={tencentAsr}
+                speechSetup={speechSetup}
+                recordingFolder={activeFolder}
+                testRecordings={recording.recordings}
+                onSaveSpeech={saveSpeech}
+                aiScope={voiceScope}
+                aiState={aiState}
+                onAiState={setAiState}
                 mic={mic}
                 onMic={setMic}
+                microphones={microphones}
                 speaker={speaker}
                 onSpeaker={setSpeaker}
                 recFolder={recFolder}
-                onRecFolder={setRecFolder}
-                onClose={() => setSettingsOpen(false)}
+                onRecFolder={(path) => saveVoice({ recFolder: path })}
                 showToast={showToast}
+                backupBusy={folderBusy}
+                onExport={(kind) => void runFolderOperation(async () => {
+                  const selected = cards.filter((card) => !card.deletedAt && (!kind || card.kind === kind));
+                  if (!selected.length) { showToast("没有内容可以导出"); return; }
+                  if (await exportCards(selected, kind === "memos" ? "便签" : kind === "notes" ? "笔记" : "全部内容", "md")) showToast("导出成功");
+                })}
+                onBackup={backupAccount}
+                onRestore={restoreAccount}
               />
-            ) : (
+            ) : null}
+            <div hidden={settingsOpen}>
               <TabContent
-                tab={tab}
+                key={cardsKey}
+                tab={visibleTab}
                 sub={sub}
                 onSub={onSub}
                 onExport={() => showToast("没有内容可以导出")}
                 showToast={showToast}
                 mic={mic}
                 onMic={setMic}
+                microphones={microphones}
+                recording={recording}
+                recordingList={<RecordingList recording={recording} folder={activeFolder} sub={sub}
+                  asr={activeAsr} tencent={tencentAsr} doubao={doubaoAsr} summary={summary} notice={showToast} saveNote={saveRecordingNote}
+                  onConnect={(provider) => { setSpeechSetup(provider); setSettingsOpen(true); }} />}
+                localCards={(visibleTab === "memos" || visibleTab === "notes") ?
+                  <CardsPane scope={cardsKey} kind={visibleTab} sub={sub} cards={cards} failed={cardsFailed} selected={selectedCard} aiEngine={summary}
+                    select={setSelectedCard} close={() => { setSelectedCard(null); if (sub === "new") onSub("new"); }}
+                    save={saveCard} togglePin={toggleCardPin} toggleFloat={toggleFloat} floats={floats} clearTrash={(ids) => {
+                      try { removeTrashedCards(cardsKey, visibleTab, ids); return true; }
+                      catch { showToast("清空回收站失败"); return false; }
+                    }} /> : null}
               />
-            )}
+            </div>
           </main>
           <BottomBar
             accountName={accountName}
+            folderName={activeFolder ? folderNameOf(activeFolder) : ""}
             avatarDataUrl={avatarDataUrl}
             loggedIn={loggedIn}
             message={bbMessage}
             onMessageDone={() => setBbMessage(null)}
-            onBell={() => showToast("暂无提醒")}
-            onOpenLogin={() => setBoot({ page: "login", from: "menu" })}
+            onOpenLogin={() => {
+              setLoginEmail(cloudSync?.account ?? nutstoreAccount ?? "");
+              setSyncSpace(cloudSync?.space ?? "default");
+              setLoginSecret("");
+              setSyncError("");
+              setDialog("login");
+            }}
+            onSync={openSync}
+            syncStatus={syncBusy ? "坚果云处理中…" : loggedIn && cloudSync?.lastSync
+              ? `已同步 ${new Date(cloudSync.lastSync).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}`
+              : loggedIn ? "坚果云 · 待同步" : ""}
             onOpenRename={() => {
               setRenameName(accountName);
               setDialog("rename");
             }}
-            onOpenAvatar={() => {
-              setAvatarPreview(avatarDataUrl);
-              setDialog("avatar");
-            }}
+            onOpenAvatar={() => avatarFileRef.current?.click()}
             onOpenSwitch={openSwitch}
             onLogout={() => setDialog("logout")}
             onLogoutAccount={() => setDialog("logoutAccount")}
           />
+          {boot === null && <BrowserCardWindows save={saveFloat} cards={cards} floats={floats} close={closeFloat} jump={jumpToCard} unpin={toggleCardPin} />}
         </>
       )}
+
+      <button className="dock-peek" type="button" aria-label="展开闪念"
+        onPointerMove={() => { if (!isMovingWindow()) void revealDockedWindow(); }}
+        onClick={() => void revealDockedWindow()} />
 
       {toast && (
         <div key={toast.id} className="toast">
@@ -2579,205 +2912,110 @@ export default function App() {
         </div>
       )}
 
-      {dialog === "rename" && (
-        <Modal onClose={() => setDialog(null)}>
-          <div className="confirm-title">修改用户名</div>
-          <input
-            className="boot-input modal-input"
-            type="text"
-            value={renameName}
-            onChange={(e) => setRenameName(e.target.value)}
-            autoFocus
-          />
-          <div className="modal-actions">
-            <button type="button" className="btn-ghost" onClick={() => setDialog(null)}>
-              取消
-            </button>
-            <button
-              type="button"
-              className="btn-primary"
-              onClick={() => {
-                const v = renameName.trim();
-                if (v) {
-                  setAccountName(v);
-                  if (activeFolder && folders[activeFolder]) {
-                    setFolders({ ...folders, [activeFolder]: { ...folders[activeFolder], accountName: v } });
-                  }
-                }
-                setDialog(null);
-              }}
-            >
-              确定
-            </button>
-          </div>
+      <input type="file" ref={avatarFileRef} hidden accept="image/*" onChange={(event) => {
+        onAvatarFile(event.currentTarget.files?.[0]);
+        event.currentTarget.value = "";
+      }} />
+
+      {captionSetupOpen && recording.active && (
+        <Modal onClose={() => finishCaptionSetup()} className="caption-connection-dialog">
+          <SpeechConnection provider="tencent-flash" active={asrProvider} tencent={tencentAsr}
+            captionSetup cancel={() => finishCaptionSetup()}
+            saved={(config) => { saveSpeech(config, false); finishCaptionSetup(config); }} />
         </Modal>
       )}
 
-      {dialog === "avatar" && (
-        <Modal onClose={() => setDialog(null)}>
-          <div className="confirm-title">修改头像</div>
-          <div className="avatar-preview-wrap">
-            {avatarPreview ? (
-              <img src={avatarPreview} alt="" className="avatar-preview" />
-            ) : (
-              <div className="avatar-preview empty">
-                <FigIcon name="avatar-person" />
-              </div>
-            )}
-          </div>
-          <input
-            type="file"
-            ref={avatarFileRef}
-            hidden
-            accept="image/*"
-            onChange={(e) => onAvatarFile(e.target.files?.[0])}
-          />
-          <div className="modal-actions">
-            <button type="button" className="btn-ghost" onClick={() => avatarFileRef.current?.click()}>
-              选择照片
-            </button>
-            <button type="button" className="btn-ghost" onClick={() => setDialog(null)}>
-              取消
-            </button>
-            <button
-              type="button"
-              className="btn-primary"
-              disabled={!avatarPreview}
-              onClick={() => {
-                if (avatarPreview) {
-                  setAvatarDataUrl(avatarPreview);
-                  if (activeFolder && folders[activeFolder]) {
-                    setFolders({
-                      ...folders,
-                      [activeFolder]: { ...folders[activeFolder], avatar: avatarPreview },
-                    });
-                  }
-                }
-                setDialog(null);
-              }}
-            >
-              确定
-            </button>
-          </div>
+      {dialog === "login" && (
+        <Modal onClose={closeAccountDialog} className="account-dialog">
+          <span className="account-dialog-icon"><FeatherIcon kind="login" /></span>
+          <div className="confirm-title">登录坚果云</div>
+          <p className="confirm-text">使用坚果云 WebDAV。每台设备填写一次邮箱和应用密码。</p>
+          <form onSubmit={(event) => { event.preventDefault(); loginFromMenu(); }}>
+            <div className="account-login-label"><label htmlFor="account-login-email">邮箱</label><a href="https://www.jianguoyun.com" target="_blank" rel="noopener noreferrer">去坚果云注册</a></div>
+            <input className="boot-input" id="account-login-email" value={loginEmail} autoComplete="off" onChange={(event) => setLoginEmail(event.target.value)} />
+            <label className="account-field-label" htmlFor="account-login-secret">应用密码</label>
+            <input className="boot-input" id="account-login-secret" value={loginSecret} type="password" placeholder="坚果云生成的应用密码" autoComplete="off" onChange={(event) => setLoginSecret(event.target.value)} />
+            <label className="account-field-label" htmlFor="account-sync-space">同步空间</label>
+            <input className="boot-input" id="account-sync-space" value={syncSpace} maxLength={48}
+              disabled={syncBusy || !!cloudSync?.remoteId} onChange={(event) => setSyncSpace(event.target.value)} />
+            <p className="engine-note">同一账户的两台设备使用相同的空间名称，通常保留 default。</p>
+            {syncError && <p className="recording-error" role="alert">{syncError}</p>}
+            <div className="modal-actions">
+              <button className="btn-primary" type="submit" disabled={syncBusy}>{syncBusy ? "正在连接…" : "测试并连接"}</button>
+              <button className="btn-ghost" type="button" onClick={closeAccountDialog}>取消</button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {dialog === "rename" && (
+        <Modal onClose={closeAccountDialog} className="account-dialog">
+          <span className="account-dialog-icon"><FeatherIcon kind="edit" /></span>
+          <div className="confirm-title">修改用户名</div>
+          <p className="confirm-text">保存后底栏同步更新。</p>
+          <form onSubmit={(event) => {
+            event.preventDefault();
+            const name = renameName.trim();
+            if (!name) { showToast("先填一个名字"); return; }
+            setAccountName(name);
+            if (activeFolder && folders[activeFolder]) {
+              setFolders({ ...folders, [activeFolder]: { ...folders[activeFolder], accountName: name } });
+            }
+            closeAccountDialog();
+          }}>
+            <label className="account-field-label" htmlFor="account-rename">用户名</label>
+            <input className="boot-input" id="account-rename" value={renameName} maxLength={12} autoFocus onFocus={(event) => event.currentTarget.select()} onChange={(event) => setRenameName(event.target.value)} />
+            <div className="modal-actions">
+              <button type="submit" className="btn-primary">保存</button>
+              <button type="button" className="btn-ghost" onClick={closeAccountDialog}>取消</button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {dialog === "avatar" && avatarPreview && (
+        <Modal onClose={closeAccountDialog} className="account-dialog">
+          <AvatarCrop source={avatarPreview} cancel={closeAccountDialog} save={(data) => {
+            setAvatarDataUrl(data);
+            if (activeFolder && folders[activeFolder]) {
+              setFolders({ ...folders, [activeFolder]: { ...folders[activeFolder], avatar: data } });
+            }
+            closeAccountDialog();
+          }} />
         </Modal>
       )}
 
       {dialog === "switch" && (
-        <Modal onClose={() => setDialog(null)}>
+        <Modal onClose={closeAccountDialog} className="account-dialog">
+          <span className="account-dialog-icon"><FeatherIcon kind="folder" /></span>
           <div className="confirm-title">切换本地数据目录？</div>
-          <div className="switch-body">
-            <span className="switch-folder-icon">
-              <FigIcon name="settings-recording-folder" />
-            </span>
-            <label className="switch-label" htmlFor="switch-account">
-              本机已有账号
-            </label>
-            <select
-              id="switch-account"
-              className="device-select"
-              value={switchPending ?? ""}
-              onChange={(e) => setSwitchPending(e.target.value || null)}
-            >
-              {(() => {
-                const list = Object.values(folders).filter((f) => f.kind === "shimmer");
-                if (activeFolder && !folders[activeFolder]) {
-                  list.unshift({
-                    path: activeFolder,
-                    kind: "shimmer",
-                    accountName,
-                    avatar: avatarDataUrl,
-                    nutstoreAccount,
-                  });
-                }
-                if (list.length === 0) {
-                  return <option value="">还没有本机账号，先新建一个</option>;
-                }
-                return list.map((f) => (
-                  <option key={f.path} value={f.path}>
-                    {f.accountName}（{f.path}）
-                  </option>
-                ));
-              })()}
-            </select>
-            <div className="switch-new">
-              <span>本机没有记录，或想换个新位置？</span>
-              <button
-                type="button"
-                className="btn-ghost"
-                onClick={() => {
-                  setDialog(null);
-                  setBoot({ page: "newFolder", from: "switch" });
-                }}
-              >
-                新建
-              </button>
-            </div>
-            <div className="sim-box">
-              <div className="sim-title">模拟：数据目录异常（开发调试）</div>
-              <div className="sim-note">
-                没有真实文件系统时，用这里模拟启动时绑定的文件夹找不到了 / 数据文件损坏了，走恢复页。
-              </div>
-              <div className="sim-options">
-                <button
-                  type="button"
-                  className="sim-option"
-                  onClick={() => {
-                    setFolderMissing(true);
-                    setDialog(null);
-                    goRecovery("missing");
-                  }}
-                >
-                  模拟：文件夹丢失
-                </button>
-                <button
-                  type="button"
-                  className="sim-option"
-                  onClick={() => {
-                    setDataCorrupt(true);
-                    setDialog(null);
-                    goRecovery("corrupt");
-                  }}
-                >
-                  模拟：数据文件损坏
-                </button>
-              </div>
-            </div>
+          <label className="account-field-label" htmlFor="switch-account">本机已有账号</label>
+          <select id="switch-account" className="device-select" value={switchPending ?? ""} onChange={(event) => {
+            if (event.target.value === "|browse|") chooseExistingAccount();
+            else setSwitchPending(event.target.value || null);
+          }}>
+            {Object.values(folders).filter((folder) => folder.kind === "shimmer").map((folder) =>
+              <option key={folder.path} value={folder.path}>{folder.accountName} · {folder.path}{folder.path === activeFolder ? "（当前）" : ""}</option>)}
+            {!switchPending && <option value="">还没有本机账号，先新建一个</option>}
+            {switchPicked && !folders[switchPicked.path] && <option value={switchPicked.path}>{switchPicked.accountName} · {switchPicked.path}</option>}
+            {isTauri() && <option value="|browse|" disabled={folderBusy}>选择其他目录…</option>}
+          </select>
+          <div className="switch-new">
+            <span>本机没有记录，或想换个新位置？</span>
+            <button type="button" className="btn-ghost" onClick={() => { closeAccountDialog(); setBoot({ page: "newFolder", from: "switch" }); }}>新建</button>
           </div>
           <div className="modal-actions">
-            <button type="button" className="btn-ghost" onClick={() => setDialog(null)}>
-              取消
-            </button>
-            <button
-              type="button"
-              className="btn-primary"
-              onClick={() => {
-                if (!switchPending || switchPending === activeFolder) {
-                  setDialog(null);
-                  return;
-                }
-                setDialog("switchConfirm");
-              }}
-            >
-              确认切换
-            </button>
+            <button type="button" className="btn-primary" disabled={!switchPending || folderBusy} onClick={applySwitch}>确认切换</button>
+            <button type="button" className="btn-ghost" onClick={closeAccountDialog}>取消</button>
           </div>
         </Modal>
       )}
 
-      {dialog === "switchConfirm" && switchPending && folders[switchPending] ? (
-        <ConfirmDialog
-          title="切换本地账号？"
-          text={`换到「${folders[switchPending].accountName}」后，头像、用户名和坚果云账号会一起切换为该文件夹绑定的那一套。`}
-          confirmLabel="确认切换"
-          onConfirm={applySwitch}
-          onCancel={() => setDialog("switch")}
-        />
-      ) : null}
-
       {dialog === "logout" && (
         <ConfirmDialog
           title="退出登录？"
-          text="退出后同步会停，数据还在本地"
+          icon={<FeatherIcon kind="logout" />}
+          text="退出后同步会停，数据还在本地。"
           confirmLabel="退出登录"
           onConfirm={exitNutstoreLogin}
           onCancel={() => setDialog(null)}
@@ -2787,48 +3025,34 @@ export default function App() {
       {dialog === "logoutAccount" && (
         <ConfirmDialog
           title="退出账号？"
-          confirmLabel="退出账号"
+          icon={<FeatherIcon kind="logout" />}
+          text="确定要退出吗？本地账号和坚果云（如果已登录）会一起退出，退出后回到欢迎页。"
+          confirmLabel="确认退出"
           onConfirm={exitAccount}
           onCancel={() => setDialog(null)}
         />
       )}
 
-      {syncing && (
-        <Modal onClose={() => undefined}>
-          <div className="confirm-title">正在同步</div>
-          <p className="confirm-text">从坚果云下载到这台设备</p>
-          <div className="sync-progress">
-            <div className="sync-progress-bar" />
+      {dialog === "sync" && (
+        <Modal onClose={closeAccountDialog} className="account-dialog">
+          <div className="confirm-title">{syncPreview ? "确认首次同步" : "坚果云同步"}</div>
+          <p className="confirm-text">同步空间 {cloudSync?.space}</p>
+          {cloudSync?.lastSync && <p className="engine-note">上次同步 {new Date(cloudSync.lastSync).toLocaleString("zh-CN")}</p>}
+          {previewCount !== null && <p className="confirm-text">
+            便签和笔记本地 {cards.length} 条，云端 {previewCount} 条。录音本地 {recording.recordings.length} 条，云端 {previewRecordings} 条。
+          </p>}
+          {syncError && <p className="recording-error" role="alert">{syncError}</p>}
+          <div className="modal-actions">
+            {!cloudSync?.remoteId && !syncPreview && !syncBusy
+              ? <button type="button" className="btn-primary" onClick={openSync}>重试读取云端</button>
+              : <button type="button" className="btn-primary" disabled={syncBusy}
+                  onClick={syncNow}>{syncBusy ? "正在同步…" : syncPreview ? "确认合并并同步" : "立即同步"}</button>}
+            <button type="button" className="btn-ghost" disabled={syncBusy} onClick={closeAccountDialog}>关闭</button>
           </div>
         </Modal>
       )}
 
-      {noCloud && (
-        <Modal onClose={() => undefined}>
-          <div className="confirm-title">云端暂无数据</div>
-          <p className="confirm-text">这个账号还没同步过闪念。先进闪念，从空的开始写。</p>
-          <div className="modal-actions">
-            <button
-              type="button"
-              className="btn-primary"
-              onClick={() => {
-                setNoCloud(false);
-                setLoggedIn(true);
-                setNutstoreAccount(pendingNutstore || null);
-                if (activeFolder && folders[activeFolder]) {
-                  setFolders({
-                    ...folders,
-                    [activeFolder]: { ...folders[activeFolder], nutstoreAccount: pendingNutstore || null },
-                  });
-                }
-                enterMain();
-              }}
-            >
-              进入闪念
-            </button>
-          </div>
-        </Modal>
-      )}
     </div>
+    </WorkspaceFrame>
   );
 }

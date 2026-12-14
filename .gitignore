@@ -14,3 +14,17 @@ dist-ssr/
 *.log
 .DS_Store
 Thumbs.db
+
+# 凭据与本地应用数据
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*.p12
+*.sqlite3
+shimmer.json
+recordings/
+recordings-index/
+闪念-*.zip

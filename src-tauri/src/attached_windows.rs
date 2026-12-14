@@ -245,6 +245,19 @@ pub fn set_workspace_visibility(
 }
 
 #[tauri::command]
+pub fn set_workspace_maximized(window: tauri::WebviewWindow, maximized: bool) -> Result<bool, String> {
+    crate::folder_data::check_main(&window)?;
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Graphics::Gdi::SetWindowRgn;
+        let handle = window.hwnd().map_err(|error| error.to_string())?.0;
+        unsafe { SetWindowRgn(handle, std::ptr::null_mut(), 1); }
+    }
+    (if maximized { window.maximize() } else { window.unmaximize() }).map_err(|error| error.to_string())?;
+    window.is_maximized().map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 pub fn set_workspace_shape(window: tauri::WebviewWindow, rects: Vec<[i32; 4]>, radius: Option<i32>) -> Result<(), String> {
     crate::folder_data::check_main(&window)?;
     #[cfg(windows)]

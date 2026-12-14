@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import "./styles/themes.css";
+import { flushSync } from "react-dom";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { TrayIcon } from "@tauri-apps/api/tray";
 import { Menu } from "@tauri-apps/api/menu";
@@ -1811,6 +1812,9 @@ export default function App() {
   }, [cardsKey]);
   const [pinned, setPinned] = useState(false);
   const [maximized, setMaximized] = useState(false);
+  const [maximizing, setMaximizing] = useState(false);
+  const maximizeBusy = useRef(false);
+  const resizeRevision = useRef(0);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -2020,21 +2024,37 @@ export default function App() {
   useEffect(() => {
     if (!isTauri()) return;
     const win = getCurrentWindow();
-    win.isMaximized().then(setMaximized).catch(() => undefined);
-    /* 双击标题栏 / Windows 贴靠也会改最大化状态，监听尺寸变化保持图标同步 */
-    let unlisten: (() => void) | undefined;
-    win
-      .onResized(() => {
-        win.isMaximized().then(setMaximized).catch(() => undefined);
-      })
-      .then((fn) => {
-        unlisten = fn;
-      })
-      .catch(() => undefined);
+    let live = true;
+    const refresh = () => {
+      if (maximizeBusy.current) return;
+      const revision = ++resizeRevision.current;
+      void win.isMaximized().then((value) => {
+        if (live && revision === resizeRevision.current && !maximizeBusy.current) setMaximized(value);
+      }).catch(() => {});
+    };
+    refresh();
+    const unlisten = win.onResized(refresh);
     return () => {
-      unlisten?.();
+      live = false;
+      void unlisten.then((remove) => remove()).catch(() => {});
     };
   }, []);
+
+  const toggleWorkspaceSize = async () => {
+    if (!isTauri() || maximizeBusy.current) return;
+    maximizeBusy.current = true;
+    resizeRevision.current++;
+    // Hide the rail in the current paint before Windows grows the window.
+    flushSync(() => setMaximizing(true));
+    try {
+      setMaximized(await invoke<boolean>("set_workspace_maximized", { maximized: !maximized }));
+    } catch {
+      await getCurrentWindow().isMaximized().then(setMaximized).catch(() => {});
+    } finally {
+      maximizeBusy.current = false;
+      setMaximizing(false);
+    }
+  };
 
   const enterMain = useCallback(() => {
     setBooted(true);
@@ -2651,7 +2671,7 @@ export default function App() {
   const previewRecordings = Object.values(preview?.recordings ?? {}).filter((row) => !isDeletion(row)).length;
 
   return (
-    <WorkspaceFrame maximized={maximized} cards={boot === null ? cards : []} jump={jumpToCard} unpin={toggleCardPin}>
+    <WorkspaceFrame maximized={maximized} maximizing={maximizing} cards={boot === null ? cards : []} jump={jumpToCard} unpin={toggleCardPin}>
     <div className="app-shell" data-theme={theme} data-font-size={fontSize}>
       {boot === null && (
       <header
@@ -2710,12 +2730,7 @@ export default function App() {
           <button
             type="button"
             className="window-btn"
-            onClick={async () => {
-              if (!isTauri()) return;
-              const w = getCurrentWindow();
-              await w.toggleMaximize();
-              setMaximized(await w.isMaximized());
-            }}
+            onClick={() => void toggleWorkspaceSize()}
             title={maximized ? "还原" : "最大化"}
             aria-label={maximized ? "还原" : "最大化"}
           >

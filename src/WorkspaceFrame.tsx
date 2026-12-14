@@ -5,9 +5,10 @@ import { EdgeCards } from "./CardWindows";
 import { isUnifiedWorkspace } from "./DesktopDock";
 import type { LocalCard } from "./cardStore";
 
-export function WorkspaceFrame({ children, cards, jump, unpin, maximized }: {
+export function WorkspaceFrame({ children, cards, jump, unpin, maximized, maximizing }: {
   children: ReactNode;
   maximized: boolean;
+  maximizing: boolean;
   cards: LocalCard[];
   jump: (id: string) => void;
   unpin: (id: string) => void;
@@ -19,7 +20,7 @@ export function WorkspaceFrame({ children, cards, jump, unpin, maximized }: {
 
   useLayoutEffect(() => {
     const node = frame.current;
-    if (!unified || !node) return;
+    if (!unified || !node || maximizing) return;
     const win = getCurrentWindow();
     let done = false;
     let queued = 0;
@@ -28,8 +29,8 @@ export function WorkspaceFrame({ children, cards, jump, unpin, maximized }: {
       queued = requestAnimationFrame(() => {
         const panel = node.querySelector(".app-shell");
         if (!panel) return;
-        const railRect = node.querySelector(".workspace-rail")?.getBoundingClientRect();
-        const rects = [panel, ...node.querySelectorAll(".workspace-rail .edge-tab")].map((element) => {
+        const railRect = !maximized ? node.querySelector(".workspace-rail")?.getBoundingClientRect() : undefined;
+        const rects = [panel, ...(railRect ? node.querySelectorAll(".workspace-rail .edge-tab") : [])].map((element) => {
           const rect = element.getBoundingClientRect();
           const scale = window.devicePixelRatio;
           const top = element === panel || !railRect ? rect.top : Math.max(rect.top, railRect.top);
@@ -41,6 +42,7 @@ export function WorkspaceFrame({ children, cards, jump, unpin, maximized }: {
       });
     };
     const orientation = async () => {
+      if (maximized) return;
       try {
         const [position, monitor, minimized] = await Promise.all([win.innerPosition(), currentMonitor(), win.isMinimized()]);
         const rect = node.querySelector(".app-shell")?.getBoundingClientRect();
@@ -76,7 +78,7 @@ export function WorkspaceFrame({ children, cards, jump, unpin, maximized }: {
       window.removeEventListener("shimmer-drag-end", orientation);
       void resizeListener.then((unlisten) => unlisten()).catch(() => {});
     };
-  }, [unified, left, pins, maximized]);
+  }, [unified, left, pins, maximized, maximizing]);
 
   if (!unified) return <>{children}</>;
   return <div className={`workspace-frame${maximized ? " workspace-maximized" : ""}`} ref={frame}>
@@ -88,7 +90,7 @@ export function WorkspaceFrame({ children, cards, jump, unpin, maximized }: {
           event.preventDefault();
           void getCurrentWindow().startResizeDragging(direction).catch(() => {});
         }} />)}
-    {pins > 0 && <div className={`workspace-rail ${left ? "workspace-rail-left" : "workspace-rail-right"}`}>
+    {pins > 0 && <div hidden={maximized || maximizing} className={`workspace-rail ${left ? "workspace-rail-left" : "workspace-rail-right"}`}>
       <EdgeCards cards={cards} left={left} jump={jump} unpin={unpin} />
     </div>}
   </div>;

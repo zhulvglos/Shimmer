@@ -31,6 +31,10 @@ on:
         description: Capture and verify taskbar and titlebar transitions independently
         type: boolean
         default: false
+      verify_image_viewer:
+        description: Check note image preview and the maximize and restore rail transition
+        type: boolean
+        default: false
       verify_runner:
         description: Windows image for installer verification
         type: choice
@@ -168,6 +172,7 @@ jobs:
           SHIMMER_VERIFY_INTERACTIONS_ONLY: ${{ inputs.verify_interactions_only && '1' || '0' }}
           SHIMMER_VERIFY_PINNED_DESKTOP: ${{ inputs.verify_pinned_desktop && '1' || '0' }}
           SHIMMER_VERIFY_RELEASE_FIXES: ${{ inputs.verify_release_fixes && '1' || '0' }}
+          SHIMMER_VERIFY_IMAGE_VIEWER: ${{ inputs.verify_image_viewer && '1' || '0' }}
           SHIMMER_VERIFY_TRANSITIONS_ONLY: ${{ inputs.verify_transitions_only && '1' || '0' }}
         run: ./scripts/verify-windows-uia.ps1
       - name: Upload native window screenshots

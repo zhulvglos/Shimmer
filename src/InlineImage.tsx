@@ -1,5 +1,6 @@
 import { createElement, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { BrowserNoteImageViewer } from "./NoteImageViewer";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 
 export const imageData = /^data:image\/(png|jpeg|gif|webp|bmp);base64,[A-Za-z0-9+/]+={0,2}$/;
@@ -23,6 +24,7 @@ export function ImageChip({ source, name }: { source: string; name: string }) {
   const [menu, setMenu] = useState<{ left: number; top: number }>();
   const menuRef = useRef<HTMLDivElement>(null);
   const [copyMessage, setCopyMessage] = useState("");
+  const [fullPreview, setFullPreview] = useState(false);
   useEffect(() => {
     if (!menu) return;
     const dismiss = (event: PointerEvent) => {
@@ -45,8 +47,19 @@ export function ImageChip({ source, name }: { source: string; name: string }) {
       setCopyMessage(typeof error === "string" ? error : error instanceof Error ? error.message : "无法复制图片");
     });
   };
+  const openPreview = () => {
+    setPosition(undefined);
+    setMenu(undefined);
+    setCopyMessage("");
+    if (isTauri()) {
+      void invoke("open_note_image", { source, name }).catch((error: unknown) =>
+        setCopyMessage(typeof error === "string" ? error : "无法打开全屏图片预览"));
+    } else setFullPreview(true);
+  };
   if (!imageData.test(source)) return <span>{name}（图片不可用）</span>;
-  return <span className="note-image-chip" onContextMenu={(event) => {
+  return <span className="note-image-chip" title="双击全屏查看"
+    onDoubleClick={(event) => { event.preventDefault(); event.stopPropagation(); openPreview(); }}
+    onContextMenu={(event) => {
     event.preventDefault();
     event.stopPropagation();
     const rect = event.currentTarget.getBoundingClientRect();
@@ -69,7 +82,8 @@ export function ImageChip({ source, name }: { source: string; name: string }) {
     {menu && createPortal(<div className="note-image-menu" ref={menuRef} style={menu}>
       <button autoFocus type="button" onClick={copy}>复制图片</button>
     </div>, document.body)}
-    {!menu && position && createPortal(<aside className="note-image-preview" style={position}>
+    {fullPreview && createPortal(<BrowserNoteImageViewer picture={{ source, name }} close={() => setFullPreview(false)} />, document.body)}
+    {!fullPreview && !menu && position && createPortal(<aside className="note-image-preview" style={position}>
       <img src={source} alt={name} /><small>存本地 · {name}（不上传）</small>
     </aside>, document.body)}
   </span>;

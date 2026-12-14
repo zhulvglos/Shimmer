@@ -194,7 +194,7 @@ export function useCardWindows(key: string, cards: LocalCard[], enabled: boolean
       try {
         const { left, visible } = await windowOrigin();
         if (!live) return;
-        if (!visible || hidden || document.documentElement.dataset.dockedEdge) {
+        if (!visible || hidden || document.documentElement.dataset.dockedEdge || await main.isMaximized()) {
           if (showing) await edge.hide();
           showing = false;
           return;

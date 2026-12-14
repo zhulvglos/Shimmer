@@ -11,6 +11,7 @@ mod tencent_asr;
 mod model_download;
 mod note_clipboard;
 mod nutstore;
+mod image_viewer;
 
 #[tauri::command]
 fn exit_shimmer(window: tauri::WebviewWindow, app: tauri::AppHandle) -> Result<(), String> {
@@ -24,9 +25,14 @@ fn main() {
         let _ = model_download::open_download_page();
     }
     tauri::Builder::default()
+        .manage(image_viewer::Pictures::default())
         .invoke_handler(tauri::generate_handler![
             attached_windows::position_with_edge,
             attached_windows::set_workspace_shape,
+            attached_windows::set_workspace_maximized,
+            image_viewer::open_note_image,
+            image_viewer::read_note_image,
+            image_viewer::show_note_image,
             attached_windows::set_workspace_topmost,
             attached_windows::raise_floating_cards,
             attached_windows::set_workspace_visibility,

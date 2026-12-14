@@ -639,6 +639,65 @@ function Verify-ReleaseFixes($main, $process) {
   Verify-TrayExit $main $process
 }
 
+function Verify-ImageAndRail($main, $process, $manifest) {
+  $handle = [IntPtr]$main.Current.NativeWindowHandle
+  $railLabel = "打开贴边卡片 Viewer fixture"
+  $null = Wait-For "fixture is pinned before maximizing" { Find-VisibleNamed $main $railLabel }
+  $before = Client-Bounds $main
+  for ($i = 0; $i -lt 3; $i++) {
+    $button = Element $main "最大化"
+    Click-Node $button
+    $null = Wait-For "workspace maximized with its rail hidden" {
+      [ShimmerMouse]::IsZoomed($handle) -and !(Find-VisibleNamed $main $railLabel)
+    } 8
+    for ($sample = 0; $sample -lt 5; $sample++) {
+      if (Find-VisibleNamed $main $railLabel) { throw "The rail reappeared over a maximized workspace." }
+      Start-Sleep -Milliseconds 25
+    }
+    Click $main "还原"
+    $null = Wait-For "workspace restored with the same pinned card" {
+      ![ShimmerMouse]::IsZoomed($handle) -and (Find-VisibleNamed $main $railLabel)
+    } 8
+  }
+  Write-Host "Three maximize and restore cycles kept the edge rail hidden while maximized and restored the same pin."
+  Click $main "笔记"
+  Click $main "展开 Viewer fixture"
+  Click $main "笔记正文"
+  [System.Windows.Forms.SendKeys]::SendWait("VIEWER_DRAFT ")
+  $null = Wait-For "note draft is dirty" { Find-VisibleNamed $main "未保存*" }
+  $thumbnail = Element $main "Viewer fixture image.png"
+  $rect = $thumbnail.Current.BoundingRectangle
+  $null = [ShimmerMouse]::SetCursorPos([int]($rect.Left + $rect.Width / 2), [int]($rect.Top + $rect.Height / 2))
+  for ($click = 0; $click -lt 2; $click++) {
+    [ShimmerMouse]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+    [ShimmerMouse]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 60
+  }
+  $viewer = Window-Of $process "闪念图片预览"
+  $null = Element $viewer "关闭图片预览"
+  $viewerHandle = [IntPtr]$viewer.Current.NativeWindowHandle
+  $screen = [System.Windows.Forms.Screen]::FromHandle($viewerHandle).Bounds
+  $viewerBounds = $viewer.Current.BoundingRectangle
+  if ($viewerBounds.Width -lt $screen.Width - 4 -or $viewerBounds.Height -lt $screen.Height - 4) {
+    throw "The note viewer did not cover its monitor ($viewerBounds, $screen)."
+  }
+  Save-Screenshot $viewer 'windows-note-fullscreen-preview'
+  [System.Windows.Forms.SendKeys]::SendWait("{ESC}")
+  $null = Wait-For "Escape closes only the fullscreen viewer" {
+    [ShimmerMouse]::FindProductWindow($process.Id, "闪念图片预览") -eq [IntPtr]::Zero
+  }
+  $null = Wait-For "draft remains unsaved after Esc" { Find-VisibleNamed $main "未保存*" }
+  $after = Client-Bounds $main
+  if ($after.Left -ne $before.Left -or $after.Right -ne $before.Right -or $after.Bottom -ne $before.Bottom) {
+    throw "The main workspace geometry changed after viewing an image."
+  }
+  [System.Windows.Forms.SendKeys]::SendWait("^s")
+  $null = Wait-For "draft saves after fullscreen preview closes" {
+    (Get-Content -LiteralPath $manifest.FullName -Raw -Encoding UTF8) -match "VIEWER.DRAFT"
+  }
+  Write-Host "Double-click opened the image fullscreen; Escape preserved the note draft and workspace geometry."
+}
+
 function Press-ShowDesktop {
   [ShimmerMouse]::keybd_event(0x5B, 0, 0, [UIntPtr]::Zero)
   [ShimmerMouse]::keybd_event(0x44, 0, 0, [UIntPtr]::Zero)
@@ -903,6 +962,32 @@ try {
   } catch {
     Save-Screenshot $main 'windows-account-setup'
     throw
+  }
+  if ($env:SHIMMER_VERIFY_IMAGE_VIEWER -eq '1') {
+    $null = $process.CloseMainWindow()
+    if (!$process.WaitForExit(9000)) { throw "Shimmer failed to exit before seeding the image fixture." }
+    $data = Get-Content -LiteralPath $manifest.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
+    $png = [System.Drawing.Bitmap]::new(120, 80)
+    $stream = [System.IO.MemoryStream]::new()
+    try {
+      $graphics = [System.Drawing.Graphics]::FromImage($png)
+      $graphics.Clear([System.Drawing.Color]::CornflowerBlue)
+      $graphics.Dispose()
+      $png.Save($stream, [System.Drawing.Imaging.ImageFormat]::Png)
+      $source = [Convert]::ToBase64String($stream.ToArray())
+    } finally { $stream.Dispose(); $png.Dispose() }
+    $data.cards = @(@{
+      id = 'ef6717aa-3c18-4bc5-9318-f6ecaf607780'; kind = 'notes'; title = 'Viewer fixture'; pinned = $true
+      body = '<p>Draft test</p><p><span data-note-image data-name="Viewer fixture image.png" data-source="data:image/png;base64,' + $source + '"></span></p>'
+      lines = @(); tags = @(); createdAt = 1796866759250; updatedAt = 1796866759250
+    })
+    [System.IO.File]::WriteAllText($manifest.FullName, ($data | ConvertTo-Json -Depth 24), [Text.UTF8Encoding]::new($false))
+    $process = Start-Process -FilePath $app -PassThru
+    $main = Window-Of $process "闪念 Shimmer"
+    try { Verify-ImageAndRail $main $process $manifest }
+    catch { try { Save-Screenshot $main 'windows-image-rail-failure' } catch {}; throw }
+    finally { Stop-Process -Id $fixture.Id -ErrorAction SilentlyContinue }
+    return
   }
   if ($env:SHIMMER_VERIFY_PINNED_DESKTOP -eq '1') {
     try {

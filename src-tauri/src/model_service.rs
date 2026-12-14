@@ -387,6 +387,43 @@ pub async fn summarize_recording(window: tauri::WebviewWindow, folder: String, i
 }
 
 #[tauri::command]
+pub async fn process_news_text(
+    window: tauri::WebviewWindow,
+    config: ModelConfig,
+    operation: String,
+    texts: Vec<String>,
+) -> Result<Vec<String>> {
+    check_main(&window)?;
+    let key = model_key(config.credential.as_deref().unwrap_or("summary"), config.scope.as_deref())?;
+    let url = endpoint(&config, "summary")?;
+    let instruction = match operation.as_str() {
+        "translate" => "把每条公开新闻标题或项目描述忠实译为简体中文，保留名称和数字。按输入顺序输出同样长度的 JSON 字符串数组。只输出 JSON。",
+        "summary" => "概括输入的公开文章，用简体中文，最多两句，保留明确的事实，不补充原文没有的信息。只输出含一个字符串的 JSON 数组。",
+        _ => return Err("未知新闻操作".into()),
+    };
+    if texts.is_empty() || texts.len() > 30 || texts.iter().map(String::len).sum::<usize>() > 24_000
+        || (operation == "summary" && texts.len() != 1)
+    {
+        return Err("新闻内容超出处理范围".into());
+    }
+    let result = body(client(45)?.post(url).bearer_auth(key).json(&json!({
+        "model": config.model_id.trim(),
+        "messages": [
+            {"role": "system", "content": instruction},
+            {"role": "user", "content": serde_json::to_string(&texts).map_err(|_| "新闻内容无效")? }
+        ]
+    })).send().await.map_err(network_error)?).await?;
+    let response = text_at(&result, "/choices/0/message/content")?;
+    let start = response.find('[').ok_or("AI 返回格式无效")?;
+    let end = response.rfind(']').filter(|end| *end >= start).ok_or("AI 返回格式无效")?;
+    let values: Vec<String> = serde_json::from_str(&response[start..=end]).map_err(|_| "AI 返回格式无效")?;
+    if values.len() != texts.len() || values.iter().any(|value| value.trim().is_empty() || value.chars().count() > 1000) {
+        return Err("AI 返回格式无效".into());
+    }
+    Ok(values)
+}
+
+#[tauri::command]
 pub async fn suggest_tags(
     window: tauri::WebviewWindow,
     config: ModelConfig,

@@ -1,6 +1,7 @@
 // Prevents additional console window on Windows in release, DO NOT REMOVE!!
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod news;
 mod attached_windows;
 mod folder_data;
 mod reminders;
@@ -27,6 +28,8 @@ fn main() {
     tauri::Builder::default()
         .manage(image_viewer::Pictures::default())
         .invoke_handler(tauri::generate_handler![
+            news::read_news_source,
+            model_service::process_news_text,
             attached_windows::position_with_edge,
             attached_windows::set_workspace_shape,
             attached_windows::set_workspace_maximized,

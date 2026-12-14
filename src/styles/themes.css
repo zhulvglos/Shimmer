@@ -1211,3 +1211,9 @@ body.caption-overlay-body { background: transparent; overflow: hidden; }
 .note-viewer-toolbar button:hover { background: #ffffff30; }
 .note-viewer-canvas { min-height: 0; min-width: 0; display: grid; place-items: center; padding: 4px 16px 16px; }
 .note-viewer-canvas img { display: block; width: 100%; height: 100%; min-width: 0; min-height: 0; object-fit: contain; user-select: none; }
+
+.news-platforms { flex-wrap: wrap; }
+.news-platforms .pill[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); background: var(--tint); }
+.news-stale, .news-source-status { color: var(--muted); }
+.news-stale .news-story-head strong, .news-stale .news-story-detail strong { color: var(--muted); }
+.news-source-status { font-size: var(--font-xs); }

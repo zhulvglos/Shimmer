@@ -28,7 +28,7 @@ rusty-s3 = { version = "0.8", default-features = false }
 tokio = { version = "1", features = ["time", "sync"] }
 tempfile = "3"
 uuid = { version = "1", features = ["v4"] }
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "multipart"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "multipart", "gzip"] }
 
 [profile.release]
 lto = true

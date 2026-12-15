@@ -12,6 +12,7 @@ import { FIG_ICONS } from "./icons";
 import { SettingsPage } from "./SettingsPage";
 import { CardsPane, exportCards, hasUnsavedNotes, noteText } from "./LocalCards";
 import { InterestNews, SocialNews } from "./NewsFeeds";
+import { useNewsRefreshStatus } from "./newsFeedStore";
 import { RecordingPreview } from "./RecordingPreview";
 import { RecordingList } from "./RecordingList";
 import { SpeechConnection } from "./RecordingStorage";
@@ -347,7 +348,7 @@ const SUBNAV: Record<TabId, SubDef[]> = {
   news: [
     { id: "interest", icon: "secondary-ai-news", title: "兴趣资讯" },
     { id: "hot", icon: "secondary-hot", title: "热点榜", muted: true },
-    { id: "model", icon: "secondary-model", title: "社交平台榜", muted: true },
+    { id: "model", icon: "secondary-social", title: "社交平台榜", muted: true },
   ],
 };
 
@@ -600,6 +601,7 @@ function BottomBar({
   onOpenLogin,
   onSync,
   syncStatus,
+  showNewsStatus,
   onOpenRename,
   onOpenAvatar,
   onOpenSwitch,
@@ -615,6 +617,7 @@ function BottomBar({
   onOpenLogin: () => void;
   onSync: () => void;
   syncStatus: string;
+  showNewsStatus: boolean;
   onOpenRename: () => void;
   onOpenAvatar: () => void;
   onOpenSwitch: () => void;
@@ -622,6 +625,8 @@ function BottomBar({
   onLogoutAccount: () => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const newsStatus = useNewsRefreshStatus();
+  const status = (showNewsStatus ? newsStatus : "") || syncStatus;
   const pick = (fn: () => void) => () => {
     setMenuOpen(false);
     fn();
@@ -643,7 +648,7 @@ function BottomBar({
       </button>
       <span className="account-name">{accountName}</span>
       <div className="bb-msg">
-        {syncStatus ? <span className="bb-sync-status" role="status">{syncStatus}</span> : message ? (
+        {status ? <span className="bb-sync-status" role="status" title={status}>{status}</span> : message ? (
           <span key={message.key} className="bb-msg-text" onAnimationEnd={onMessageDone}>
             {message.text}
           </span>
@@ -2835,6 +2840,7 @@ export default function App() {
               setDialog("login");
             }}
             onSync={openSync}
+            showNewsStatus={visibleTab === "news" && sub === "interest" && !settingsOpen && !syncBusy}
             syncStatus={syncBusy ? "坚果云处理中…" : loggedIn && cloudSync?.lastSync
               ? `已同步 ${new Date(cloudSync.lastSync).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}`
               : loggedIn ? "坚果云 · 待同步" : ""}

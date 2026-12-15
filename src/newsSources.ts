@@ -52,6 +52,31 @@ export function feedStories(response: SourceResponse, source: string): NewsStory
     });
 }
 
+export function aihotPageStories(response: SourceResponse): NewsStory[] {
+  const doc = html(response.body);
+  const curated = doc.querySelector('link[rel="alternate"][type="application/rss+xml"][title*="精选"]');
+  available(curated && new URL(response.url).pathname === "/");
+  const stories = [...doc.querySelectorAll("article[data-item-id]")].flatMap((article) => {
+    const link = article.querySelector('h3 a[href^="/items/"]');
+    const url = httpsUrl(link?.getAttribute("href"), response.url);
+    const title = clean(link?.textContent);
+    const date = normalizeDate(article.querySelector("time[datetime]")?.getAttribute("datetime"));
+    if (!url || !title || !date) return [];
+    const lead = clean(article.querySelector("p")?.textContent);
+    return [{ id: url, url, title, date, source: "AIHOT 精选", lead: lead || undefined }];
+  });
+  available(stories.length);
+  return stories;
+}
+
+async function aihot(): Promise<FeedContent> {
+  try {
+    return { stories: aihotPageStories(await readSource("https://aihot.news/")) };
+  } catch {
+    return { stories: feedStories(await readSource("", "aihot"), "AIHOT 精选") };
+  }
+}
+
 function pageLinks(response: SourceResponse, selector: string, source: string): NewsStory[] {
   const seen = new Set<string>();
   return [...html(response.body).querySelectorAll(selector)].flatMap((link) => {
@@ -177,13 +202,18 @@ async function nationalStatistics(): Promise<FeedContent> {
   const cpiLatest: Measure[] = cpi.slice(0, 1);
   for (const latest of cpiLatest) {
     const earlier = adjacentMetric(cpi, latest);
-    if (earlier) latest.direction = compare(parseFloat(latest.value), parseFloat(earlier.value));
+    if (earlier) {
+      latest.change = parseFloat(latest.value) - parseFloat(earlier.value);
+      latest.direction = compare(latest.change, 0);
+    }
   }
 
-  const reports = links.filter((item) => /\d{1,2}月份国民经济运行/.test(item.title) && item.date).slice(0, 3);
+  const reports = links.filter((item) => /(?:\d{1,2}月份|一季度|上半年|前三季度|全年)国民经济运行/.test(item.title) && item.date).slice(0, 4);
   const pages = await Promise.allSettled(reports.map(async (report): Promise<Measure[]> => {
     const published = report.date ?? "";
-    const month = /(?:年|^)(\d{1,2})月份/.exec(report.title)?.[1];
+    const month = /(?:年|^)(\d{1,2})月份/.exec(report.title)?.[1]
+      ?? Object.entries({ 一季度: "3", 上半年: "6", 前三季度: "9", 全年: "12" })
+        .find(([label]) => report.title.includes(`${label}国民经济运行`))?.[1];
     if (!month) return [];
     const period = dataPeriod(month, published);
     const text = plain((await readSource(report.url)).body).replace(/\s+/g, "");
@@ -191,16 +221,14 @@ async function nationalStatistics(): Promise<FeedContent> {
     const retail = new RegExp(`(?:^|[^\\d—–-])${month}月份，社会消费品零售总额([\\d,]+)亿元，同比(?:名义)?(增长|下降)([\\d.]+)%([^。]*)`).exec(text);
     const result: Measure[] = [];
     if (employment) {
-      const trend = /比上月(上升|下降)|与上月持平/.exec(employment[2]);
+      const trend = /比上月(上升|下降)([\d.]+)个百分点|与上月持平/.exec(employment[2]);
       result.push({ id: "employment", name: "城镇调查失业率", value: `${employment[1]}%`, period, published, url: report.url,
-        direction: trend ? trend[1] === "上升" ? "↑" : trend[1] === "下降" ? "↓" : "→" : undefined });
+        direction: trend ? trend[1] === "上升" ? "↑" : trend[1] === "下降" ? "↓" : "→" : undefined,
+        change: trend ? trend[1] ? signedPercent(trend[1], trend[2]) : 0 : undefined });
     }
     if (retail) {
-      const monthOverMonth = /环比(增长|下降)([\d.]+)%/.exec(retail[4]);
       result.push({ id: "retail", name: "社会消费品零售总额", value: `${retail[1]} 亿元 · 同比 ${signedPercent(retail[2], retail[3])}%`,
-        period, published, url: report.url,
-        direction: monthOverMonth ? compare(signedPercent(monthOverMonth[1], monthOverMonth[2]), 0)
-          : /环比持平/.test(retail[4]) ? "→" : undefined });
+        displayValue: `${signedPercent(retail[2], retail[3])}%`, period, published, url: report.url });
     }
     return result;
   }));
@@ -212,7 +240,8 @@ async function nationalStatistics(): Promise<FeedContent> {
     const earlier = adjacentMetric(history, latest);
     if (earlier && !latest.direction) {
       const comparable = (measure: Measure) => parseFloat(measure.value.split("同比 ").at(-1) ?? "");
-      latest.direction = compare(comparable(latest), comparable(earlier));
+      latest.change = comparable(latest) - comparable(earlier);
+      latest.direction = compare(latest.change, 0);
     }
     measures.push(latest);
   }
@@ -279,12 +308,18 @@ async function lpr(): Promise<FeedContent> {
   const one = latest["1Y"];
   const five = latest["5Y"];
   available(published && /^\d+(?:\.\d+)?%?$/.test(one) && /^\d+(?:\.\d+)?%?$/.test(five));
+  const prior = data.records?.[1];
+  const priorDate = normalizeDate(prior?.showDateCN)?.slice(0, 7);
   return { measures: ([
-    { id: "lpr1", name: "中国 LPR 1 年期", value: one },
-    { id: "lpr5", name: "中国 LPR 5 年期以上", value: five },
-  ] as const).map((metric) => ({ ...metric, value: `${metric.value.replace(/%$/, "")}%`,
-    period: published.slice(0, 7), published, url: `${CHINA_MONEY}/chinese/bklpr/` })) };
-
+    { id: "lpr1", name: "中国 LPR 1 年期", value: one, tenor: "1Y" },
+    { id: "lpr5", name: "中国 LPR 5 年期以上", value: five, tenor: "5Y" },
+  ] as const).map(({ tenor, value, ...metric }) => {
+    const previous = prior?.[tenor];
+    const change = previous && /^\d+(?:\.\d+)?%?$/.test(previous) && priorDate === previousPeriod(published.slice(0, 7))
+      ? parseFloat(value) - parseFloat(previous) : undefined;
+    return { ...metric, value: `${value.replace(/%$/, "")}%`, change, direction: compare(change, 0),
+      period: published.slice(0, 7), published, url: `${CHINA_MONEY}/chinese/bklpr/` };
+  }) };
 }
 
 async function bbc(): Promise<FeedContent> {
@@ -297,7 +332,7 @@ async function bbc(): Promise<FeedContent> {
 }
 
 export const NEWS_FEEDS: Feed[] = [
-  { id: "aihot", category: "ai", read: async () => ({ stories: feedStories(await readSource("", "aihot"), "AIHOT 精选") }) },
+  { id: "aihot", category: "ai", read: aihot },
   ...MODEL_FEEDS,
   { id: "github", category: "open", read: github },
   { id: "policy", category: "economy", read: policy },

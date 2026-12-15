@@ -75,39 +75,71 @@ function measureTitle(category: Category) {
   return category === "economy" ? "国家统计局月度数据" : "中美政策利率";
 }
 
-function monthLabel(period: string) {
-  const [year, month] = period.split("-");
-  return `${year} 年 ${Number(month)} 月`;
+const MEASURE_LABELS: Record<Measure["id"], string> = {
+  cpi: "CPI 涨幅", employment: "城镇失业率", retail: "社会零售",
+  lpr1: "LPR 1 年期", lpr5: "LPR 5 年期", fed: "联邦基金利率",
+};
+
+function shortDate(value: string) {
+  const [, month, day] = dateLabel(value).split("-");
+  return `${Number(month)}月${Number(day)}日`;
+}
+
+function measureValue(item: Measure) {
+  const value = item.displayValue ?? item.value.split("同比 ").at(-1) ?? item.value;
+  return (item.id === "cpi" || item.id === "retail") && parseFloat(value) > 0 ? `+${value}` : value;
+}
+
+function measureComparison(item: Measure) {
+  if (!item.direction) return `${shortDate(item.published)}发布`;
+  if (item.direction === "→") return "→ 与上月持平";
+  const change = item.change === undefined ? "" : ` ${number.format(Math.abs(item.change))}`;
+  return item.direction === "↑" ? `↑ 比上月高${change}` : `↓ 比上月低${change}`;
 }
 
 function MeasuresCard({ category, measures, stale, now }: {
   category: Category; measures: Measure[]; stale: boolean; now: number;
 }) {
-  const [open, setOpen] = useState(false);
   const old = measures.some((item) => measureExpired(item.published, new Date(now)));
   const values = [...measures].sort((a, b) => MEASURE_ORDER.indexOf(a.id) - MEASURE_ORDER.indexOf(b.id));
+  const latest = values.reduce((last, item) => item.published > last.published ? item : last);
+  const mixedPeriods = values.some((item) => item.period !== latest.period);
+  const sources = [...new Map(values.map((item) => [item.url, item])).values()];
+  const month = Number(latest.period.split("-")[1]);
   const changes = values.flatMap((item) => {
     if (!item.direction) return [];
-    const names = { cpi: "物价同比涨幅", retail: "零售额", employment: "城镇调查失业率" } as const;
+    const names = { cpi: "物价同比涨幅", retail: "消费同比增速", employment: "城镇失业率" } as const;
     if (!(item.id === "cpi" || item.id === "retail" || item.id === "employment")) return [];
     const movement = item.direction === "↑" ? "上升" : item.direction === "↓" ? "下降" : "持平";
     return [`${names[item.id]}较上月${movement}`];
   });
-  const summary = changes.join("，");
-  return <article className={`news-story${open ? " open" : ""}${old ? " news-stale" : ""}`}>
-    <button type="button" className="news-story-head" aria-expanded={open} onClick={() => setOpen(!open)}>
-      <span><small>{[...new Set(values.map((item) => monthLabel(item.period)))].join(" / ")}
-        {old && " · 数据可能过期"}{stale && " · 部分数据未更新"}</small>
-        <strong>{measureTitle(category)}</strong></span><Chevron dir={open ? "down" : "right"} />
-    </button>
-    <div className="news-story-detail">
-      {category === "economy" && summary && <p>{summary}。</p>}
-      {values.map((item) => <div key={item.id} className={measureExpired(item.published, new Date(now)) ? "news-stale" : undefined}>
-        <p>{item.name} · <strong>{item.value}</strong>{item.direction && <span aria-label="与上月对比"> {item.direction}</span>}</p>
-        <small>{monthLabel(item.period)} · 发布于 {dateLabel(item.published)}</small>
-        {open && <p><SourceLink url={item.url}>查看原文</SourceLink></p>}
+  const summary = category === "economy" ? changes.join("，") : "";
+  return <article className={`news-measures${old ? " news-measures--old" : ""}`} aria-label={measureTitle(category)}>
+    <header className="news-measures-caption">
+      {category === "economy" ? "本月数据" : "政策利率"} · {month}月（{shortDate(latest.published)}发布）
+      {old && " · 数据可能过期"}{stale && " · 部分数据未更新"}
+    </header>
+    <dl className="news-measures-grid">
+      {values.map((item) => <div className="news-measures-row" key={item.id}>
+        <dt>{MEASURE_LABELS[item.id]}</dt>
+        <dd className="news-measures-value" title={item.value}>{measureValue(item)}</dd>
+        <dd className="news-measures-comparison">{measureComparison(item)}</dd>
       </div>)}
-    </div>
+    </dl>
+    <footer className="news-measures-footer">
+      {summary && <p>{summary}。</p>}
+      <div className="news-measures-sources">
+        来源 · {category === "economy" && mixedPeriods && "国家统计局 "}
+        {sources.map((item, index) => {
+          const source = category === "economy" ? "国家统计局" : item.id === "fed" ? "美联储" : "中国货币网";
+          const date = `${Number(item.period.split("-")[1])}月（${shortDate(item.published)}发布）`;
+          return <span key={item.url}>
+            {index > 0 && "、"}
+            <SourceLink url={item.url}>{mixedPeriods ? (category === "economy" ? date : `${source} ${date}`) : source}</SourceLink>
+          </span>;
+        })}
+      </div>
+    </footer>
   </article>;
 }
 
@@ -197,8 +229,10 @@ function categoryData(category: Category, snapshot: ReturnType<typeof useNewsFee
   const pending = sources.some((feed) => snapshot.pending.has(feed.id));
   const hasSource = entries.some((entry) => entry.content && !entry.failed);
   const failed = sources.some((feed) => snapshot.feeds[feed.id]?.failed || snapshot.feeds[feed.id]?.content?.partial);
-  const status = pending || !entries.length ? "正在更新" : !hasSource && failed ? "来源暂不可用" : "暂无新内容";
-  return { stories, measures, pending, status, failed };
+  const status = pending || !entries.length ? "" : !hasSource && failed ? "来源暂不可用" : "暂无新内容";
+  const measurementsStale = sources.some((feed) => ["statistics", "fed", "lpr"].includes(feed.id)
+    && (snapshot.feeds[feed.id]?.failed || snapshot.feeds[feed.id]?.content?.partial));
+  return { stories, measures, status, measurementsStale };
 }
 
 export function InterestNews({ domain, onDomain, engine }: {
@@ -221,26 +255,24 @@ export function InterestNews({ domain, onDomain, engine }: {
   }, []);
   useEffect(() => { requestTranslations(translating, engineRef); }, [translating, engineRef]);
 
-  const busy = current ? current.pending : all.some((item) => item.pending);
+  const busy = snapshot.pending.size > 0;
   return <section className="news-page news-feed">
     <div className="count-bar">
       <span>{current ? `${current.name} · ${current.stories.length} 条` : `兴趣 · ${all.length} 类`}</span>
-      {current && <button type="button" className="count-export" aria-label="返回兴趣总览" onClick={() => onDomain(null)}>
+      {current ? <button type="button" className="count-export news-back-action" aria-label="返回兴趣总览" onClick={() => onDomain(null)}>
         <Chevron dir="left" />
-      </button>}
-      <button type="button" className="count-export" aria-label="刷新兴趣资讯" disabled={busy}
-        onClick={() => { setNow(Date.now()); refreshNews(current?.id, true); }}><RefreshIcon /></button>
+      </button> : <button type="button" className="count-export" aria-label="刷新兴趣资讯" disabled={busy}
+        onClick={() => { setNow(Date.now()); void refreshNews(true); }}><RefreshIcon /></button>}
     </div>
     {current ? <>
       {current.measures.length > 0 && <MeasuresCard key={current.id} category={current.id}
-        measures={current.measures} stale={current.failed} now={now} />}
+        measures={current.measures} stale={current.measurementsStale} now={now} />}
       {current.stories.map((story) => <StoryCard key={story.id} story={story} now={now}
         engine={engineRef} politics={current.id === "politics"} />)}
-      {!current.stories.length && <div className="news-status" role="status">{current.status}</div>}
-      {!!current.stories.length && current.failed && <small className="news-source-status">部分来源未更新</small>}
+      {!current.stories.length && current.status && <div className="news-status" role="status">{current.status}</div>}
     </> : all.map((item) => {
       const story = item.stories[0];
-      const featured = item.id === "economy" && item.measures.length ? measureTitle(item.id) : story ? storyTitle(story) : item.status;
+      const featured = item.id === "economy" && item.measures.length ? measureTitle(item.id) : story ? storyTitle(story) : item.status || "—";
       return <article className="news-story" key={item.id}>
         <button type="button" className="news-story-head" onClick={() => onDomain(item.id)}>
           <span><small><b>{item.name}</b>{item.id === "economy" && item.measures.length ? " · 国家统计局"

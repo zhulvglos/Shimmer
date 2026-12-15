@@ -87,7 +87,7 @@ fn configured_source(name: &str) -> Option<String> {
             .ok()
             .or(option_env!("SHIMMER_AIHOT_FEED_URL").map(str::to_owned))
             .filter(|value| !value.trim().is_empty())
-            .or(Some("https://aihot.news/feed".into())),
+            .or(Some("https://aihot.news/feed.xml".into())),
         "bbc" => std::env::var("SHIMMER_BBC_RELAY_URL")
             .ok()
             .or(option_env!("SHIMMER_BBC_RELAY_URL").map(str::to_owned))

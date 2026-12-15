@@ -48,6 +48,8 @@ export interface Measure {
   published: string;
   url: string;
   direction?: "↑" | "↓" | "→";
+  change?: number;
+  displayValue?: string;
 }
 
 export interface FeedContent {

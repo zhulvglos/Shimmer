@@ -11,6 +11,7 @@ const FED = "https://www.federalreserve.gov/feeds/press_monetary.xml";
 const POLICY_LIBRARY = "https://sousuo.www.gov.cn/search-gov/data?t=zhengcelibrary&q=&p=1&n=15&sort=pubtime&sortType=1&searchfield=title%3Acontent%3Asummary";
 const TREASURY = "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v1/accounting/od/auctions_query";
 const GITHUB = "https://github.com/trending?since=daily";
+const AIHOT = "AIHOT 精选";
 
 function available(value: unknown): asserts value {
   if (!value) throw new Error("来源暂不可用");
@@ -18,6 +19,32 @@ function available(value: unknown): asserts value {
 
 function child(element: Element, ...names: string[]): Element | undefined {
   return [...element.children].find((item) => names.includes(item.localName));
+}
+
+function aihotOriginalUrl(address: string | null | undefined, base: string) {
+  const url = httpsUrl(address, base);
+  return url && !/^(?:[\w-]+\.)*aihot\.news$/i.test(new URL(url).hostname) ? url : undefined;
+}
+
+export function aihotApiStories(response: SourceResponse): NewsStory[] {
+  interface Item {
+    title?: string;
+    summary?: string;
+    publishedAt?: string;
+    source?: { name?: string };
+    links?: { aihot?: string; original?: string };
+  }
+  const payload = JSON.parse(response.body) as { items?: Item[] };
+  available(Array.isArray(payload.items));
+  return payload.items.slice(0, 25).flatMap((item) => {
+    const url = httpsUrl(item.links?.aihot, response.url);
+    const title = plain(item.title);
+    if (!url || !title || !/^https:\/\/(?:www\.)?aihot\.news\/items\//i.test(url)) return [];
+    return [{ id: url, url, title, source: AIHOT, date: normalizeDate(item.publishedAt),
+      lead: plain(item.summary).slice(0, 1800) || undefined,
+      attribution: clean(item.source?.name) || undefined,
+      originalUrl: aihotOriginalUrl(item.links?.original, response.url) }];
+  });
 }
 
 export function feedStories(response: SourceResponse, source: string): NewsStory[] {
@@ -43,11 +70,26 @@ export function feedStories(response: SourceResponse, source: string): NewsStory
       const url = httpsUrl(link?.getAttribute("href") ?? link?.textContent, response.url);
       const title = plain(child(item, "title")?.textContent);
       if (!url || !title) return [];
-      const lead = plain(child(item, "description", "summary")?.textContent);
+      const description = child(item, "description", "summary")?.textContent;
+      let lead = plain(description);
+      let originalUrl: string | undefined;
+      let attribution: string | undefined;
+      if (source === AIHOT) {
+        const content = html(description ?? "");
+        const original = [...content.querySelectorAll("a[href]")].find((anchor) => clean(anchor.textContent) === "阅读原文");
+        originalUrl = aihotOriginalUrl(original?.getAttribute("href"), url);
+        for (const paragraph of content.querySelectorAll("p")) {
+          if ((original && paragraph.contains(original)) || /^via AIHOT\b/i.test(clean(paragraph.textContent))) paragraph.remove();
+        }
+        lead = clean(content.body.textContent);
+        const author = clean(child(item, "author", "creator")?.textContent);
+        attribution = (author.match(/^[^\s@]+@[^\s]+\s+\((.+)\)$/)?.[1] ?? (author.includes("@") ? "" : author)) || undefined;
+      }
       return [{
         id: url, url, title, source,
         date: normalizeDate(child(item, "pubDate", "published", "updated", "date")?.textContent),
         lead: lead && lead !== title ? lead.slice(0, 1800) : undefined,
+        originalUrl, attribution,
       }];
     });
 }
@@ -63,7 +105,7 @@ export function aihotPageStories(response: SourceResponse): NewsStory[] {
     const date = normalizeDate(article.querySelector("time[datetime]")?.getAttribute("datetime"));
     if (!url || !title || !date) return [];
     const lead = clean(article.querySelector("p")?.textContent);
-    return [{ id: url, url, title, date, source: "AIHOT 精选", lead: lead || undefined }];
+    return [{ id: url, url, title, date, source: AIHOT, lead: lead || undefined }];
   });
   available(stories.length);
   return stories;
@@ -71,10 +113,16 @@ export function aihotPageStories(response: SourceResponse): NewsStory[] {
 
 async function aihot(): Promise<FeedContent> {
   try {
-    return { stories: aihotPageStories(await readSource("https://aihot.news/")) };
+    return { stories: feedStories(await readSource("", "aihot"), AIHOT) };
   } catch {
-    return { stories: feedStories(await readSource("", "aihot"), "AIHOT 精选") };
+    // Continue with AIHOT's public selected-items endpoint.
   }
+  try {
+    return { stories: aihotApiStories(await readSource("https://aihot.news/api/v1/items?mode=selected&limit=25")) };
+  } catch {
+    // The curated HTML page can still supply titles and summaries.
+  }
+  return { stories: aihotPageStories(await readSource("https://aihot.news/")) };
 }
 
 function pageLinks(response: SourceResponse, selector: string, source: string): NewsStory[] {
@@ -324,10 +372,15 @@ async function lpr(): Promise<FeedContent> {
 
 async function bbc(): Promise<FeedContent> {
   const response = await readSource("", "bbc");
+  if (response.rssOnly) {
+    const age = Date.now() - Date.parse(response.lastModified ?? "");
+    available(age >= 0 && age <= 24 * 60 * 60 * 1000);
+  }
   const { Converter } = await import("opencc-js/t2cn");
   const convert = Converter({ from: "twp", to: "cn" });
   return { stories: feedStories(response, "BBC 中文").map((story) => ({
-    ...story, title: convert(story.title), lead: story.lead ? convert(story.lead) : undefined,
+    ...story, rssOnly: response.rssOnly,
+    title: convert(story.title), lead: story.lead ? convert(story.lead) : undefined,
   })) };
 }
 

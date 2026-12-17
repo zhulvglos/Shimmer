@@ -6,7 +6,7 @@
 
 | 分类 | 来源与代表卡 |
 | --- | --- |
-| AI | AIHOT 官网精选列表按条目的发布时间取最新。页面无法读取时使用官网提供的 `/feed.xml`，可通过构建变量 `SHIMMER_AIHOT_FEED_URL` 指定官方订阅地址。 |
+| AI | 使用 AIHOT 官方精选 RSS，按发布时间取最新。RSS 读取失败时依次尝试官方精选 API 和精选网页。展开卡片显示官方数据提供的作者或来源名称。「站内阅读」打开 AIHOT 条目，「阅读原文」打开原发布方文章。缺失的来源名称或原文链接省略。可用 `SHIMMER_AIHOT_FEED_URL` 指定官方订阅地址。 |
 | 模型 | 火山引擎、腾讯云、阿里云、DeepSeek、GLM、Kimi、StepFun、MiniMax、小米 MiMo 的官方页面。优先最近到期的未过期限免，再按发布日期排序。截止前三天提醒。具体时刻优先用来源时区，无时区的中国厂商日期按北京时间。缺失的活动字段显示官方未公布。发现公告线索且详情页不可读时标记未核实。 |
 | 开源 | GitHub Trending 全语言今日页。按候选项目的今日新增星标排序，取前 10，首位代表。累计星标取趋势页。下载量基于 API 可读的公开 Release 二进制附件，最多 30 个近期 Release，包含零下载，省略没有附件的项目。 |
 | 财经 | 国务院政策文件库正文条目，国家统计局数据卡代表该分类。CPI 和社零比较相邻月份的同比增速，城镇失业率比较相邻月份的调查失业率。数据分日发布时分别保留各指标数据月份与发布日期。 |
@@ -27,8 +27,8 @@
 火山部署使用 `relay/volcengine/`。BBC 订阅缓存在现有私有 TOS 桶的 `news/bbc/zhongwen.xml` 对象。服务的 TOS 权限可限定为该对象的读取及写入。原有录音设置和客户端凭据无需参与新闻读取。
 
 1. 在 veFaaS 配置 Node 22 自定义运行时或使用该目录的容器定义。HTTP 服务启动命令为 `node server.mjs`，默认监听 8080。配置 `BBC_TOS_BUCKET`、`BBC_TOS_REGION` 以及函数专用的 `BBC_TOS_ACCESS_KEY_ID`、`BBC_TOS_ACCESS_KEY_SECRET`。临时凭据另带 `BBC_TOS_SESSION_TOKEN`。在函数环境中注入凭据。
-2. 每 10 分钟运行一次 `server.mjs` 的 `scheduled` 导出或执行 `node server.mjs --refresh-once`。使用 HTTP 调度时可对 `/internal/refresh` 发 POST，请求使用与函数 `BBC_REFRESH_TOKEN` 相同的 Bearer 值。公共新闻读取只使用 GET `/bbc`。
-3. 在函数所在区域先运行一次定时任务，验证 TOS 对象的更新时间和 HTTP 订阅内容。从用户的 Windows 网络访问同一 HTTPS 地址。首次拉取前或缓存超过 30 分钟时，客户端显示来源暂不可用。
-4. 设置 `SHIMMER_BBC_RELAY_URL` 为中转服务的 HTTPS `/bbc` 地址。Windows 构建从同名仓库变量读取，也可在联调机器使用同名环境变量。文章摘要读取通过同一服务的 `article` 参数，打开原文仍由用户的浏览器执行。
+2. 柔佛事件函数使用 `cache-event.cjs` 作为 Node.js 20 代码包的 `index.js`，按 `0 */6 * * *` 每 6 小时拉取 BBC，写入北京 TOS 后读回校验。
+3. 直接使用 TOS 时，仅向匿名用户授予该 RSS 对象的 `GetObject`；桶内其他文件继续使用原权限。可先检查定时任务更新了该对象，再从 Windows 网络测试文件的 HTTPS 地址。闪念通过 TOS 返回的修改时间判断 24 小时有效期，展开卡片可查看 RSS 导语和原文链接。
+4. 客户端默认读取北京 TOS 的 BBC 订阅对象。可通过 `SHIMMER_BBC_RELAY_URL` 指定其他 TOS 对象或读取服务的 HTTPS 地址。Windows 构建从同名仓库变量读取，联调时也可使用同名环境变量。通过 HTTP 读取服务连接时，可使用该服务的 `article` 参数读取文章。
 
 Cloudflare Worker 版本仍可以通过 `relay/bbc-news.mjs` 部署。

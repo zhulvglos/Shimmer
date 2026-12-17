@@ -1,9 +1,11 @@
 use crate::folder_data::check_main;
-use reqwest::{redirect, Client, Url};
+use reqwest::{header::LAST_MODIFIED, redirect, Client, Url};
 use serde::Serialize;
 use std::{sync::OnceLock, time::Duration};
 
 const MAX_BYTES: usize = 4 * 1024 * 1024;
+const BBC_FEED_URL: &str =
+    "https://shimmer-audio-1.tos-cn-beijing.volces.com/news/bbc/zhongwen.xml";
 const SOURCE_DOMAINS: &[&str] = &[
     "aihot.news",
     "github.com",
@@ -32,6 +34,8 @@ const SOURCE_DOMAINS: &[&str] = &[
 pub struct NewsSource {
     url: String,
     body: String,
+    rss_only: bool,
+    last_modified: Option<String>,
 }
 
 fn secure_host(url: &Url) -> Option<&str> {
@@ -53,6 +57,12 @@ fn direct_source(url: &Url) -> bool {
                     .strip_suffix(domain)
                     .is_some_and(|prefix| prefix.ends_with('.'))
         })
+    })
+}
+
+fn bbc_tos_feed(url: &Url) -> bool {
+    secure_host(url).is_some_and(|host| {
+        host.ends_with(".tos-cn-beijing.volces.com") && url.path() == "/news/bbc/zhongwen.xml"
     })
 }
 
@@ -91,7 +101,8 @@ fn configured_source(name: &str) -> Option<String> {
         "bbc" => std::env::var("SHIMMER_BBC_RELAY_URL")
             .ok()
             .or(option_env!("SHIMMER_BBC_RELAY_URL").map(str::to_owned))
-            .filter(|value| !value.trim().is_empty()),
+            .filter(|value| !value.trim().is_empty())
+            .or_else(|| Some(BBC_FEED_URL.into())),
         _ => None,
     }
 }
@@ -111,6 +122,7 @@ pub async fn read_news_source(
     };
     let mut url = Url::parse(&address).map_err(|_| "来源暂不可用")?;
     let host = secure_host(&url).ok_or("来源暂不可用")?;
+    let rss_only = configured == Some("bbc") && bbc_tos_feed(&url);
     let relay_client;
     let client = if configured == Some("bbc") {
         if host == "localhost"
@@ -121,6 +133,9 @@ pub async fn read_news_source(
             return Err("来源暂不可用".into());
         }
         if !raw_address.is_empty() {
+            if rss_only {
+                return Err("来源暂不可用".into());
+            }
             let article = Url::parse(&raw_address).map_err(|_| "来源暂不可用")?;
             if !matches!(
                 secure_host(&article),
@@ -151,6 +166,11 @@ pub async fn read_news_source(
     {
         return Err("来源暂不可用".into());
     }
+    let last_modified = response
+        .headers()
+        .get(LAST_MODIFIED)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
     let url = response.url().to_string();
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(|_| "来源暂不可用")? {
@@ -160,5 +180,10 @@ pub async fn read_news_source(
         bytes.extend_from_slice(&chunk);
     }
     let body = String::from_utf8(bytes).map_err(|_| "来源暂不可用")?;
-    Ok(NewsSource { url, body })
+    Ok(NewsSource {
+        url,
+        body,
+        rss_only,
+        last_modified,
+    })
 }

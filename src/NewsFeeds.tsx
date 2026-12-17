@@ -143,8 +143,8 @@ function MeasuresCard({ category, measures, stale, now }: {
   </article>;
 }
 
-function StoryCard({ story, now, engine, politics }: {
-  story: NewsStory; now: number; engine: OnlineEngine; politics: boolean;
+function StoryCard({ story, now, engine, category }: {
+  story: NewsStory; now: number; engine: OnlineEngine; category: Category;
 }) {
   const [open, setOpen] = useState(false);
   const [attempt, setAttempt] = useState<string>();
@@ -152,14 +152,14 @@ function StoryCard({ story, now, engine, politics }: {
   const summary = readNewsText(summaryKey);
   const title = storyTitle(story);
   const lead = story.lead ? readNewsText(descriptionKey(story.lead)) ?? story.lead : undefined;
-  const canSummarize = !story.lead && !story.github && !story.offer;
+  const canSummarize = !story.lead && !story.github && !story.offer && !story.rssOnly;
   async function toggle() {
     setOpen(!open);
     if (open || !canSummarize || summary || attempt === "正在生成" || attempt === "no-summary") return;
     if (!engine.scope || !engine.apiUrl.trim() || !engine.modelId.trim()) return;
     setAttempt("正在生成");
     try {
-      const article = articleText((await readSource(story.url, politics ? "bbc" : undefined)).body);
+      const article = articleText((await readSource(story.url, category === "politics" ? "bbc" : undefined)).body);
       if (article.length < (/[\u3400-\u9fff]/.test(article) ? 450 : 1100)) {
         setAttempt("no-summary");
         return;
@@ -192,7 +192,11 @@ function StoryCard({ story, now, engine, politics }: {
       {lead && <p>{lead}</p>}
       {summary && <><small>AI 摘要</small><p>{summary}</p></>}
       {!summary && attempt && attempt !== "no-summary" && <small role="status">{attempt}</small>}
-      <SourceLink url={story.url}>查看原文</SourceLink>
+      {category === "ai" ? <div className="news-story-links">
+        {story.attribution && <small>{story.attribution}</small>}
+        <SourceLink url={story.url}>站内阅读</SourceLink>
+        {story.originalUrl && <SourceLink url={story.originalUrl}>阅读原文</SourceLink>}
+      </div> : <SourceLink url={story.url}>查看原文</SourceLink>}
     </div>}
   </article>;
 }
@@ -268,7 +272,7 @@ export function InterestNews({ domain, onDomain, engine }: {
       {current.measures.length > 0 && <MeasuresCard key={current.id} category={current.id}
         measures={current.measures} stale={current.measurementsStale} now={now} />}
       {current.stories.map((story) => <StoryCard key={story.id} story={story} now={now}
-        engine={engineRef} politics={current.id === "politics"} />)}
+        engine={engineRef} category={current.id} />)}
       {!current.stories.length && current.status && <div className="news-status" role="status">{current.status}</div>}
     </> : all.map((item) => {
       const story = item.stories[0];

@@ -5,7 +5,7 @@ import tos from "@volcengine/tos-sdk";
 import { articleUrl, readBbc } from "./bbc-upstream.mjs";
 
 const KEY = "news/bbc/zhongwen.xml";
-const MAX_AGE = 30 * 60 * 1000;
+const MAX_AGE = 24 * 60 * 60 * 1000;
 
 function required(env, name) {
   const value = env[name]?.trim();

@@ -69,6 +69,7 @@ async function update(feed: Feed) {
   const changes = result.failed ? 0 : (result.content?.stories?.filter((story) => {
     const old = previousStories.get(story.id);
     return !old || old.title !== story.title || old.lead !== story.lead
+      || old.attribution !== story.attribution || old.originalUrl !== story.originalUrl
       || old.github?.rank !== story.github?.rank || old.github?.today !== story.github?.today
       || old.github?.stars !== story.github?.stars || old.github?.downloads !== story.github?.downloads;
   }).length ?? 0)

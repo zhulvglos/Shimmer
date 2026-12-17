@@ -36,6 +36,9 @@ export interface NewsStory {
   url: string;
   date?: string;
   lead?: string;
+  originalUrl?: string;
+  attribution?: string;
+  rssOnly?: boolean;
   offer?: ModelOffer;
   github?: GitHubRank;
 }
@@ -67,6 +70,8 @@ export interface Feed {
 export interface SourceResponse {
   url: string;
   body: string;
+  rssOnly?: boolean;
+  lastModified?: string | null;
 }
 
 export async function readSource(address: string, source?: "aihot" | "bbc"): Promise<SourceResponse> {

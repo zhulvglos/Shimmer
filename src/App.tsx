@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from "react";
 import "./styles/themes.css";
 import { flushSync } from "react-dom";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -20,8 +20,9 @@ import { useMicrophones, useRecording, DEFAULT_RECORDINGS } from "./recordings";
 import { useCaptionOverlay } from "./CaptionOverlay";
 import { beginWindowDrag, isMovingWindow, revealDockedWindow, setWorkspaceVisible } from "./DesktopDock";
 import { BrowserCardWindows, useCardWindows } from "./CardWindows";
-import { cardTitle, cardStorageKey, changeCard, removeTrashedCards, readLegacyCards, useLocalCards, type LocalCard } from "./cardStore";
+import { cardsSaved, cardTitle, cardStorageKey, changeCard, removeTrashedCards, readLegacyCards, useLocalCards, type LocalCard } from "./cardStore";
 import { fingerprints, isDeletion, localEntries, mergeEntries, readSnapshot, syncCards, type CloudSync, type Entries, type RecordingData, type SyncFile } from "./nutstoreSync";
+import { phoneSyncFile } from "./phoneSync";
 import { AvatarCrop } from "./AvatarCrop";
 import {
   attachFolderData, createFolderData, dataErrorMessage, flushFolderData, getFolderData, loadFolderBackup,
@@ -2000,6 +2001,9 @@ export default function App() {
   const [syncBusy, setSyncBusy] = useState(false);
   const syncLock = useRef(false);
   const [syncError, setSyncError] = useState("");
+  const [phoneSyncEnabled, setPhoneSyncEnabled] = useStored("shimmer.phone-sync", true);
+  const phoneSyncEnabledRef = useRef(phoneSyncEnabled);
+  const phoneSyncPending = useRef(Promise.resolve());
   const [connectedScope, setConnectedScope] = useState<string | null>(null);
   const cloudSync = voiceScope ? getFolderData(cardsKey)?.cloudSync : undefined;
   const loggedIn = !!(voiceScope && connectedScope === voiceScope && cloudSync);
@@ -2495,13 +2499,16 @@ export default function App() {
     setSyncPreview(null);
   };
 
-  const runCloudAction = async (operation: () => Promise<void>) => {
+  const runCloudAction = async (operation: () => Promise<void>, background = false) => {
     if (syncLock.current) return;
     syncLock.current = true;
     setSyncBusy(true);
     setSyncError("");
     try { await operation(); }
-    catch (error) { setSyncError(dataErrorMessage(error)); }
+    catch (error) {
+      if (background) console.warn("坚果云自动同步失败", dataErrorMessage(error));
+      else setSyncError(dataErrorMessage(error));
+    }
     finally { syncLock.current = false; setSyncBusy(false); }
   };
 
@@ -2530,7 +2537,7 @@ export default function App() {
     setDialog("sync");
   });
 
-  const syncNow = () => void runCloudAction(async () => {
+  const syncNow = (background = false) => runCloudAction(async () => {
     const data = getFolderData(cardsKey);
     const binding = data?.cloudSync;
     if (!data || !binding || !voiceScope || !loggedIn || !activeFolder) throw new Error("请先连接坚果云");
@@ -2615,12 +2622,48 @@ export default function App() {
       break;
     }
     await flushFolderData(cardsKey);
-    setSyncPreview(null);
-    setDialog(null);
+    if (!background) {
+      setSyncPreview(null);
+      setDialog(null);
+    }
     const conflicts = merged.conflicts + audioMerge.conflicts;
-    showToast(cleanupFailed ? "同步完成，部分云端录音待下次清理"
-      : conflicts ? `同步完成，保留了 ${conflicts} 份冲突副本` : "坚果云同步完成");
+    if (!background || cleanupFailed || conflicts) {
+      showToast(cleanupFailed ? "同步完成，部分云端录音待下次清理"
+        : conflicts ? `同步完成，保留了 ${conflicts} 份冲突副本` : "坚果云同步完成");
+    }
+    if (phoneSyncEnabledRef.current) {
+      // Keep exports in sync order while letting primary sync finish independently.
+      phoneSyncPending.current = phoneSyncPending.current.then(async () => {
+        if (!phoneSyncEnabledRef.current) return;
+        await invoke("write_nutstore_phone_sync", { ...address, body: JSON.stringify(phoneSyncFile(merged.entries)) });
+      }).catch((error) => {
+        console.warn("手机备忘录同步失败", dataErrorMessage(error));
+      });
+    }
+  }, background);
+
+  const tryAutoSync = useEffectEvent(() => {
+    if (syncLock.current || dialog || recordingPending || recording.transcribing.size ||
+        hasUnsavedNotes() || hasUnsavedFloats()) return false;
+    void syncNow(true);
+    return true;
   });
+  useEffect(() => {
+    if (!loggedIn || !cloudSync?.remoteId) return;
+    let timer: number | undefined;
+    const schedule = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => { if (!tryAutoSync()) schedule(); }, 1500);
+    };
+    const onSave = (event: Event) => {
+      if ((event as CustomEvent<string>).detail === cardsKey) schedule();
+    };
+    window.addEventListener(cardsSaved, onSave);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener(cardsSaved, onSave);
+    };
+  }, [cardsKey, loggedIn, cloudSync?.remoteId]);
 
   const openSync = () => void runCloudAction(async () => {
     setDialog("sync");
@@ -2810,6 +2853,11 @@ export default function App() {
           <main className={settingsOpen ? "content-stage settings-stage" : "content-stage"}>
             {settingsOpen ? (
               <SettingsPage
+                phoneSyncEnabled={phoneSyncEnabled}
+                onPhoneSyncEnabled={(enabled) => {
+                  phoneSyncEnabledRef.current = enabled;
+                  setPhoneSyncEnabled(enabled);
+                }}
                 theme={theme}
                 onTheme={setTheme}
                 fontSize={fontSize}
@@ -3046,7 +3094,7 @@ export default function App() {
             {!cloudSync?.remoteId && !syncPreview && !syncBusy
               ? <button type="button" className="btn-primary" onClick={openSync}>重试读取云端</button>
               : <button type="button" className="btn-primary" disabled={syncBusy}
-                  onClick={syncNow}>{syncBusy ? "正在同步…" : syncPreview ? "确认合并并同步" : "立即同步"}</button>}
+                  onClick={() => void syncNow()}>{syncBusy ? "正在同步…" : syncPreview ? "确认合并并同步" : "立即同步"}</button>}
             <button type="button" className="btn-ghost" disabled={syncBusy} onClick={closeAccountDialog}>关闭</button>
           </div>
         </Modal>

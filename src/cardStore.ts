@@ -20,6 +20,7 @@ export type LocalCard = {
 };
 
 const changed = "shimmer-cards-changed";
+export const cardsSaved = "shimmer-cards-saved";
 
 export function cardStorageKey(folder: string | null) {
   return `shimmer.cards.v1:${folder?.replaceAll("\\", "/").replace(/\/+$/, "").toLowerCase() ?? "default"}`;
@@ -54,6 +55,7 @@ export function changeCard(key: string, id: string, edit: (card: LocalCard | und
   const updated = next ? [next, ...cards.filter((card) => card.id !== id)] : cards.filter((card) => card.id !== id);
   if (!updateFolderData(key, { cards: updated })) localStorage.setItem(key, JSON.stringify(updated));
   window.dispatchEvent(new CustomEvent(changed, { detail: key }));
+  if (next?.updatedAt !== current?.updatedAt) window.dispatchEvent(new CustomEvent(cardsSaved, { detail: key }));
 }
 
 export function useLocalCards(key: string) {
@@ -91,4 +93,5 @@ export function removeTrashedCards(key: string, kind: CardKind, ids: string[]) {
       .map((card) => [card.id, Math.max(now, card.updatedAt + 1)])) };
   if (!updateFolderData(key, { cards: updated, cardDeletions })) localStorage.setItem(key, JSON.stringify(updated));
   window.dispatchEvent(new CustomEvent(changed, { detail: key }));
+  if (removed.size) window.dispatchEvent(new CustomEvent(cardsSaved, { detail: key }));
 }

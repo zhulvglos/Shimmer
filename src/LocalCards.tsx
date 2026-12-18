@@ -8,8 +8,10 @@ import { cardTitle, type CardKind, type LocalCard, type MemoLine } from "./cardS
 
 const NoteBody = lazy(() => import("./NoteBody"));
 
-const noteDrafts = new Map<string, LocalCard>();
+type NoteDraft = { scope: string; card: LocalCard; isNew: boolean; isStored: boolean };
+const noteDrafts = new Map<string, NoteDraft>();
 export const hasUnsavedNotes = () => noteDrafts.size > 0;
+export const unsavedNotes = (scope: string) => Array.from(noteDrafts.values()).filter((draft) => draft.scope === scope);
 
 type SaveCard = (card: LocalCard) => boolean;
 const cardDate = new Intl.DateTimeFormat("zh-CN", { month: "long", day: "numeric" });
@@ -125,13 +127,13 @@ function CardRow({ scope, card, kind, open, onToggle, save, pin, unpin, float, f
   aiEngine?: OnlineEngine; existingTags?: string[];
 }) {
   const draftKey = JSON.stringify([scope, card?.id ?? "new"]);
-  const [draft, setDraft] = useState<LocalCard>(() => noteDrafts.get(draftKey) ?? card ?? {
+  const [draft, setDraft] = useState<LocalCard>(() => noteDrafts.get(draftKey)?.card ?? card ?? {
     id: crypto.randomUUID(), kind, title: "", body: "", tags: [], lines: [{ text: "", done: false }],
     updatedAt: Date.now(), createdAt: Date.now(),
   });
   const working = useRef(draft);
   const [result, setResult] = useState<"saved" | "error" | "dirty" | undefined>(() => noteDrafts.has(draftKey) ? "dirty" : undefined);
-  const stored = useRef(!!card);
+  const stored = useRef(!!card || noteDrafts.get(draftKey)?.isStored === true);
   const [reveal, setReveal] = useState(false);
   const [reminderOpen, setReminderOpen] = useState(false);
   const [tagSuggestions, setTagSuggestions] = useState<string[]>([]);
@@ -175,12 +177,15 @@ function CardRow({ scope, card, kind, open, onToggle, save, pin, unpin, float, f
     const next = { ...current, ...changes, updatedAt: edit ? Date.now() : current.updatedAt };
     working.current = next;
     setDraft(next);
+    const emptyNewCard = !stored.current && !next.title.trim() && !next.body && !next.reminderAt &&
+      !next.lines.some((line) => line.text.trim());
     if (!memo && edit) {
-      noteDrafts.set(draftKey, next);
-      setResult("dirty");
+      if (emptyNewCard) noteDrafts.delete(draftKey);
+      else noteDrafts.set(draftKey, { scope, card: next, isNew: !card, isStored: stored.current });
+      setResult(emptyNewCard ? undefined : "dirty");
       return true;
     }
-    if (!stored.current && !next.title.trim() && !next.body && !next.reminderAt && !next.lines.some((line) => line.text.trim())) return false;
+    if (emptyNewCard) return false;
     const success = save({ ...next, favorite: card?.favorite ?? next.favorite });
     if (success) noteDrafts.delete(draftKey);
     stored.current ||= success;

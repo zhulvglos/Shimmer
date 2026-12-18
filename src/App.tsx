@@ -10,7 +10,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { confirm, open, save } from "@tauri-apps/plugin-dialog";
 import { FIG_ICONS } from "./icons";
 import { SettingsPage } from "./SettingsPage";
-import { CardsPane, exportCards, hasUnsavedNotes, noteText } from "./LocalCards";
+import { CardsPane, exportCards, hasUnsavedNotes, noteText, unsavedNotes } from "./LocalCards";
 import { INTEREST_NEWS, MODEL_NEWS } from "./demoNews";
 import { RecordingPreview } from "./RecordingPreview";
 import { RecordingList } from "./RecordingList";
@@ -30,6 +30,7 @@ import {
 } from "./folderData";
 
 type TabId = "memos" | "notes" | "recording" | "news";
+type UnsavedEdit = { id: string; title: string; source: "note" | "new" | "float" };
 /* ---------- localStorage 小工具 ---------- */
 function useStored<T>(key: string, initial: T): [T, (v: T) => void] {
   const [value, setValue] = useState<T>(() => {
@@ -2001,6 +2002,7 @@ export default function App() {
   const [syncBusy, setSyncBusy] = useState(false);
   const syncLock = useRef(false);
   const [syncError, setSyncError] = useState("");
+  const [syncDrafts, setSyncDrafts] = useState<UnsavedEdit[]>([]);
   const [phoneSyncEnabled, setPhoneSyncEnabled] = useStored("shimmer.phone-sync", true);
   const phoneSyncEnabledRef = useRef(phoneSyncEnabled);
   const phoneSyncPending = useRef(Promise.resolve());
@@ -2411,7 +2413,7 @@ export default function App() {
         showToast("请先完成或丢弃当前录音，再退出闪念");
         return;
       }
-      if (hasUnsavedNotes() || hasUnsavedFloats()) {
+      if (hasUnsavedNotes() || unsavedFloats().length) {
         await showWorkspace();
         if (!await confirm("有笔记尚未按 Ctrl+S 保存。退出将放弃这些修改。", {
           title: "仍有未保存的笔记", okLabel: "放弃并退出", cancelLabel: "继续编辑",
@@ -2461,7 +2463,7 @@ export default function App() {
       return false;
     }
   };
-  const { floats, toggleFloat, closeFloat, raiseFloats, hasUnsavedFloats } = useCardWindows(cardsKey, cards, boot === null, jumpToCard, (id) => toggleCardPin(id), saveFloat, showToast);
+  const { floats, toggleFloat, closeFloat, raiseFloats, unsavedFloats, focusFloat } = useCardWindows(cardsKey, cards, boot === null, jumpToCard, (id) => toggleCardPin(id), saveFloat, showToast);
 
   const saveCard = (card: LocalCard) => {
     try {
@@ -2496,7 +2498,30 @@ export default function App() {
     setDialog(null);
     setLoginSecret("");
     setSyncError("");
+    setSyncDrafts([]);
     setSyncPreview(null);
+  };
+
+  const openSyncDraft = async ({ id, source }: UnsavedEdit) => {
+    if (source === "float") {
+      try {
+        await focusFloat(id);
+        closeAccountDialog();
+      } catch { showToast("无法打开这张浮贴，请检查浮贴是否仍开着"); }
+      return;
+    }
+    if (source === "note" && !cards.some((card) => card.id === id && !card.deletedAt)) {
+      showToast("这篇笔记已不在列表，请先检查回收站");
+      return;
+    }
+    closeAccountDialog();
+    if (source === "new") {
+      switchTab("notes");
+      setSubByTab({ ...subByTab, notes: "new" });
+    } else jumpToCard(id);
+    requestAnimationFrame(() => document.querySelector<HTMLInputElement>(
+      `[data-card-id="${CSS.escape(id)}"] .local-card-title`,
+    )?.focus());
   };
 
   const runCloudAction = async (operation: () => Promise<void>, background = false) => {
@@ -2538,10 +2563,19 @@ export default function App() {
   });
 
   const syncNow = (background = false) => runCloudAction(async () => {
+    if (!background) setSyncDrafts([]);
     const data = getFolderData(cardsKey);
     const binding = data?.cloudSync;
     if (!data || !binding || !voiceScope || !loggedIn || !activeFolder) throw new Error("请先连接坚果云");
-    if (hasUnsavedNotes() || hasUnsavedFloats()) throw new Error("请先保存正在编辑的卡片，再同步");
+    const notes = unsavedNotes(cardsKey);
+    const floating = unsavedFloats();
+    if (notes.length || floating.length) {
+      if (!background) setSyncDrafts([
+        ...notes.map(({ card, isNew }): UnsavedEdit => ({ id: card.id, title: card.title, source: isNew ? "new" : "note" })),
+        ...floating.map((draft): UnsavedEdit => ({ ...draft, source: "float" })),
+      ]);
+      return;
+    }
     if (recordingPending || recording.transcribing.size) throw new Error("请先完成录音或转写，再同步");
     const address = { scope: voiceScope, account: binding.account, space: binding.space };
     await flushFolderData(cardsKey);
@@ -2644,7 +2678,7 @@ export default function App() {
 
   const tryAutoSync = useEffectEvent(() => {
     if (syncLock.current || dialog || recordingPending || recording.transcribing.size ||
-        hasUnsavedNotes() || hasUnsavedFloats()) return false;
+        unsavedNotes(cardsKey).length || unsavedFloats().length) return false;
     void syncNow(true);
     return true;
   });
@@ -2666,6 +2700,7 @@ export default function App() {
   }, [cardsKey, loggedIn, cloudSync?.remoteId]);
 
   const openSync = () => void runCloudAction(async () => {
+    setSyncDrafts([]);
     setDialog("sync");
     if (!voiceScope || !cloudSync || cloudSync.remoteId) return;
     const file = await invoke<SyncFile>("read_nutstore", { scope: voiceScope, account: cloudSync.account, space: cloudSync.space });
@@ -3090,6 +3125,20 @@ export default function App() {
             便签和笔记本地 {cards.length} 条，云端 {previewCount} 条。录音本地 {recording.recordings.length} 条，云端 {previewRecordings} 条。
           </p>}
           {syncError && <p className="recording-error" role="alert">{syncError}</p>}
+          {syncDrafts.length > 0 && <>
+            <p className="recording-error" role="alert">请先保存以下 {syncDrafts.length} 篇笔记，再同步。</p>
+            <ul className="sync-draft-list" aria-label="未保存的笔记">
+              {syncDrafts.map((draft) => {
+                const title = draft.title.trim() || "未命名笔记";
+                const location = draft.source === "float" ? "浮贴" : draft.source === "new" ? "新建笔记" : "主窗口";
+                return <li key={`${draft.source}:${draft.id}`}>
+                  <span><strong>{title}</strong><small>{location}</small></span>
+                  <button type="button" className="btn-ghost" aria-label={`前往编辑 ${title}（${location}）`}
+                    onClick={() => void openSyncDraft(draft)}>前往编辑</button>
+                </li>;
+              })}
+            </ul>
+          </>}
           <div className="modal-actions">
             {!cloudSync?.remoteId && !syncPreview && !syncBusy
               ? <button type="button" className="btn-primary" onClick={openSync}>重试读取云端</button>

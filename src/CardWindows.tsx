@@ -17,7 +17,7 @@ const edgeWidth = widthOfStrip;
 const edgeHeight = 296;
 type OverlayAction = { label: string; id?: string };
 type Snapshot = { cards: LocalCard[]; theme: string | null; fontSize: string | null };
-type Overlay = { win: WebviewWindow; kind: "edge" | "float"; id?: string; painted: boolean; timer: number; dirty?: boolean };
+type Overlay = { win: WebviewWindow; kind: "edge" | "float"; id?: string; painted: boolean; timer: number; draftTitle?: string };
 
 function renderSnapshot(overlay: Overlay, cards: LocalCard[]) {
   const visibleCards = cards.filter((card) => !card.deletedAt && (overlay.kind === "edge" ? card.pinned : card.id === overlay.id));
@@ -149,9 +149,11 @@ export function useCardWindows(key: string, cards: LocalCard[], enabled: boolean
           onUnpin.current(payload.id);
         }
       }),
-      main.listen<OverlayAction & { dirty: boolean }>("shimmer-float-dirty", ({ payload }) => {
+      main.listen<OverlayAction & { title: string | null }>("shimmer-float-dirty", ({ payload }) => {
         const overlay = windows.current.get(payload.label);
-        if (enabled && overlay?.kind === "float" && overlay.id === payload.id) overlay.dirty = payload.dirty;
+        if (enabled && overlay?.kind === "float" && overlay.id === payload.id) {
+          overlay.draftTitle = typeof payload.title === "string" ? payload.title : undefined;
+        }
       }),
       main.listen<OverlayAction & { changes: Partial<FloatEdit> }>("shimmer-float-save", ({ payload }) => {
         const overlay = windows.current.get(payload.label);
@@ -280,11 +282,19 @@ export function useCardWindows(key: string, cards: LocalCard[], enabled: boolean
       showError("无法打开浮贴");
     }
   };
-  return { floats, toggleFloat, closeFloat, raiseFloats, hasUnsavedFloats: () => Array.from(windows.current.values()).some((item) => item.dirty) };
+  const unsavedFloats = () => Array.from(windows.current.values()).flatMap(({ id, draftTitle }) =>
+    id !== undefined && draftTitle !== undefined ? [{ id, title: draftTitle }] : []);
+  const focusFloat = async (id: string) => {
+    const overlay = Array.from(windows.current.values()).find((item) => item.id === id && item.kind === "float");
+    if (!overlay) throw new Error("这张浮贴已关闭，请重新同步");
+    await overlay.win.show();
+    await overlay.win.setFocus();
+  };
+  return { floats, toggleFloat, closeFloat, raiseFloats, unsavedFloats, focusFloat };
 }
 
 function CardFloat({ card, close, jump, save, onDirty, index = 0 }: {
-  card: LocalCard; close: () => void; jump: () => void; save: (changes: FloatEdit) => void; onDirty?: (dirty: boolean) => void; index?: number;
+  card: LocalCard; close: () => void; jump: () => void; save: (changes: FloatEdit) => void; onDirty?: (title: string | null) => void; index?: number;
 }) {
   const [edit, setEdit] = useState<FloatEdit | null>(null);
   const draft = useRef<FloatEdit | null>(null);
@@ -299,7 +309,7 @@ function CardFloat({ card, close, jump, save, onDirty, index = 0 }: {
     if (!draft.current) return;
     draft.current = { ...draft.current, ...changes };
     setEdit(draft.current);
-    if (!memo && !dirty.current) onDirty?.(true);
+    if (!memo && (!dirty.current || changes.title !== undefined)) onDirty?.(draft.current.title);
     dirty.current = !memo;
     if (memo) save(draft.current);
   };
@@ -343,7 +353,7 @@ function CardFloat({ card, close, jump, save, onDirty, index = 0 }: {
         event.preventDefault();
         save(draft.current);
         dirty.current = false;
-        onDirty?.(false);
+        onDirty?.(null);
         draft.current = null;
         setEdit(null);
       }
@@ -443,5 +453,5 @@ export function CardWindow({ kind }: { kind: "edge" | "float" }) {
     hover={(inside) => { void emitTo("main", "shimmer-edge-hover", { label, inside }).catch(() => {}); }}
     unpin={(id) => { void emitTo("main", "shimmer-edge-unpin", { label, id }); }} />;
   const card = snapshot.cards[0];
-  return <CardFloat card={card} onDirty={(dirty) => { void emitTo("main", "shimmer-float-dirty", { label, id: card.id, dirty }); }} save={(changes) => { void emitTo("main", "shimmer-float-save", { label, id: card.id, changes }); }} close={() => { void emitTo("main", "shimmer-card-close", { label }); }} jump={() => jump(card.id)} />;
+  return <CardFloat card={card} onDirty={(title) => { void emitTo("main", "shimmer-float-dirty", { label, id: card.id, title }); }} save={(changes) => { void emitTo("main", "shimmer-float-save", { label, id: card.id, changes }); }} close={() => { void emitTo("main", "shimmer-card-close", { label }); }} jump={() => jump(card.id)} />;
 }

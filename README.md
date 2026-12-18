@@ -4,7 +4,7 @@
 
 ## 安装
 
-主分支当前对应 **0.1.38**。打开 [主分支的 Windows 构建](../../actions/workflows/windows.yml?query=branch%3Amain)，在成功的构建页面下载 `shimmer-windows-msi`。解压后运行 Windows x64 的 `.msi`。下载 Actions 构建产物可能需要登录 GitHub，产物过期后可选更新的成功构建。
+主分支当前对应 **0.1.39**。打开 [主分支的 Windows 构建](../../actions/workflows/windows.yml?query=branch%3Amain)，在成功的构建页面下载 `shimmer-windows-msi`。解压后运行 Windows x64 的 `.msi`。下载 Actions 构建产物可能需要登录 GitHub，产物过期后可选更新的成功构建。
 
 也可以在 [Releases](../../releases) 查看已发布的版本。已有版本可直接覆盖安装。安装包目前未签名，Windows 可能显示 SmartScreen 提示。请从本仓库下载，并核对来源后再运行。
 

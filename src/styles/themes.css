@@ -618,6 +618,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .set-texts { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .set-title { color: var(--text); font-size: var(--font-base); font-weight: 600; line-height: 1.3; }
 .set-sub { color: var(--muted); font-size: 11px; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.set-sub--wrap { white-space: normal; }
 .set-value { flex: none; max-width: 110px; color: var(--muted); font-size: var(--font-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .set-chevron { flex: none; color: var(--muted); }
 .set-chevron svg { display: block; width: 14px; height: 14px; transition: transform .2s ease; }

@@ -742,6 +742,12 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .account-dialog .confirm-text { line-height: 1.5; }
 .account-dialog .modal-actions { flex-direction: column; gap: 6px; margin-top: 14px; }
 .account-dialog .modal-actions button { min-height: 32px; border-radius: 7px; font-size: var(--font-sm); font-weight: 700; }
+.sync-draft-list { max-height: min(180px, 27vh); overflow: auto; margin: 8px 0 0; padding: 0; list-style: none; }
+.sync-draft-list li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 2px; }
+.sync-draft-list li + li { border-top: 1px solid var(--border); }
+.sync-draft-list li > span { min-width: 0; overflow-wrap: anywhere; }
+.sync-draft-list small { display: block; color: var(--muted); }
+.sync-draft-list button { flex: none; font-size: var(--font-sm); }
 .account-field-label, .account-login-label { display: block; margin: 10px 0 4px; color: var(--muted); font-size: var(--font-sm); font-weight: 700; }
 .account-login-label { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .account-login-label a { color: var(--accent); font-size: var(--font-xs); text-decoration: none; }

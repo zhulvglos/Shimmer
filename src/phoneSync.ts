@@ -10,7 +10,7 @@ function plainText(html: string) {
   const endLine = () => {
     if (text && !text.endsWith("\n")) text += "\n";
   };
-  const append = (node: Node) => {
+  const append = (node: Node, depth: number) => {
     if (node.nodeType === Node.TEXT_NODE) {
       text += node.textContent;
       return;
@@ -25,14 +25,32 @@ function plainText(html: string) {
       text += "\n";
       return;
     }
+    if (node.tagName === "OL" || node.tagName === "UL") {
+      const items = Array.from(node.children).filter((item): item is HTMLLIElement => item.tagName === "LI");
+      const ordered = node.tagName === "OL" ? node as HTMLOListElement : null;
+      let number = ordered?.reversed && !ordered.hasAttribute("start") ? items.length : ordered?.start ?? 1;
+      for (const item of items) {
+        if (ordered && item.hasAttribute("value")) number = item.value;
+        endLine();
+        const start = text.length;
+        append(item, depth + 1);
+        const content = text.slice(start).trimStart();
+        const marker = `${"  ".repeat(depth)}${ordered ? `${number}.` : "•"}`;
+        const separator = content.startsWith("[图片]\n") ? "\n" : " ";
+        text = text.slice(0, start) + marker + separator + content;
+        number += ordered?.reversed ? -1 : 1;
+      }
+      endLine();
+      return;
+    }
     const block = textBlocks.has(node.tagName);
     if (block) endLine();
     const start = text.length;
-    node.childNodes.forEach(append);
+    node.childNodes.forEach((child) => append(child, depth));
     if (block && text.length === start) text += "\n";
     if (block) endLine();
   };
-  template.content.childNodes.forEach(append);
+  template.content.childNodes.forEach((child) => append(child, 0));
   return text.trim();
 }
 

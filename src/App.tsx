@@ -11,7 +11,8 @@ import { confirm, open, save } from "@tauri-apps/plugin-dialog";
 import { FIG_ICONS } from "./icons";
 import { SettingsPage } from "./SettingsPage";
 import { CardsPane, exportCards, hasUnsavedNotes, noteText, unsavedNotes } from "./LocalCards";
-import { INTEREST_NEWS, MODEL_NEWS } from "./demoNews";
+import { InterestNews, SocialNews } from "./NewsFeeds";
+import { useNewsRefreshStatus } from "./newsFeedStore";
 import { RecordingPreview } from "./RecordingPreview";
 import { RecordingList } from "./RecordingList";
 import { SpeechConnection } from "./RecordingStorage";
@@ -349,7 +350,7 @@ const SUBNAV: Record<TabId, SubDef[]> = {
   news: [
     { id: "interest", icon: "secondary-ai-news", title: "兴趣资讯" },
     { id: "hot", icon: "secondary-hot", title: "热点榜", muted: true },
-    { id: "model", icon: "secondary-model", title: "模型资讯", muted: true },
+    { id: "model", icon: "secondary-social", title: "社交平台榜", muted: true },
   ],
 };
 
@@ -602,6 +603,7 @@ function BottomBar({
   onOpenLogin,
   onSync,
   syncStatus,
+  showNewsStatus,
   onOpenRename,
   onOpenAvatar,
   onOpenSwitch,
@@ -617,6 +619,7 @@ function BottomBar({
   onOpenLogin: () => void;
   onSync: () => void;
   syncStatus: string;
+  showNewsStatus: boolean;
   onOpenRename: () => void;
   onOpenAvatar: () => void;
   onOpenSwitch: () => void;
@@ -624,6 +627,8 @@ function BottomBar({
   onLogoutAccount: () => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const newsStatus = useNewsRefreshStatus();
+  const status = (showNewsStatus ? newsStatus : "") || syncStatus;
   const pick = (fn: () => void) => () => {
     setMenuOpen(false);
     fn();
@@ -645,7 +650,7 @@ function BottomBar({
       </button>
       <span className="account-name">{accountName}</span>
       <div className="bb-msg">
-        {syncStatus ? <span className="bb-sync-status" role="status">{syncStatus}</span> : message ? (
+        {status ? <span className="bb-sync-status" role="status" title={status}>{status}</span> : message ? (
           <span key={message.key} className="bb-msg-text" onAnimationEnd={onMessageDone}>
             {message.text}
           </span>
@@ -1390,6 +1395,7 @@ function NewsContent({
   onHotToggle,
   onHotRetry,
   showToast,
+  newsEngine,
 }: {
   sub: string;
   domain: string | null;
@@ -1404,9 +1410,8 @@ function NewsContent({
   onHotToggle: (idx: number) => void;
   onHotRetry: () => void;
   showToast: (text: string, ms?: number) => void;
+  newsEngine: OnlineEngine;
 }) {
-  const [openNews, setOpenNews] = useState<string[]>([]);
-  const toggleNews = (id: string) => setOpenNews((open) => open.includes(id) ? open.filter((value) => value !== id) : [...open, id]);
   if (sub === "hot") {
     /* Demo：三个下拉的组合决定下面唯一的列表，显示前 10 名（购物需求筛后有几条
        显示几条、上限 10 条，不硬凑）；榜单只对应用需求有效，选购物需求时变灰，
@@ -1519,62 +1524,8 @@ function NewsContent({
       </div>
     );
   }
-  if (sub === "model") {
-    const items = MODEL_NEWS.filter((item) => !item.deadline || new Date(`${item.deadline}T23:59:59`).getTime() >= Date.now());
-    return <section className="news-page news-feed">
-      <CountBar label={`模型资讯 · ${items.length} 条`} />
-      {items.map((item) => {
-        const key = `model-${item.id}`;
-        const open = openNews.includes(key);
-        return <article className={`news-story${open ? " open" : ""}`} key={key}>
-          <button type="button" className="news-story-head" aria-expanded={open} onClick={() => toggleNews(key)}>
-            <span><small>限时免费 · {item.deadline ? `截止 ${item.deadline.replaceAll("-", "/")}` : "期限待确认"}</small>
-              <strong>{item.model} · {item.free}</strong></span>
-            <Chevron dir={open ? "down" : "right"} />
-          </button>
-          {open && <div className="news-story-detail">
-            <small>来源：{item.src}</small>
-            <h4>限免内容</h4><p>{item.desc}</p>
-            <h4>截止时间</h4><p>{item.deadlineText}</p>
-            <details><summary>来源依据</summary><p>{item.srcNote}</p></details>
-          </div>}
-        </article>;
-      })}
-    </section>;
-  }
-  const dir = INTEREST_NEWS.find((item) => item.key === domain);
-  return <section className="news-page news-feed">
-    <div className="count-bar">
-      <span>{dir ? `${dir.listName} · ${dir.items.length} 条` : `兴趣 · ${INTEREST_NEWS.length} 条`}</span>
-      {dir ? <button type="button" className="count-export" aria-label="返回兴趣总览" onClick={() => onDomain(null)}>
-        <Chevron dir="left" />
-      </button> : <button type="button" className="count-export" aria-label="刷新兴趣资讯" onClick={() => showToast("已显示 Demo 资讯快照")}>
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6" />
-        </svg>
-      </button>}
-    </div>
-    {dir ? dir.items.map((item, index) => {
-      const key = `${dir.key}-${index}`;
-      const open = openNews.includes(key);
-      return <article className={`news-story${open ? " open" : ""}`} key={key}>
-        <button type="button" className="news-story-head" aria-expanded={open} onClick={() => toggleNews(key)}>
-          <span><small>{item.src} · {item.time || "发布时间未知"}{index === 0 ? " · 重点" : ""}</small><strong>{item.title}</strong></span>
-          <Chevron dir={open ? "down" : "right"} />
-        </button>
-        {open && <div className="news-story-detail"><p>{item.sum}</p>
-          <a href={item.url} target="_blank" rel="noreferrer">查看原文</a>
-        </div>}
-      </article>;
-    }) : INTEREST_NEWS.map((item) => (
-      <article className="news-story" key={item.key}>
-        <button type="button" className="news-story-head" onClick={() => onDomain(item.key)}>
-          <span><small><b>{item.tag}</b> · {item.items[0].src} · {item.items[0].time}</small><strong>{item.items[0].title}</strong></span>
-          <Chevron dir="right" />
-        </button>
-      </article>
-    ))}
-  </section>;
+  if (sub === "model") return <SocialNews />;
+  return <InterestNews domain={domain} onDomain={onDomain} engine={newsEngine} />;
 }
 
 function TabContent({
@@ -1586,7 +1537,7 @@ function TabContent({
   mic,
   onMic,
   localCards,
-  recording, recordingList, microphones,
+  recording, recordingList, microphones, newsEngine,
 }: {
   tab: TabId;
   sub: string;
@@ -1599,6 +1550,7 @@ function TabContent({
   recording: ReturnType<typeof useRecording>;
   recordingList: React.ReactNode;
   microphones: DeviceOpt[];
+  newsEngine: OnlineEngine;
 }) {
   const [newsDomain, setNewsDomain] = useState<string | null>(null);
   const [hotRegion, setHotRegion] = useState<HotRegion>("asia");
@@ -1744,6 +1696,7 @@ function TabContent({
           hotOpen={hotOpen}
           onHotToggle={onHotToggle}
           onHotRetry={runHotFetch}
+          newsEngine={newsEngine}
           showToast={showToast}
         />
       ) : tab === "recording" ? recordingList : localCards ?? (
@@ -2940,6 +2893,7 @@ export default function App() {
                 mic={mic}
                 onMic={setMic}
                 microphones={microphones}
+                newsEngine={summary}
                 recording={recording}
                 recordingList={<RecordingList recording={recording} folder={activeFolder} sub={sub}
                   asr={activeAsr} tencent={tencentAsr} doubao={doubaoAsr} summary={summary} notice={showToast} saveNote={saveRecordingNote}
@@ -2969,6 +2923,7 @@ export default function App() {
               setDialog("login");
             }}
             onSync={openSync}
+            showNewsStatus={visibleTab === "news" && sub === "interest" && !settingsOpen && !syncBusy}
             syncStatus={syncBusy ? "坚果云处理中…" : loggedIn && cloudSync?.lastSync
               ? `已同步 ${new Date(cloudSync.lastSync).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}`
               : loggedIn ? "坚果云 · 待同步" : ""}

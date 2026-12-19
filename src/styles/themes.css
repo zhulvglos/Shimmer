@@ -846,6 +846,9 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .news-story-detail { padding: 2px 8px 10px; font-size: var(--font-sm); line-height: 1.7; }
 .news-story-detail p { margin: 0 0 8px; }
 .news-story-detail h4 { margin: 8px 0 0; }
+.news-story-links { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 12px; row-gap: 4px; }
+.news-story-links small { flex: 1 1 auto; overflow-wrap: anywhere; }
+.news-story-links a { white-space: nowrap; }
 .card-floating header button { background: var(--surface); border-radius: 6px; min-height: 23px; }
 .card-floating-body .float-line { display: flex; align-items: center; gap: 8px; min-height: 32px; }
 .card-floating-body .float-line.done { text-decoration: none; }
@@ -1211,3 +1214,29 @@ body.caption-overlay-body { background: transparent; overflow: hidden; }
 .note-viewer-toolbar button:hover { background: #ffffff30; }
 .note-viewer-canvas { min-height: 0; min-width: 0; display: grid; place-items: center; padding: 4px 16px 16px; }
 .note-viewer-canvas img { display: block; width: 100%; height: 100%; min-width: 0; min-height: 0; object-fit: contain; user-select: none; }
+
+.news-platforms { flex-wrap: wrap; }
+.news-platforms .pill[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); background: var(--tint); }
+.news-back-action { color: var(--text); }
+
+.news-measures {
+  flex: none;
+  padding: 10px;
+  border-radius: 10px;
+  color: #fff;
+  background: linear-gradient(135deg, #4c2c9a 0%, #5f34ba 100%);
+  font-size: var(--font-sm);
+  line-height: 1.5;
+}
+.news-measures--old { background: #605a70; }
+.news-measures-caption { color: #eee4ff; }
+.news-measures-grid { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 3px 7px; margin: 7px 0 8px; align-items: baseline; }
+.news-measures-row { display: contents; }
+.news-measures-grid dd { margin: 0; }
+.news-measures-value { font-size: 1.55em; line-height: 1.35; font-weight: 750; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.news-measures-comparison { text-align: right; color: #f0e8ff; }
+.news-measures-footer { border-top: 1px solid #ffffff36; padding-top: 6px; }
+.news-measures-footer p { margin: 0 0 4px; }
+.news-measures-sources, .news-measures-sources a { color: #e8dbff; }
+.news-measures-sources a { text-decoration: none; text-underline-offset: 2px; }
+.news-measures-sources a:hover, .news-measures-sources a:focus-visible { text-decoration: underline; }

@@ -1,0 +1,20 @@
+.mobile-library { --mobile-ink:#24243b; --mobile-accent:#513bac; --mobile-paper:#faf9fd; color:var(--mobile-ink); background:var(--mobile-paper); min-height:100dvh; padding:22px max(18px, env(safe-area-inset-right)) max(32px,env(safe-area-inset-bottom)) max(18px,env(safe-area-inset-left)); max-width:640px; margin:auto; font-size:16px; }
+body.mobile-library-view, body.mobile-library-view #root { min-height:100dvh; height:auto; overflow:auto; background:#eeebf7; }
+.mobile-masthead { font-size:25px; font-weight:750; color:var(--mobile-accent); }
+.mobile-top,.mobile-list-heading,.mobile-card > div { display:flex; align-items:center; justify-content:space-between; gap:12px; padding-block:8px; }
+.mobile-top span,.mobile-empty,.mobile-editor-hint { color:#625d77; }
+.mobile-library h1 { font-size:28px; margin:12px 0; }
+.mobile-library button { min-height:44px; cursor:pointer; padding:7px 12px; background:white; color:inherit; border:1px solid #ded9eb; border-radius:10px; }
+.mobile-library button.mobile-primary { background:var(--mobile-accent); border-color:var(--mobile-accent); color:#fff; font-weight:680; }
+.mobile-library input { font:inherit; min-height:44px; padding:8px 10px; color:inherit; background:#fff; border:1px solid #ded9eb; border-radius:9px; width:100%; }
+.mobile-library label { font-weight:650; }
+.mobile-login form,.mobile-edit { display:grid; gap:12px; margin-block:20px; }
+.mobile-tabs { display:flex; flex-wrap:wrap; gap:8px; margin:16px 0 8px; }
+.mobile-tabs [aria-pressed="true"] { background:#eee8fd; border-color:#a694dd; color:#42318a; }
+.mobile-card { margin-block:8px; }
+.mobile-card > button,.mobile-card > div { width:100%; text-align:left; padding:12px; background:#fff; }
+.mobile-card > button { display:grid; gap:5px; }
+.mobile-card span { color:#625d77; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.mobile-readonly { white-space:pre-wrap; background:white; border-radius:10px; padding:12px; overflow-wrap:anywhere; }
+.mobile-edit .docarea { min-height:180px; }
+.mobile-library [role="alert"],.mobile-library .mobile-trash { color:#97343a; }

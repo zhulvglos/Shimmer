@@ -1,0 +1,8 @@
+{
+  "name": "shimmer-mobile-library",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "@cloudbase/node-sdk": "4.2.3"
+  }
+}

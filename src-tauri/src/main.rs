@@ -14,6 +14,14 @@ mod note_clipboard;
 mod nutstore;
 mod image_viewer;
 
+#[cfg(windows)]
+fn credential_service() -> &'static str {
+    match option_env!("VITE_SHIMMER_WINDOWS_SYNC_TEST") {
+        Some("1") => "com.shimmer.sync-test",
+        _ => "com.shimmer.app",
+    }
+}
+
 #[tauri::command]
 fn exit_shimmer(window: tauri::WebviewWindow, app: tauri::AppHandle) -> Result<(), String> {
     folder_data::check_main(&window)?;

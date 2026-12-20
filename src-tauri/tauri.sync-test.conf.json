@@ -1,0 +1,30 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "identifier": "com.shimmer.sync-test",
+  "productName": "闪念同步测试版",
+  "mainBinaryName": "shimmer-sync-test",
+  "app": {
+    "windows": [
+      {
+        "decorations": false,
+        "height": 720,
+        "minHeight": 480,
+        "minWidth": 546,
+        "resizable": true,
+        "title": "闪念同步测试版",
+        "transparent": true,
+        "width": 547
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' data: asset: https://asset.localhost; media-src 'self' blob:; connect-src 'self' ipc: http://ipc.localhost https://ipc.localhost wss://asr.cloud.tencent.com https://shimmer-sync-test-d9dcpb8d04aab9.api.tcloudbasegateway.com"
+    }
+  },
+  "bundle": {
+    "windows": {
+      "wix": {
+        "upgradeCode": "0c7af75f-efa3-4fe5-99c0-dd05975ff7ff"
+      }
+    }
+  }
+}

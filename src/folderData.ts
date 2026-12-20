@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import type { LocalCard } from "./cardStore";
+import type { LibraryBinding } from "./mobileLibrary";
 import type { CloudSync } from "./nutstoreSync";
 import { imageData } from "./InlineImage";
 
@@ -14,6 +15,7 @@ export type FolderData = {
   view: AccountView;
   cards: LocalCard[];
   cloudSync?: CloudSync;
+  mobileLibrary?: LibraryBinding;
   deletedCardIds?: string[];
   cardDeletions?: Record<string, number>;
 };
@@ -64,7 +66,11 @@ function readData(value: unknown): FolderData {
   const cardDeletions = isObject(value.cardDeletions) && Object.values(value.cardDeletions)
     .every((time) => typeof time === "number" && Number.isSafeInteger(time) && time > 0)
     ? value.cardDeletions as Record<string, number> : undefined;
-  return { version: 1, cloudSync, deletedCardIds, cardDeletions, accountId: typeof value.accountId === "string" ? value.accountId : undefined, profile: profile as AccountProfile, view: view as AccountView, cards };
+  const mobile = value.mobileLibrary;
+  const mobileLibrary = isObject(mobile) && typeof mobile.id === "string" && isObject(mobile.base) &&
+    Object.values(mobile.base).every((hash) => hash === null || (typeof hash === "string" && /^[a-f0-9]{64}$/.test(hash)))
+    ? mobile as LibraryBinding : undefined;
+  return { version: 1, cloudSync, mobileLibrary, deletedCardIds, cardDeletions, accountId: typeof value.accountId === "string" ? value.accountId : undefined, profile: profile as AccountProfile, view: view as AccountView, cards };
 }
 
 export async function openFolderData(folder: string) {

@@ -41,7 +41,7 @@ fn status_error(status: StatusCode) -> String {
 #[cfg(windows)]
 fn credential(scope: &str) -> Result<keyring::Entry> {
     let id = uuid::Uuid::parse_str(scope).map_err(|_| "闪念账号 ID 无效")?;
-    keyring::Entry::new("com.shimmer.app", &format!("nutstore:{id}"))
+    keyring::Entry::new(crate::credential_service(), &format!("nutstore:{id}"))
         .map_err(|_| "无法访问 Windows 凭据管理器".into())
 }
 

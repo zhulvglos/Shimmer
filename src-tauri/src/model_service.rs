@@ -38,7 +38,7 @@ fn credential(engine: &str, scope: Option<&str>) -> Result<keyring::Entry> {
         Some(scope) => format!("{engine}:{}", uuid::Uuid::parse_str(scope).map_err(|_| "闪念账号 ID 无效")?),
         None => engine.to_owned(),
     };
-    keyring::Entry::new("com.shimmer.app", &name).map_err(|_| "无法访问 Windows 凭据管理器".into())
+    keyring::Entry::new(crate::credential_service(), &name).map_err(|_| "无法访问 Windows 凭据管理器".into())
 }
 
 #[tauri::command]

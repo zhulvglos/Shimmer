@@ -3,13 +3,13 @@ import { type Editor, EditorContent, useEditor, useEditorState } from "@tiptap/r
 import { NoteImage, pasteNoteImages } from "./NoteImage";
 import StarterKit from "@tiptap/starter-kit";
 
-export default function NoteBody({ initial, update }: { initial: string; update: (html: string) => void }) {
+export default function NoteBody({ initial, update, allowImages = true }: { initial: string; update: (html: string) => void; allowImages?: boolean }) {
   const latest = useRef(update);
   latest.current = update;
   const editor: Editor | null = useEditor({
-    extensions: [StarterKit.configure({ link: false, codeBlock: false }), NoteImage],
+    extensions: [StarterKit.configure({ link: false, codeBlock: false }), ...(allowImages ? [NoteImage] : [])],
     content: initial,
-    editorProps: { handlePaste: (_view, event): boolean => editor ? pasteNoteImages(event, editor) : false, attributes: { class: "docarea", "aria-label": "笔记正文", "data-placeholder": "在这里开始写…" } },
+    editorProps: { handlePaste: (_view, event): boolean => allowImages && editor ? pasteNoteImages(event, editor) : false, attributes: { class: "docarea", "aria-label": "笔记正文", "data-placeholder": "在这里开始写…" } },
     onUpdate: ({ editor }) => latest.current(editor.isEmpty ? "" : editor.getHTML()),
   }, []);
   useEffect(() => {

@@ -5,10 +5,12 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { TrayIcon } from "@tauri-apps/api/tray";
 import { Menu } from "@tauri-apps/api/menu";
 import { Image as TauriImage } from "@tauri-apps/api/image";
-import { documentDir, resolveResource } from "@tauri-apps/api/path";
+import { appDataDir, documentDir, resolveResource } from "@tauri-apps/api/path";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { confirm, open, save } from "@tauri-apps/plugin-dialog";
 import { FIG_ICONS } from "./icons";
+import { DesktopMobileSync, useDesktopMobileSync } from "./DesktopMobileSync";
+import { mobileEnabled, windowsSyncTest } from "./mobileLibrary";
 import { SettingsPage } from "./SettingsPage";
 import { CardsPane, exportCards, hasUnsavedNotes, noteText, unsavedNotes } from "./LocalCards";
 import { InterestNews, SocialNews } from "./NewsFeeds";
@@ -943,8 +945,8 @@ function BootFlow({
   useEffect(() => {
     if (!isTauri()) return;
     let live = true;
-    void documentDir().then((path) => {
-      if (live) setFolderPath((current) => current || `${normalizePath(path)}\\闪念数据`);
+    void (windowsSyncTest ? appDataDir() : documentDir()).then((path) => {
+      if (live) setFolderPath((current) => current || (windowsSyncTest ? normalizePath(path) : `${normalizePath(path)}\\闪念数据`));
     }).catch(() => {});
     return () => { live = false; };
   }, []);
@@ -1051,12 +1053,12 @@ function BootFlow({
           selected
           onClick={() => onNavigate({ page: "newFolder", from: "local" })}
         />
-        <BootOption
+        {!windowsSyncTest && <BootOption
           icon="folderOpen"
           title="打开已有的数据文件夹"
           sub="选中存有闪念数据的文件夹"
           onClick={() => void chooseDirectory("open")}
-        />
+        />}
         <input
           ref={directoryInput}
           type="file"
@@ -1099,11 +1101,12 @@ function BootFlow({
             className="boot-input"
             type="text"
             value={folderPath}
+            readOnly={windowsSyncTest}
             onChange={(e) => setFolderPath(e.target.value)}
           />
-          <button type="button" className="boot-path-picker" aria-label="选择文件夹" title="选择文件夹" onClick={() => void chooseDirectory("new")}>
+          {!windowsSyncTest && <button type="button" className="boot-path-picker" aria-label="选择文件夹" title="选择文件夹" onClick={() => void chooseDirectory("new")}>
             <FeatherIcon kind="folder" />
-          </button>
+          </button>}
         </div>
         <div className="boot-preview">
           <div className="boot-preview-title">实际文件夹</div>
@@ -2418,6 +2421,9 @@ export default function App() {
   };
   const { floats, toggleFloat, closeFloat, raiseFloats, unsavedFloats, focusFloat } = useCardWindows(cardsKey, cards, boot === null, jumpToCard, (id) => toggleCardPin(id), saveFloat, showToast);
 
+  const mobileSync = useDesktopMobileSync(cardsKey, mobileEnabled && boot === null ? voiceScope : undefined, () =>
+    !syncLock.current && !unsavedNotes(cardsKey).length && !unsavedFloats().length);
+
   const saveCard = (card: LocalCard) => {
     try {
       changeCard(cardsKey, card.id, (saved) => ({ ...card, pinned: card.deletedAt ? false : saved?.pinned }));
@@ -2495,6 +2501,7 @@ export default function App() {
     const space = syncSpace.trim().toLowerCase();
     const data = getFolderData(cardsKey);
     if (!voiceScope || !data) throw new Error("请先打开本地闪念账户");
+    if (mobileEnabled && data.mobileLibrary) throw new Error("该测试账户已开启手机同步，请用其他账户测试坚果云");
     if (!account || !loginSecret.trim()) throw new Error("请填写坚果云邮箱和应用密码");
     if (!/^[a-z0-9-]{1,48}$/.test(space)) throw new Error("同步空间仅支持小写英文字母、数字和连字符");
     const previous = data.cloudSync;
@@ -2841,6 +2848,7 @@ export default function App() {
           <main className={settingsOpen ? "content-stage settings-stage" : "content-stage"}>
             {settingsOpen ? (
               <SettingsPage
+                mobileSync={mobileEnabled && voiceScope && <DesktopMobileSync account={accountName} state={mobileSync} />}
                 phoneSyncEnabled={phoneSyncEnabled}
                 onPhoneSyncEnabled={(enabled) => {
                   phoneSyncEnabledRef.current = enabled;
@@ -2902,6 +2910,10 @@ export default function App() {
                   <CardsPane scope={cardsKey} kind={visibleTab} sub={sub} cards={cards} failed={cardsFailed} selected={selectedCard} aiEngine={summary}
                     select={setSelectedCard} close={() => { setSelectedCard(null); if (sub === "new") onSub("new"); }}
                     save={saveCard} togglePin={toggleCardPin} toggleFloat={toggleFloat} floats={floats} clearTrash={(ids) => {
+                      if (mobileEnabled && getFolderData(cardsKey)?.mobileLibrary) {
+                        showToast("手机同步测试期间，可在回收站恢复记录");
+                        return false;
+                      }
                       try { removeTrashedCards(cardsKey, visibleTab, ids); return true; }
                       catch { showToast("清空回收站失败"); return false; }
                     }} /> : null}

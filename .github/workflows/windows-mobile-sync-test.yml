@@ -1,0 +1,72 @@
+name: Windows mobile sync test
+
+on:
+  push:
+    branches: [codex/shimmer-mobile-sync-test]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      VITE_SHIMMER_WINDOWS_SYNC_TEST: "1"
+      VITE_SHIMMER_CLOUDBASE_ENV: shimmer-sync-test-d9dcpb8d04aab9
+      VITE_SHIMMER_MOBILE_SITE: https://shimmer-sync-test-d9dcpb8d04aab9-1412427152.tcloudbaseapp.com/
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm ci
+      - run: python scripts/generate-icons.py
+      - name: Build the sync test installer
+        run: npm run tauri -- build --config src-tauri/tauri.sync-test.conf.json --bundles msi --ci
+      - name: Verify side-by-side installation and startup
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Install-Msi($Msi) {
+            if (!$Msi) { throw 'Installer is missing.' }
+            $result = Start-Process msiexec.exe -ArgumentList "/i `"$($Msi.FullName)`" /quiet /norestart" -Wait -PassThru
+            if ($result.ExitCode -notin @(0, 3010)) { throw "Installer failed with exit code $($result.ExitCode)." }
+          }
+
+          $stableDirectory = Join-Path $env:RUNNER_TEMP 'shimmer-stable'
+          gh run download 50443954001 --name shimmer-windows-msi --dir $stableDirectory
+          if ($LASTEXITCODE -ne 0) { throw 'Could not download the stable installer.' }
+          Install-Msi (Get-ChildItem $stableDirectory -Filter *.msi -Recurse -File | Select-Object -First 1)
+          $stablePath = Join-Path $env:ProgramFiles '闪念\shimmer.exe'
+          $stableHash = (Get-FileHash -LiteralPath $stablePath).Hash
+
+          Install-Msi (Get-ChildItem src-tauri/target/release/bundle/msi -Filter *.msi -File | Select-Object -First 1)
+          $testPath = Join-Path $env:ProgramFiles '闪念同步测试版\shimmer-sync-test.exe'
+          if ((Get-FileHash -LiteralPath $stablePath).Hash -ne $stableHash) { throw 'Stable installation changed.' }
+          $process = Start-Process -FilePath $testPath -PassThru
+          try {
+            $deadline = (Get-Date).AddSeconds(30)
+            do {
+              Start-Sleep -Milliseconds 500
+              $process.Refresh()
+              if ($process.HasExited) { throw "Test application exited with code $($process.ExitCode)." }
+              if ($process.MainWindowHandle -ne [IntPtr]::Zero -and $process.MainWindowTitle -eq '闪念同步测试版') {
+                Write-Host 'Both applications are installed. The sync test window opened with its own title.'
+                return
+              }
+            } while ((Get-Date) -lt $deadline)
+            throw 'The sync test application did not open its window.'
+          } finally {
+            if (!$process.HasExited) { Stop-Process -Id $process.Id -Force }
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shimmer-windows-sync-test-msi
+          path: src-tauri/target/release/bundle/msi/*.msi
+          if-no-files-found: error

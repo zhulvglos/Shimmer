@@ -106,6 +106,7 @@ const REVIEW_OPTIONS = [
 ];
 
 export function SettingsPage({
+  mobileSync,
   phoneSyncEnabled,
   onPhoneSyncEnabled,
   theme,
@@ -138,6 +139,7 @@ export function SettingsPage({
   onBackup,
   onRestore,
 }: {
+  mobileSync?: React.ReactNode;
   phoneSyncEnabled: boolean;
   onPhoneSyncEnabled: (enabled: boolean) => void;
   theme: string;
@@ -417,6 +419,7 @@ export function SettingsPage({
         </div>
 
         <div className="set-group-title set-group-title--files">文件</div>
+        {mobileSync}
 
         <div className="set-row-wrap">
           <div className="set-row">

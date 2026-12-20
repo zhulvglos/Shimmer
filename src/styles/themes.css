@@ -1240,3 +1240,6 @@ body.caption-overlay-body { background: transparent; overflow: hidden; }
 .news-measures-sources, .news-measures-sources a { color: #e8dbff; }
 .news-measures-sources a { text-decoration: none; text-underline-offset: 2px; }
 .news-measures-sources a:hover, .news-measures-sources a:focus-visible { text-decoration: underline; }
+
+.mobile-sync-settings form, .mobile-sync-settings { display: grid; gap: 8px; justify-items: start; }
+.mobile-sync-settings a { color: var(--accent); }

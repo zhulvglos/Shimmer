@@ -1,7 +1,7 @@
-import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from "react";
+import { lazy, Suspense, useRef, useState, type FormEvent } from "react";
 import { cardTitle, type CardKind, type LocalCard } from "./cardStore";
 import { CardLines, noteText } from "./LocalCards";
-import { cloudMobile, hasImagePlaceholders, openMobileLibrary, restoreMobileAccess, signInMobile, signOutMobile, syncMobileLibrary, type LibraryBinding } from "./mobileLibrary";
+import { cloudMobile, hasImagePlaceholders, openMobileLibrary, signInMobile, signOutMobile, syncMobileLibrary, type LibraryBinding } from "./mobileLibrary";
 import { syncCards, type Entries } from "./nutstoreSync";
 import { useMobileLibrarySync } from "./useMobileLibrarySync";
 import "./styles/mobile-library.css";
@@ -18,7 +18,7 @@ function restore<T>(key: string, fallback: T): T {
 }
 
 export default function MobileLibraryPage() {
-  const [session, setSession] = useState(() => cloudMobile ? null : restore<Session | null>(sessionKey, null));
+  const [session, setSession] = useState(() => restore<Session | null>(sessionKey, null));
   const [library, setLibrary] = useState(() => session ? restore(`shimmer.mobile-library:${session.id}`, empty()) : empty());
   const current = useRef(library);
   const [code, setCode] = useState("");
@@ -36,7 +36,7 @@ export default function MobileLibraryPage() {
     setLibrary(value);
   };
 
-  const { status, refresh } = useMobileLibrarySync(session?.id, async () => {
+  const { status, sync, busy: syncing } = useMobileLibrarySync(session?.id, async () => {
     if (!session || pending.current) return false;
     await syncMobileLibrary(session.code, session.id, () => {
       if (pending.current) throw new Error("正在编辑");
@@ -45,25 +45,6 @@ export default function MobileLibraryPage() {
     }, async ({ entries }, binding) => store(session.id, { cards: syncCards(entries, []), base: binding.base }));
     return true;
   });
-
-  const loadSession = (value: string, id: string) => {
-    const saved = restore(`shimmer.mobile-library:${id}`, empty());
-    store(id, saved);
-    const next = { code: value, id };
-    if (!cloudMobile) localStorage.setItem(sessionKey, JSON.stringify(next));
-    setSession(next);
-  };
-
-  useEffect(() => {
-    if (!cloudMobile) return;
-    let active = true;
-    void restoreMobileAccess().then(async (authenticated) => {
-      if (!authenticated) return;
-      const remote = await openMobileLibrary("cloudbase");
-      if (active) loadSession("cloudbase", remote.id);
-    }).catch(() => {});
-    return () => { active = false; };
-  }, []);
 
   const connect = async (event: FormEvent) => {
     event.preventDefault();
@@ -74,7 +55,14 @@ export default function MobileLibraryPage() {
       const value = await signInMobile(code, password);
       signedIn = true;
       const remote = await openMobileLibrary(value);
-      loadSession(value, remote.id);
+      const cached = restore(`shimmer.mobile-library:${remote.id}`, empty());
+      await syncMobileLibrary(value, remote.id, () => ({
+        entries: Object.fromEntries(cached.cards.map((card) => [card.id, card])),
+        base: cached.base,
+      }), async ({ entries }, binding) => store(remote.id, { cards: syncCards(entries, []), base: binding.base }), remote);
+      const next = { code: value, id: remote.id };
+      localStorage.setItem(sessionKey, JSON.stringify(next));
+      setSession(next);
       setCode("");
       setPassword("");
     } catch {
@@ -88,7 +76,6 @@ export default function MobileLibraryPage() {
     pending.current = !!card;
     setError("");
     setDraft(card);
-    if (!card) refresh();
   };
   const create = () => {
     const now = Date.now();
@@ -117,7 +104,7 @@ export default function MobileLibraryPage() {
           onChange={(event) => setPassword(event.target.value)} />
       </>}
       {error && <p role="alert">{error}</p>}
-      <button className="mobile-primary" disabled={connecting}>{connecting ? "正在连接…" : "打开我的笔记"}</button>
+      <button className="mobile-primary" disabled={connecting}>{connecting ? "正在连接…" : "登录并同步"}</button>
     </form>
   </main>;
 
@@ -137,7 +124,10 @@ export default function MobileLibraryPage() {
     <header className="mobile-top">
       <div className="mobile-masthead">闪念</div>
       {draft ? <button type="button" onClick={() => edit(null)}>返回</button> :
-        <div><span role="status">{status || "正在同步…"}</span>{" "}<button type="button" onClick={() => void logOut()}>退出</button></div>}
+        <div><span role="status">{status}</span>{" "}
+          <button type="button" className="mobile-primary" disabled={syncing} onClick={() => void sync()}>同步</button>{" "}
+          <button type="button" disabled={syncing} onClick={() => void logOut()}>退出</button>
+        </div>}
     </header>
     {draft ? <section className="mobile-edit">
       <h1>{draft.kind === "notes" ? "编辑笔记" : "编辑便签"}</h1>
@@ -163,14 +153,14 @@ export default function MobileLibraryPage() {
       <section className="mobile-list">
         <div className="mobile-list-heading">
           <h1>{trash ? "回收站" : kind === "notes" ? "笔记" : "便签"}</h1>
-          {!trash && <button type="button" className="mobile-primary" onClick={create}>新建</button>}
+          {!trash && <button type="button" className="mobile-primary" disabled={syncing} onClick={create}>新建</button>}
         </div>
         {error && <p role="alert">{error}</p>}
         {!cards.length && <p className="mobile-empty">{trash ? "回收站是空的" : `还没有${kind === "notes" ? "笔记" : "便签"}`}</p>}
         {cards.map((card) => <article key={card.id} className="mobile-card">
           {trash ? <div><strong>{cardTitle(card)}</strong>
-            <button type="button" onClick={() => save({ ...card, deletedAt: undefined })}>恢复</button></div> :
-            <button type="button" onClick={() => edit(card)}><strong>{cardTitle(card)}</strong>
+            <button type="button" disabled={syncing} onClick={() => save({ ...card, deletedAt: undefined })}>恢复</button></div> :
+            <button type="button" disabled={syncing} onClick={() => edit(card)}><strong>{cardTitle(card)}</strong>
               <span>{card.kind === "memos" ? card.lines.map((line) => line.text).join(" ") : noteText(card.body)}</span>
             </button>}
         </article>)}

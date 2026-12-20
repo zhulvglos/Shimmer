@@ -18,12 +18,6 @@ export async function signInMobile(identity: string, password: string) {
   return "cloudbase";
 }
 
-export async function restoreMobileAccess() {
-  if (!cloudMobile) return false;
-  const { hasCloudMobileSession } = await import("./cloudMobileLibrary");
-  return hasCloudMobileSession();
-}
-
 export async function signOutMobile() {
   if (cloudMobile) await (await import("./cloudMobileLibrary")).signOutCloudMobile();
 }
@@ -125,13 +119,16 @@ export async function reconcileMobileLibrary(local: LibraryState, remote: Entrie
 
 export async function syncMobileLibrary(
   code: string,
-  libraryId: string,
+  libraryId: string | undefined,
   readLocal: () => LibraryState,
   commit: (result: Awaited<ReturnType<typeof reconcileMobileLibrary>>, binding: LibraryBinding) => Promise<void>,
+  initialRemote?: LibrarySnapshot,
 ) {
+  let expectedId = libraryId;
   for (let attempt = 0; attempt < 3; attempt++) {
-    const remote = await requestLibrary(code);
-    if (remote.id !== libraryId) throw new Error("云端笔记库已变更，请重新确认连接");
+    const remote = attempt === 0 && initialRemote ? initialRemote : await requestLibrary(code);
+    expectedId ??= remote.id;
+    if (remote.id !== expectedId) throw new Error("云端笔记库已变更，请重新确认连接");
     const start = readLocal();
     const merged = await reconcileMobileLibrary(start, remote.entries);
     const startBase = await fingerprints(start.entries);
@@ -143,7 +140,7 @@ export async function syncMobileLibrary(
       if (error instanceof StaleRevision) continue;
       throw error;
     }
-    if (saved.id !== libraryId) throw new Error("云端笔记库已变更，请重新确认连接");
+    if (saved.id !== expectedId) throw new Error("云端笔记库已变更，请重新确认连接");
     const base = await fingerprints(saved.entries);
     // Applying an in-flight response must also preserve any newly saved local edits.
     let latest: LibraryState;
@@ -156,5 +153,5 @@ export async function syncMobileLibrary(
     await commit(result, { id: saved.id, base });
     return;
   }
-  throw new Error("两端正在保存，稍后会重试");
+  throw new Error("两端正在保存，请稍后再点同步");
 }

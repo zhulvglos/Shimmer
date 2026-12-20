@@ -188,10 +188,6 @@ export async function signInCloudMobile(email: string, password: string) {
   if (error || !data?.session) throw new Error("闪念账号登录失败，请核对账号和密码");
 }
 
-export async function hasCloudMobileSession() {
-  return !!await auth.getLoginState();
-}
-
 export async function signOutCloudMobile() {
   await auth.signOut();
 }

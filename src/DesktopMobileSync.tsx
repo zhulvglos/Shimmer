@@ -1,6 +1,6 @@
 import { useRef, useState, type FormEvent } from "react";
 import { flushFolderData, getFolderData, updateFolderData } from "./folderData";
-import { mobileEntries, cloudMobile, mobilePage, mobileEnabled, openMobileLibrary, signInMobile, signOutMobile, restoreLocalImages, syncMobileLibrary } from "./mobileLibrary";
+import { mobileEntries, cloudMobile, mobilePage, mobileEnabled, signInMobile, signOutMobile, restoreLocalImages, syncMobileLibrary } from "./mobileLibrary";
 import { syncCards } from "./nutstoreSync";
 import { useMobileLibrarySync } from "./useMobileLibrarySync";
 
@@ -11,19 +11,19 @@ export function useDesktopMobileSync(key: string, scope: string | undefined, can
   const code = scope ? (connection?.scope === scope ? connection.code : localStorage.getItem(storageKey) ?? "") : "";
   const activeScope = useRef(scope);
   activeScope.current = scope;
-  const { status, refresh } = useMobileLibrarySync(mobileEnabled && scope && code && binding ? scope : undefined, async () => {
-    if (!canSync() || !binding) return false;
+  const { status, sync, busy: syncing } = useMobileLibrarySync(mobileEnabled && scope && code ? scope : undefined, async () => {
+    if (!canSync() || getFolderData(key)?.cloudSync) return false;
     const read = () => {
       const data = getFolderData(key);
-      if (activeScope.current !== scope || !data || data.mobileLibrary?.id !== binding.id || !canSync()) {
+      if (activeScope.current !== scope || !data || data.cloudSync || data.mobileLibrary?.id !== binding?.id || !canSync()) {
         throw new Error("当前账户或编辑状态已变更");
       }
       return data;
     };
     await flushFolderData(key);
-    await syncMobileLibrary(code, binding.id, () => {
+    await syncMobileLibrary(code, binding?.id, () => {
       const data = read();
-      return { entries: mobileEntries(data.cards, data.deletedCardIds, data.cardDeletions), base: data.mobileLibrary!.base };
+      return { entries: mobileEntries(data.cards, data.deletedCardIds, data.cardDeletions), base: data.mobileLibrary?.base ?? {} };
     }, async ({ entries, sources }, nextBinding) => {
       const data = read();
       const cards = restoreLocalImages(syncCards(entries, data.cards), data.cards, sources);
@@ -39,16 +39,9 @@ export function useDesktopMobileSync(key: string, scope: string | undefined, can
   const connect = async (nextCode: string) => {
     const data = getFolderData(key);
     if (!scope || !data || data.cloudSync) throw new Error("请选择一个未绑定坚果云的测试账户");
-    await flushFolderData(key);
-    const remote = await openMobileLibrary(nextCode);
-    const latest = getFolderData(key);
-    if (activeScope.current !== scope || !latest || latest.cloudSync) throw new Error("本地账户已切换，请重新开启");
-    if (latest.mobileLibrary && latest.mobileLibrary.id !== remote.id) throw new Error("当前文件夹已绑定另一个笔记库");
+    if (activeScope.current !== scope) throw new Error("本地账户已切换，请重新开启");
     localStorage.setItem(storageKey, nextCode);
-    updateFolderData(key, { mobileLibrary: latest.mobileLibrary ?? { id: remote.id, base: {} } });
-    await flushFolderData(key);
     setConnection({ scope, code: nextCode });
-    refresh();
   };
 
   const disconnect = async () => {
@@ -64,7 +57,7 @@ export function useDesktopMobileSync(key: string, scope: string | undefined, can
     }
   };
 
-  return { status, connect, disconnect, connected: !!(binding && code), blocked: !!getFolderData(key)?.cloudSync };
+  return { status, sync, syncing, connect, disconnect, connected: !!code, blocked: !!getFolderData(key)?.cloudSync };
 }
 
 export function DesktopMobileSync({ account, state }: { account: string; state: ReturnType<typeof useDesktopMobileSync> }) {
@@ -108,19 +101,22 @@ export function DesktopMobileSync({ account, state }: { account: string; state: 
     <button type="button" className="set-row" aria-expanded={open} onClick={toggle}>
       <span className="set-texts">
         <span className="set-title">{state.connected ? "手机同步已开启" : "开启手机同步"}</span>
-        <span className="set-sub">{state.connected ? state.status || "正在同步…" : "在手机上查看和编辑便签笔记"}</span>
+        <span className="set-sub">{state.connected ? state.status : "在手机上查看和编辑便签笔记"}</span>
       </span>
     </button>
     {open && <div className="set-detail mobile-sync-settings">
       {state.connected ? <>
         {qr && <img src={qr} width={150} height={150} alt="打开手机网页版的二维码" />}
         <a href={mobilePage()} target="_blank" rel="noreferrer">打开手机网页版</a>
-        <button type="button" className="btn-ghost" disabled={busy} onClick={() => void disconnect()}>
+        <button type="button" className="btn-primary" disabled={busy || state.syncing || state.blocked} onClick={() => void state.sync()}>
+          {state.syncing ? "正在同步…" : "同步"}
+        </button>
+        <button type="button" className="btn-ghost" disabled={busy || state.syncing} onClick={() => void disconnect()}>
           {busy ? "正在退出…" : "退出同步账号"}
         </button>
         {error && <p className="recording-error" role="alert">{error}</p>}
       </> : state.blocked ? <p>测试请使用未绑定坚果云的账户。</p> : <form onSubmit={connect}>
-        <p>同步当前账户「{account}」的测试便签和笔记。</p>
+        <p>同步当前账户「{account}」的测试便签和笔记。保存只写入本机，点「同步」后才交换数据。</p>
         <label htmlFor="mobile-desktop-code">{cloudMobile ? "闪念账号邮箱" : "测试访问码"}</label>
         <input id="mobile-desktop-code" className="boot-input" autoComplete={cloudMobile ? "username" : "off"} type={cloudMobile ? "email" : "password"} required
           value={code} onChange={(event) => setCode(event.target.value)} />
@@ -129,7 +125,7 @@ export function DesktopMobileSync({ account, state }: { account: string; state: 
           <input id="mobile-desktop-password" className="boot-input" autoComplete="current-password" type="password" required
             value={password} onChange={(event) => setPassword(event.target.value)} />
         </>}
-        <button className="btn-primary" disabled={busy}>{busy ? "正在开启…" : "开启"}</button>
+        <button className="btn-primary" disabled={busy}>{busy ? "正在连接…" : "连接同步账号"}</button>
         {error && <p className="recording-error" role="alert">{error}</p>}
       </form>}
     </div>}

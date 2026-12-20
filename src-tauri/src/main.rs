@@ -12,6 +12,7 @@ mod tencent_asr;
 mod model_download;
 mod note_clipboard;
 mod nutstore;
+mod cloudbase;
 mod image_viewer;
 
 #[cfg(windows)]
@@ -63,6 +64,7 @@ fn main() {
             note_clipboard::copy_note_image,
             recordings::read_recording_sync_state,
             recordings::apply_recording_sync,
+            cloudbase::cloudbase_native_request,
             nutstore::upload_nutstore_audio,
             nutstore::download_nutstore_audio,
             nutstore::remove_nutstore_audio,

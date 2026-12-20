@@ -1,6 +1,6 @@
 import { useRef, useState, type FormEvent } from "react";
 import { flushFolderData, getFolderData, updateFolderData } from "./folderData";
-import { mobileEntries, cloudMobile, mobilePage, mobileEnabled, openMobileLibrary, signInMobile, restoreLocalImages, syncMobileLibrary } from "./mobileLibrary";
+import { mobileEntries, cloudMobile, mobilePage, mobileEnabled, openMobileLibrary, signInMobile, signOutMobile, restoreLocalImages, syncMobileLibrary } from "./mobileLibrary";
 import { syncCards } from "./nutstoreSync";
 import { useMobileLibrarySync } from "./useMobileLibrarySync";
 
@@ -51,7 +51,20 @@ export function useDesktopMobileSync(key: string, scope: string | undefined, can
     refresh();
   };
 
-  return { status, connect, connected: !!(binding && code), blocked: !!getFolderData(key)?.cloudSync };
+  const disconnect = async () => {
+    try {
+      await signOutMobile();
+    } finally {
+      // Always drop the local connection marker, even if the server-side
+      // revoke fails (e.g. an already-expired session), so the user can
+      // sign in again instead of being stuck on a dead session. The folder
+      // binding is kept, so signing back into the same account resumes.
+      if (scope) localStorage.removeItem(storageKey);
+      if (scope) setConnection({ scope, code: "" });
+    }
+  };
+
+  return { status, connect, disconnect, connected: !!(binding && code), blocked: !!getFolderData(key)?.cloudSync };
 }
 
 export function DesktopMobileSync({ account, state }: { account: string; state: ReturnType<typeof useDesktopMobileSync> }) {
@@ -75,6 +88,16 @@ export function DesktopMobileSync({ account, state }: { account: string; state: 
     } finally { setBusy(false); }
   };
 
+  const disconnect = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      await state.disconnect();
+    } catch {
+      setError("退出时连接同步服务失败，已在本机断开，可重新登录");
+    } finally { setBusy(false); }
+  };
+
   const toggle = () => {
     setOpen(!open);
     if (!qr) void import("qrcode").then(({ toDataURL }) => toDataURL(mobilePage(), { width: 150, margin: 1 }))
@@ -92,6 +115,10 @@ export function DesktopMobileSync({ account, state }: { account: string; state: 
       {state.connected ? <>
         {qr && <img src={qr} width={150} height={150} alt="打开手机网页版的二维码" />}
         <a href={mobilePage()} target="_blank" rel="noreferrer">打开手机网页版</a>
+        <button type="button" className="btn-ghost" disabled={busy} onClick={() => void disconnect()}>
+          {busy ? "正在退出…" : "退出同步账号"}
+        </button>
+        {error && <p className="recording-error" role="alert">{error}</p>}
       </> : state.blocked ? <p>测试请使用未绑定坚果云的账户。</p> : <form onSubmit={connect}>
         <p>同步当前账户「{account}」的测试便签和笔记。</p>
         <label htmlFor="mobile-desktop-code">{cloudMobile ? "闪念账号邮箱" : "测试访问码"}</label>

@@ -6,10 +6,16 @@ type LibrarySnapshot = { id: string; revision: number; entries: Entries<LocalCar
 type LibraryState = { entries: Entries<LocalCard>; base: LibraryBinding["base"] };
 
 export const mobileSandbox = import.meta.env.DEV && import.meta.env.VITE_SHIMMER_MOBILE_SANDBOX === "1";
-export const cloudMobile = Boolean(import.meta.env.VITE_SHIMMER_CLOUDBASE_ENV?.trim());
+// The CloudBase environment id and mobile site are public client
+// configuration (not credentials); baking them in lets the formal Windows
+// build enable mobile sync without build-time variables. Env vars still
+// override for other environments.
+export const cloudBaseEnv = import.meta.env.VITE_SHIMMER_CLOUDBASE_ENV?.trim() || "shimmer-sync-test-d9dcpb8d04aab9";
+export const cloudMobile = !mobileSandbox && Boolean(cloudBaseEnv);
 export const windowsSyncTest = import.meta.env.VITE_SHIMMER_WINDOWS_SYNC_TEST === "1";
 export const mobileEnabled = mobileSandbox || cloudMobile;
-export const mobilePage = () => new URL("?mobile=1", import.meta.env.VITE_SHIMMER_MOBILE_SITE || location.href).href;
+export const mobilePage = () => new URL("?mobile=1",
+  import.meta.env.VITE_SHIMMER_MOBILE_SITE || "https://shimmer-sync-test-d9dcpb8d04aab9-1412427152.tcloudbaseapp.com/").href;
 
 export async function signInMobile(identity: string, password: string) {
   if (!cloudMobile) return identity.trim();

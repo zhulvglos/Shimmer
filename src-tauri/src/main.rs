@@ -53,7 +53,6 @@ fn main() {
             nutstore::has_nutstore_connection,
             nutstore::read_nutstore,
             nutstore::write_nutstore,
-            nutstore::write_nutstore_phone_sync,
             folder_data::read_folder_data,
             folder_data::write_folder_data,
             folder_data::write_backup_file,

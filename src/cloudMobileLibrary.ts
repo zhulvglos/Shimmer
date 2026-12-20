@@ -1,16 +1,15 @@
 import cloudbase from "@cloudbase/js-sdk";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 
-const env = import.meta.env.VITE_SHIMMER_CLOUDBASE_ENV?.trim();
+const env = import.meta.env.VITE_SHIMMER_CLOUDBASE_ENV?.trim() || "shimmer-sync-test-d9dcpb8d04aab9";
 
-// Windows sync-test edition only: the webview origin (tauri.localhost) is
+// Windows app (formal and sync-test editions): the webview origin (tauri.localhost) is
 // not a CloudBase web security domain, and adding it would require leaving
 // the free trial plan. Route the SDK's auth and cloud-function requests
 // through the Tauri native HTTPS command instead, which allowlists the test
 // gateway. The iPhone/desktop web pages keep the SDK's default web adapter,
 // so the already-verified browser sync is untouched.
-const useNativeTransport =
-  import.meta.env.VITE_SHIMMER_WINDOWS_SYNC_TEST === "1" && isTauri();
+const useNativeTransport = isTauri();
 
 const ALLOWED_HEADERS = new Set([
   "accept",
@@ -169,7 +168,7 @@ class NativeCloudBaseRequest {
 
 if (useNativeTransport) {
   cloudbase.useAdapters({
-    runtime: "tauri-windows-sync-test",
+    runtime: "tauri-windows",
     isMatch: () => true,
     genAdapter: () => ({
       root: window,

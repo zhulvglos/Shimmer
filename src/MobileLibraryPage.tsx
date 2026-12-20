@@ -4,6 +4,7 @@ import { CardLines, noteText } from "./LocalCards";
 import { cloudMobile, hasImagePlaceholders, openMobileLibrary, signInMobile, signOutMobile, syncMobileLibrary, type LibraryBinding } from "./mobileLibrary";
 import { syncCards, type Entries } from "./nutstoreSync";
 import { useMobileLibrarySync } from "./useMobileLibrarySync";
+import { BrandLogo } from "./BrandLogo";
 import "./styles/mobile-library.css";
 
 const Editor = lazy(() => import("./NoteBody"));
@@ -25,7 +26,7 @@ export default function MobileLibraryPage() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [connecting, setConnecting] = useState(false);
-  const [kind, setKind] = useState<CardKind>("notes");
+  const [kind, setKind] = useState<CardKind>("memos");
   const [trash, setTrash] = useState(false);
   const [draft, setDraft] = useState<LocalCard | null>(null);
   const pending = useRef(false);
@@ -93,8 +94,8 @@ export default function MobileLibraryPage() {
   };
 
   if (!session) return <main className="mobile-library mobile-login">
-    <div className="mobile-masthead">闪念</div>
-    <form onSubmit={connect}>
+    <div className="mobile-brand"><BrandLogo size={30} /><span>闪念</span></div>
+    <form className="mobile-login-card" onSubmit={connect}>
       <h1>手机同步</h1>
       <label htmlFor="mobile-code">{cloudMobile ? "闪念账号邮箱" : "测试访问码"}</label>
       <input id="mobile-code" type={cloudMobile ? "email" : "password"} autoComplete={cloudMobile ? "username" : "off"} required value={code} onChange={(event) => setCode(event.target.value)} />
@@ -122,11 +123,11 @@ export default function MobileLibraryPage() {
   const imageNote = !!draft && hasImagePlaceholders(draft.body);
   return <main className="mobile-library">
     <header className="mobile-top">
-      <div className="mobile-masthead">闪念</div>
-      {draft ? <button type="button" onClick={() => edit(null)}>返回</button> :
-        <div><span role="status">{status}</span>{" "}
-          <button type="button" className="mobile-primary" disabled={syncing} onClick={() => void sync()}>同步</button>{" "}
-          <button type="button" disabled={syncing} onClick={() => void logOut()}>退出</button>
+      <div className="mobile-brand"><BrandLogo size={26} /><span>闪念</span></div>
+      {draft ? <button type="button" className="mobile-ghost" onClick={() => edit(null)}>返回</button> :
+        <div className="mobile-top-actions"><span role="status">{status}</span>
+          <button type="button" className="mobile-primary" disabled={syncing} onClick={() => void sync()}>{syncing ? "同步中…" : "同步"}</button>
+          <button type="button" className="mobile-ghost" disabled={syncing} onClick={() => void logOut()}>退出</button>
         </div>}
     </header>
     {draft ? <section className="mobile-edit">
@@ -141,13 +142,15 @@ export default function MobileLibraryPage() {
           <Editor initial={draft.body} update={(body) => setDraft({ ...draft, body })} allowImages={false} />
         </Suspense>}
       {error && <p role="alert">{error}</p>}
-      <button type="button" className="mobile-primary" onClick={() => save(draft)}>保存</button>
-      {current.current.cards.some(({ id }) => id === draft.id) &&
-        <button type="button" className="mobile-trash" onClick={() => save({ ...draft, deletedAt: Date.now() })}>移入回收站</button>}
+      <div className="mobile-edit-actions">
+        {current.current.cards.some(({ id }) => id === draft.id) &&
+          <button type="button" className="mobile-trash" onClick={() => save({ ...draft, deletedAt: Date.now() })}>移入回收站</button>}
+        <button type="button" className="mobile-primary" onClick={() => save(draft)}>保存</button>
+      </div>
     </section> : <>
       <nav aria-label="内容" className="mobile-tabs">
-        <button type="button" aria-pressed={kind === "notes"} onClick={() => setKind("notes")}>笔记</button>
-        <button type="button" aria-pressed={kind === "memos"} onClick={() => setKind("memos")}>便签</button>
+        <button type="button" aria-pressed={!trash && kind === "memos"} onClick={() => { setKind("memos"); setTrash(false); }}>便签</button>
+        <button type="button" aria-pressed={!trash && kind === "notes"} onClick={() => { setKind("notes"); setTrash(false); }}>笔记</button>
         <button type="button" aria-pressed={trash} onClick={() => setTrash(!trash)}>回收站</button>
       </nav>
       <section className="mobile-list">
@@ -161,7 +164,11 @@ export default function MobileLibraryPage() {
           {trash ? <div><strong>{cardTitle(card)}</strong>
             <button type="button" disabled={syncing} onClick={() => save({ ...card, deletedAt: undefined })}>恢复</button></div> :
             <button type="button" disabled={syncing} onClick={() => edit(card)}><strong>{cardTitle(card)}</strong>
-              <span>{card.kind === "memos" ? card.lines.map((line) => line.text).join(" ") : noteText(card.body)}</span>
+              <span className="mobile-card-preview">{card.kind === "memos"
+                ? card.lines.filter((line) => line.text.trim()).map((line) => `${line.done ? "☑" : "☐"} ${line.text}`).join("\n")
+                : noteText(card.body)}</span>
+              <span className="mobile-card-meta">{new Intl.DateTimeFormat("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(card.updatedAt)}
+                {card.tags.length ? ` · ${card.tags.map((tag) => `#${tag}`).join(" ")}` : ""}</span>
             </button>}
         </article>)}
       </section>

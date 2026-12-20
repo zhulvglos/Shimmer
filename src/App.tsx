@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import "./styles/themes.css";
 import { flushSync } from "react-dom";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -10,6 +10,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { confirm, open, save } from "@tauri-apps/plugin-dialog";
 import { FIG_ICONS } from "./icons";
 import { DesktopMobileSync, useDesktopMobileSync } from "./DesktopMobileSync";
+import { BrandLogo } from "./BrandLogo";
 import { mobileEnabled, windowsSyncTest } from "./mobileLibrary";
 import { SettingsPage } from "./SettingsPage";
 import { CardsPane, exportCards, hasUnsavedNotes, noteText, unsavedNotes } from "./LocalCards";
@@ -25,7 +26,6 @@ import { beginWindowDrag, isMovingWindow, revealDockedWindow, setWorkspaceVisibl
 import { BrowserCardWindows, useCardWindows } from "./CardWindows";
 import { cardsSaved, cardTitle, cardStorageKey, changeCard, removeTrashedCards, readLegacyCards, useLocalCards, type LocalCard } from "./cardStore";
 import { fingerprints, isDeletion, localEntries, mergeEntries, readSnapshot, syncCards, type CloudSync, type Entries, type RecordingData, type SyncFile } from "./nutstoreSync";
-import { phoneSyncFile } from "./phoneSync";
 import { AvatarCrop } from "./AvatarCrop";
 import {
   attachFolderData, createFolderData, dataErrorMessage, flushFolderData, getFolderData, loadFolderBackup,
@@ -280,49 +280,6 @@ function NavIcon({ paths }: { paths: string[] }) {
 }
 
 // 6 套主题（变量见 src/styles/themes.css）；星暮紫蓝为默认（没选过时）。
-
-// 左上角品牌：Figma「闪念-logo」的渐变 logo（莫比乌斯 N + 圆点，透明底）
-// + “闪念”文字；效果同欢迎页左上角。
-function BrandLogo({ size = 20, watermark = false }: { size?: number; watermark?: boolean }) {
-  const id = useId();
-  return (
-    <svg viewBox="0 0 272 272" fill="none" aria-hidden="true" style={{ width: size, height: size, flex: "none" }}>
-
-<g>
-<g>
-<use href={`#${id}-shape`} fill={watermark ? "currentColor" : `url(#${id}-linear)`}/>
-{!watermark && <use href={`#${id}-shape`} fill={`url(#${id}-radial)`}/>}
-</g>
-<path d="M99.7901 71.264C106.7 71.264 112.302 65.6622 112.302 58.752C112.302 51.8418 106.7 46.24 99.7901 46.24C92.8799 46.24 87.2781 51.8418 87.2781 58.752C87.2781 65.6622 92.8799 71.264 99.7901 71.264Z" fill={watermark ? "currentColor" : `url(#${id}-dot)`}/>
-</g>
-<defs>
-<linearGradient id={`${id}-linear`} x1="40.8" y1="187" x2="195.5" y2="173.4" gradientUnits="userSpaceOnUse">
-<stop stopColor="#E8C5FF"/>
-<stop offset="0.26" stopColor="#CE8FFA"/>
-<stop offset="0.43" stopColor="#8E5ED6"/>
-<stop offset="0.61" stopColor="#622CEF"/>
-<stop offset="0.76" stopColor="#3C36F3"/>
-<stop offset="0.86" stopColor="#2456FF"/>
-<stop offset="1" stopColor="#4F6BFF"/>
-</linearGradient>
-<radialGradient id={`${id}-radial`} cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(211.48 60.86) scale(78.2 126.48)">
-<stop stopColor="#73D5FC"/>
-<stop offset="0.27" stopColor="#4BC7FC" stopOpacity="0.960784"/>
-<stop offset="0.56" stopColor="#0EA8FC" stopOpacity="0.87451"/>
-<stop offset="0.83" stopColor="#008DFC" stopOpacity="0.419608"/>
-<stop offset="1" stopColor="#008DFC" stopOpacity="0"/>
-</radialGradient>
-<linearGradient id={`${id}-dot`} x1="95.5401" y1="48.62" x2="106.42" y2="67.32" gradientUnits="userSpaceOnUse">
-<stop stopColor="#E8C5FF"/>
-<stop offset="0.27" stopColor="#DFA6FC"/>
-<stop offset="0.69" stopColor="#8E5ED6"/>
-<stop offset="1" stopColor="#7738F2"/>
-</linearGradient>
-<path id={`${id}-shape`} d="M214.88 59.16C188.068 63.9608 167.379 94.0338 150.62 114.58C135.714 99.3684 121.611 77.6288 99.28 77.86C78.7746 78.591 66.4326 97.7636 57.12 113.56C44.9786 137.19 34.0986 162.421 33.32 190.74C33.4084 203.922 38.0664 220.612 54.06 220.32C82.5656 217.216 104.516 184.46 124.1 164.56L174.76 225.76C192.44 201.8 208.066 177.167 220.32 150.96C228.562 131.23 237.14 111.173 238 88.4C238.289 80.1516 236.83 72.6614 232.56 66.3C227.82 60.7376 222.112 58.6772 214.88 59.16ZM89.76 123.42L120.36 160.14C104.224 176.729 85.8398 201.001 64.6 207.4C59.6564 208.661 56.3618 203.16 56.78 198.56C58.7112 171.173 75.038 145.316 89.76 123.42ZM208.08 72.08C213.078 72.9334 214.367 76.8332 214.88 81.26C212.626 107.467 198.132 132.029 184.62 153.34L154.36 118.32C169.058 101.949 186.449 76.7312 208.08 72.08Z" fillRule="evenodd" clipRule="evenodd"/>
-</defs>
-    </svg>
-  );
-}
 
 /* ---------- 二级导航（Demo：纯图标胶囊，无文字，含义靠 title/悬停） ---------- */
 interface SubDef {
@@ -1959,9 +1916,6 @@ export default function App() {
   const syncLock = useRef(false);
   const [syncError, setSyncError] = useState("");
   const [syncDrafts, setSyncDrafts] = useState<UnsavedEdit[]>([]);
-  const [phoneSyncEnabled, setPhoneSyncEnabled] = useStored("shimmer.phone-sync", true);
-  const phoneSyncEnabledRef = useRef(phoneSyncEnabled);
-  const phoneSyncPending = useRef(Promise.resolve());
   const [connectedScope, setConnectedScope] = useState<string | null>(null);
   const cloudSync = voiceScope ? getFolderData(cardsKey)?.cloudSync : undefined;
   const loggedIn = !!(voiceScope && connectedScope === voiceScope && cloudSync);
@@ -2172,17 +2126,22 @@ export default function App() {
     return () => window.removeEventListener("shimmer-data-error", dataError);
   }, [showToast]);
 
-  const backupAccount = () => void runFolderOperation(async () => {
-    const data = getFolderData(cardsKey);
-    if (!isTauri() || !data) throw new Error("请先在 Windows 上打开一个本地账号");
-    const name = data.profile.accountName.replace(/[<>:"/\\|?*]/g, "_");
-    const date = new Intl.DateTimeFormat("sv-SE").format(new Date());
-    const path = await save({ title: "备份完整数据", defaultPath: `闪念-${name}-${date}-${Date.now()}.zip`,
-      filters: [{ name: "闪念备份", extensions: ["zip"] }] });
-    if (!path) return;
-    await saveFolderBackup(path, getFolderData(cardsKey) ?? data);
-    showToast("备份已保存到所选位置");
-  });
+  const backupAccount = async (): Promise<boolean> => {
+    let saved = false;
+    await runFolderOperation(async () => {
+      const data = getFolderData(cardsKey);
+      if (!isTauri() || !data) throw new Error("请先在 Windows 上打开一个本地账号");
+      const name = data.profile.accountName.replace(/[<>:"/\\|?*]/g, "_");
+      const date = new Intl.DateTimeFormat("sv-SE").format(new Date());
+      const path = await save({ title: "备份完整数据", defaultPath: `闪念-${name}-${date}-${Date.now()}.zip`,
+        filters: [{ name: "闪念备份", extensions: ["zip"] }] });
+      if (!path) return;
+      await saveFolderBackup(path, getFolderData(cardsKey) ?? data);
+      saved = true;
+      showToast("备份已保存到所选位置");
+    });
+    return saved;
+  };
 
   const restoreAccount = () => void runFolderOperation(async () => {
     if (recordingPending) { showToast("请先完成当前录音，再切换数据目录"); return; }
@@ -2501,7 +2460,7 @@ export default function App() {
     const space = syncSpace.trim().toLowerCase();
     const data = getFolderData(cardsKey);
     if (!voiceScope || !data) throw new Error("请先打开本地闪念账户");
-    if (mobileEnabled && data.mobileLibrary) throw new Error("该测试账户已开启手机同步，请用其他账户测试坚果云");
+    if (mobileEnabled && data.mobileLibrary) throw new Error("该账户已开启手机同步。同一数据文件夹只能用一种双向同步，请先在手机同步里退出并确认切换。");
     if (!account || !loginSecret.trim()) throw new Error("请填写坚果云邮箱和应用密码");
     if (!/^[a-z0-9-]{1,48}$/.test(space)) throw new Error("同步空间仅支持小写英文字母、数字和连字符");
     const previous = data.cloudSync;
@@ -2526,6 +2485,7 @@ export default function App() {
     if (!background) setSyncDrafts([]);
     const data = getFolderData(cardsKey);
     const binding = data?.cloudSync;
+    if (data?.mobileLibrary) throw new Error("该账户已开启手机同步，坚果云同步已停用");
     if (!data || !binding || !voiceScope || !loggedIn || !activeFolder) throw new Error("请先连接坚果云");
     const notes = unsavedNotes(cardsKey);
     const floating = unsavedFloats();
@@ -2624,15 +2584,6 @@ export default function App() {
     if (!background || cleanupFailed || conflicts) {
       showToast(cleanupFailed ? "同步完成，部分云端录音待下次清理"
         : conflicts ? `同步完成，保留了 ${conflicts} 份冲突副本` : "坚果云同步完成");
-    }
-    if (phoneSyncEnabledRef.current) {
-      // Keep exports in sync order while letting primary sync finish independently.
-      phoneSyncPending.current = phoneSyncPending.current.then(async () => {
-        if (!phoneSyncEnabledRef.current) return;
-        await invoke("write_nutstore_phone_sync", { ...address, body: JSON.stringify(phoneSyncFile(merged.entries)) });
-      }).catch((error) => {
-        console.warn("手机备忘录同步失败", dataErrorMessage(error));
-      });
     }
   }, background);
 
@@ -2848,12 +2799,7 @@ export default function App() {
           <main className={settingsOpen ? "content-stage settings-stage" : "content-stage"}>
             {settingsOpen ? (
               <SettingsPage
-                mobileSync={mobileEnabled && voiceScope && <DesktopMobileSync account={accountName} state={mobileSync} />}
-                phoneSyncEnabled={phoneSyncEnabled}
-                onPhoneSyncEnabled={(enabled) => {
-                  phoneSyncEnabledRef.current = enabled;
-                  setPhoneSyncEnabled(enabled);
-                }}
+                mobileSync={mobileEnabled && voiceScope && <DesktopMobileSync account={accountName} folderPath={activeFolder} state={mobileSync} onBackup={backupAccount} />}
                 theme={theme}
                 onTheme={setTheme}
                 fontSize={fontSize}
@@ -2886,7 +2832,7 @@ export default function App() {
                   if (!selected.length) { showToast("没有内容可以导出"); return; }
                   if (await exportCards(selected, kind === "memos" ? "便签" : kind === "notes" ? "笔记" : "全部内容", "md")) showToast("导出成功");
                 })}
-                onBackup={backupAccount}
+                onBackup={() => void backupAccount()}
                 onRestore={restoreAccount}
               />
             ) : null}

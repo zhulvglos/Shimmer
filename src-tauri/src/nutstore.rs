@@ -19,6 +19,9 @@ fn sync_url(space: &str) -> Result<String> {
     if space.is_empty() || space.len() > 48 || !space.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') {
         return Err("同步空间名称仅支持小写英文字母、数字和连字符，最多 48 字符".into());
     }
+    if space == PHONE_SYNC_SPACE {
+        return Err("该同步空间名称已被旧版手机备忘录导出占用，请换一个名称".into());
+    }
     Ok(format!("{DIRECTORY}{space}.json"))
 }
 
@@ -296,31 +299,6 @@ pub async fn write_nutstore(window: tauri::WebviewWindow, scope: String, account
         .ok_or("坚果云未返回可安全覆盖的文件版本。两边数据已保留，请勿删除云端同步文件。")?;
     let status = put_file(&http, &url, &account, &password, body, Some(&tag)).await?;
     if status.is_success() { Ok(()) } else { Err(status_error(status)) }
-}
-
-async fn put_phone_sync(http: &Client, url: &str, account: &str, password: &str, body: String) -> Result<()> {
-    let existing = get_remote(http, url, account, password).await?;
-    if let Some(content) = existing.body {
-        let file = serde_json::from_str::<serde_json::Value>(&content).ok();
-        if !file.is_some_and(|value| value["version"].as_u64() == Some(1) &&
-            value["exportedAt"].is_string() && value["notes"].is_array() && value.get("entries").is_none()) {
-            return Err("手机同步文件路径已被其他数据占用".into());
-        }
-    }
-    let status = put_file(http, url, account, password, body, existing.etag.as_deref()).await?;
-    if status.is_success() { Ok(()) } else { Err(status_error(status)) }
-}
-
-#[tauri::command]
-pub async fn write_nutstore_phone_sync(window: tauri::WebviewWindow, scope: String, account: String, space: String, body: String) -> Result<()> {
-    check_main(&window)?;
-    if space == PHONE_SYNC_SPACE { return Err("手机同步文件路径已被主同步占用".into()); }
-    if body.len() > LIMIT { return Err("手机同步数据超过 96 MB".into()); }
-    let password = stored_secret(&scope, &account)?;
-    let http = client()?;
-    let url = sync_url(PHONE_SYNC_SPACE)?;
-    tokio::time::timeout(Duration::from_secs(10), put_phone_sync(&http, &url, &account, &password, body))
-        .await.map_err(|_| "手机同步连接坚果云超时".to_owned())?
 }
 
 fn recording_location(space: &str, key: &str) -> Result<(String, String)> {

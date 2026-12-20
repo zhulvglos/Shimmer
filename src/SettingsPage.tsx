@@ -107,8 +107,6 @@ const REVIEW_OPTIONS = [
 
 export function SettingsPage({
   mobileSync,
-  phoneSyncEnabled,
-  onPhoneSyncEnabled,
   theme,
   onTheme,
   fontSize,
@@ -140,8 +138,6 @@ export function SettingsPage({
   onRestore,
 }: {
   mobileSync?: React.ReactNode;
-  phoneSyncEnabled: boolean;
-  onPhoneSyncEnabled: (enabled: boolean) => void;
   theme: string;
   onTheme: (id: string) => void;
   fontSize: string;
@@ -420,19 +416,6 @@ export function SettingsPage({
 
         <div className="set-group-title set-group-title--files">文件</div>
         {mobileSync}
-
-        <div className="set-row-wrap">
-          <div className="set-row">
-            <span className="set-icon" aria-hidden="true"><FigIcon name="settings-export" /></span>
-            <span className="set-texts">
-              <span className="set-title">同步到手机备忘录</span>
-              <span className="set-sub set-sub--wrap" id="phone-sync-description">便签笔记将以纯文本存入你的坚果云，供手机读取。</span>
-            </span>
-            <button type="button" className="set-switch" role="switch" aria-checked={phoneSyncEnabled}
-              aria-label="同步到手机备忘录" aria-describedby="phone-sync-description"
-              onClick={() => onPhoneSyncEnabled(!phoneSyncEnabled)} />
-          </div>
-        </div>
 
         <SetRow
           icon="settings-export"

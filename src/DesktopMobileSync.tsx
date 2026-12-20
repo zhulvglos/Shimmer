@@ -1,8 +1,7 @@
 import { useRef, useState, type FormEvent } from "react";
-import { invoke } from "@tauri-apps/api/core";
 import { flushFolderData, getFolderData, updateFolderData } from "./folderData";
 import { mobileEntries, cloudMobile, mobilePage, mobileEnabled, signInMobile, signOutMobile, restoreLocalImages, syncMobileLibrary } from "./mobileLibrary";
-import { localEntries, mergeEntries, readSnapshot, syncCards, type SyncFile } from "./nutstoreSync";
+import { syncCards } from "./nutstoreSync";
 import { useMobileLibrarySync } from "./useMobileLibrarySync";
 
 export type MobileSyncCounts = { memos: number; notes: number; trash: number };
@@ -15,6 +14,10 @@ function countsOf(cards: { kind: string; deletedAt?: number }[]): MobileSyncCoun
   };
 }
 
+// Dual-channel manual sync: Nutstore (PC-to-PC, incl. recordings/images) and
+// CloudBase mobile sync (phone text) run independently against the same
+// local cards. Each channel keeps its own base fingerprints, so one tap can
+// reconcile both in sequence without either channel overwriting the other.
 export function useDesktopMobileSync(key: string, scope: string | undefined, canSync: () => boolean) {
   const storageKey = `shimmer.mobile-test:${scope}`;
   const binding = scope ? getFolderData(key)?.mobileLibrary : undefined;
@@ -24,10 +27,10 @@ export function useDesktopMobileSync(key: string, scope: string | undefined, can
   const activeScope = useRef(scope);
   activeScope.current = scope;
   const { status, sync, busy: syncing } = useMobileLibrarySync(mobileEnabled && scope && code ? scope : undefined, async () => {
-    if (!canSync() || getFolderData(key)?.cloudSync) return false;
+    if (!canSync()) return false;
     const read = () => {
       const data = getFolderData(key);
-      if (activeScope.current !== scope || !data || data.cloudSync || data.mobileLibrary?.id !== binding?.id || !canSync()) {
+      if (activeScope.current !== scope || !data || data.mobileLibrary?.id !== binding?.id || !canSync()) {
         throw new Error("当前账户或编辑状态已变更");
       }
       return data;
@@ -50,55 +53,8 @@ export function useDesktopMobileSync(key: string, scope: string | undefined, can
 
   const connect = async (nextCode: string) => {
     const data = getFolderData(key);
-    if (!scope || !data || data.cloudSync) throw new Error("该数据文件夹已绑定坚果云，请先完成切换流程");
+    if (!scope || !data) throw new Error("请先打开本地闪念账户");
     if (activeScope.current !== scope) throw new Error("本地账户已切换，请重新开启");
-    localStorage.setItem(storageKey, nextCode);
-    setConnection({ scope, code: nextCode });
-  };
-
-  // Switch step 1: pull the latest Nutstore cards into this folder so the
-  // migration preview (and the later mobile upload) covers them. Recordings
-  // stay local / in Nutstore; only cards move to mobile sync.
-  const pullNutstoreLatest = async (): Promise<MobileSyncCounts> => {
-    const data = getFolderData(key);
-    const binding = data?.cloudSync;
-    if (!scope || !data || !binding) throw new Error("当前数据文件夹没有绑定坚果云");
-    if (!canSync()) throw new Error("请先保存或关闭正在编辑的内容");
-    await flushFolderData(key);
-    const file = await invoke<SyncFile>("read_nutstore",
-      { scope, account: binding.account, space: binding.space });
-    const remote = readSnapshot(file);
-    if (binding.remoteId && remote?.id !== binding.remoteId) {
-      throw new Error("云端同步文件已丢失或被替换，已暂停切换。本地数据仍可使用。");
-    }
-    const start = getFolderData(key);
-    if (!start || activeScope.current !== scope) throw new Error("本地账户已切换，请重新开始切换");
-    const local = localEntries(start.cards, binding.base, start.deletedCardIds, start.cardDeletions);
-    const merged = await mergeEntries(local, remote?.entries ?? {}, binding.base);
-    const cards = syncCards(merged.entries, start.cards);
-    updateFolderData(key, { cards });
-    window.dispatchEvent(new CustomEvent("shimmer-cards-changed", { detail: key }));
-    await flushFolderData(key);
-    return countsOf(cards);
-  };
-
-  // Switch final step: the caller has already pulled, backed up, previewed
-  // and signed in to the mobile account. Only then drop the Nutstore
-  // binding; on failure restore it so the folder keeps its old sync.
-  const completeSwitchFromNutstore = async (nextCode: string) => {
-    const data = getFolderData(key);
-    const previous = data?.cloudSync;
-    if (!scope || !data || !previous) throw new Error("当前数据文件夹没有绑定坚果云");
-    if (activeScope.current !== scope) throw new Error("本地账户已切换，请重新开始切换");
-    try {
-      updateFolderData(key, { cloudSync: undefined });
-      await flushFolderData(key);
-      await invoke("disconnect_nutstore", { scope });
-    } catch (error) {
-      updateFolderData(key, { cloudSync: previous });
-      await flushFolderData(key).catch(() => {});
-      throw error;
-    }
     localStorage.setItem(storageKey, nextCode);
     setConnection({ scope, code: nextCode });
   };
@@ -118,17 +74,18 @@ export function useDesktopMobileSync(key: string, scope: string | undefined, can
 
   const cards = scope ? getFolderData(key)?.cards ?? [] : [];
   return {
-    status, sync, syncing, connect, disconnect, pullNutstoreLatest, completeSwitchFromNutstore,
-    connected: !!code, blocked: !!cloudSync, cloudSyncAccount: cloudSync?.account,
+    status, sync, syncing, connect, disconnect,
+    connected: !!code, cloudSyncAccount: cloudSync?.account,
     hasBinding: !!binding, counts: countsOf(cards),
   };
 }
 
-export function DesktopMobileSync({ account, folderPath, state, onBackup }: {
+export function DesktopMobileSync({ account, folderPath, state, onBackup, onSyncAll }: {
   account: string;
   folderPath: string | null;
   state: ReturnType<typeof useDesktopMobileSync>;
   onBackup: () => Promise<boolean>;
+  onSyncAll: () => Promise<void>;
 }) {
   const [open, setOpen] = useState(false);
   const [code, setCode] = useState("");
@@ -138,7 +95,6 @@ export function DesktopMobileSync({ account, folderPath, state, onBackup }: {
   const [qr, setQr] = useState("");
   const [confirmed, setConfirmed] = useState(false);
   const [backedUp, setBackedUp] = useState(false);
-  const [pulled, setPulled] = useState<MobileSyncCounts | null>(null);
 
   const scopePreview = (counts: MobileSyncCounts) => <>
     <p>当前数据文件夹：{folderPath ?? "（未打开）"}<br />当前账号：「{account}」</p>
@@ -165,30 +121,6 @@ export function DesktopMobileSync({ account, folderPath, state, onBackup }: {
       setPassword("");
     } catch (error) {
       setError(error instanceof Error ? error.message : "手机同步连接失败");
-    } finally { setBusy(false); }
-  };
-
-  const pull = async () => {
-    setBusy(true);
-    setError("");
-    try {
-      setPulled(await state.pullNutstoreLatest());
-    } catch (error) {
-      setError(error instanceof Error ? error.message : "拉取坚果云最新数据失败");
-    } finally { setBusy(false); }
-  };
-
-  const switchFromNutstore = async (event: FormEvent) => {
-    event.preventDefault();
-    setBusy(true);
-    setError("");
-    try {
-      const nextCode = await signInMobile(code, password);
-      await state.completeSwitchFromNutstore(nextCode);
-      setCode("");
-      setPassword("");
-    } catch (error) {
-      setError(error instanceof Error ? error.message : "切换失败，原坚果云绑定和本地数据已保留，可重试。");
     } finally { setBusy(false); }
   };
 
@@ -219,16 +151,6 @@ export function DesktopMobileSync({ account, folderPath, state, onBackup }: {
     </>}
   </>;
 
-  const confirmBlock = <>
-    <button type="button" className="btn-ghost" disabled={busy} onClick={() => void backup()}>
-      {backedUp ? "已备份完整数据" : "先备份完整数据"}
-    </button>
-    <label>
-      <input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} />
-      我已确认同步范围，重要数据已备份
-    </label>
-  </>;
-
   return <div className="set-row-wrap">
     <button type="button" className="set-row" aria-expanded={open} onClick={toggle}>
       <span className="set-texts">
@@ -240,35 +162,27 @@ export function DesktopMobileSync({ account, folderPath, state, onBackup }: {
       {state.connected ? <>
         {qr && <img src={qr} width={150} height={150} alt="打开手机网页版的二维码" />}
         <a href={mobilePage()} target="_blank" rel="noreferrer">打开手机网页版</a>
-        <button type="button" className="btn-primary" disabled={busy || state.syncing || state.blocked} onClick={() => void state.sync()}>
+        <button type="button" className="btn-primary" disabled={busy || state.syncing} onClick={() => void onSyncAll()}>
           {state.syncing ? "正在同步…" : "同步"}
         </button>
+        <p>{state.cloudSyncAccount
+          ? "点「同步」会同时和坚果云、手机端对账。"
+          : "点「同步」只和手机端对账；绑定坚果云后会一起同步。"}</p>
         <button type="button" className="btn-ghost" disabled={busy || state.syncing} onClick={() => void disconnect()}>
           {busy ? "正在退出…" : "退出同步账号"}
         </button>
         {error && <p className="recording-error" role="alert">{error}</p>}
-      </> : state.blocked ? <>
-        <p>该数据文件夹已绑定坚果云{state.cloudSyncAccount ? `（${state.cloudSyncAccount}）` : ""}。同一数据文件夹只能用一种双向同步，切换到手机同步按下面顺序走，失败可重试，原数据和备份都会保留。</p>
-        <p>第 1 步：拉取坚果云最新便签和笔记到本机。</p>
-        <button type="button" className="btn-ghost" disabled={busy} onClick={() => void pull()}>
-          {pulled ? "已拉取，可重新拉取" : "拉取坚果云最新数据"}
-        </button>
-        {pulled && <>
-          <p>第 2 步：备份并确认迁移范围。</p>
-          {scopePreview(pulled)}
-          {confirmBlock}
-          <p>第 3 步：登录手机同步账号并完成切换。切换后坚果云不再同步这个文件夹，云端原文件保留。</p>
-          <form onSubmit={switchFromNutstore}>
-            {loginFields}
-            <button className="btn-primary" disabled={busy || !confirmed}>{busy ? "正在切换…" : "确认切换到手机同步"}</button>
-          </form>
-        </>}
-        {error && <p className="recording-error" role="alert">{error}</p>}
       </> : <form onSubmit={connect}>
-        <p>保存只写入本机，点「同步」后才与手机交换数据。</p>
+        <p>保存只写入本机，点「同步」后才与手机交换数据。{state.cloudSyncAccount ? "坚果云同步继续保留，两条通道点一次同步一起对账。" : ""}</p>
         {!state.hasBinding && <>
           {scopePreview(state.counts)}
-          {confirmBlock}
+          <button type="button" className="btn-ghost" disabled={busy} onClick={() => void backup()}>
+            {backedUp ? "已备份完整数据" : "先备份完整数据"}
+          </button>
+          <label>
+            <input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} />
+            我已确认同步范围，重要数据已备份
+          </label>
         </>}
         {loginFields}
         <button className="btn-primary" disabled={busy || (!state.hasBinding && !confirmed)}>

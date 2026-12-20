@@ -2460,7 +2460,6 @@ export default function App() {
     const space = syncSpace.trim().toLowerCase();
     const data = getFolderData(cardsKey);
     if (!voiceScope || !data) throw new Error("请先打开本地闪念账户");
-    if (mobileEnabled && data.mobileLibrary) throw new Error("该账户已开启手机同步。同一数据文件夹只能用一种双向同步，请先在手机同步里退出并确认切换。");
     if (!account || !loginSecret.trim()) throw new Error("请填写坚果云邮箱和应用密码");
     if (!/^[a-z0-9-]{1,48}$/.test(space)) throw new Error("同步空间仅支持小写英文字母、数字和连字符");
     const previous = data.cloudSync;
@@ -2485,7 +2484,6 @@ export default function App() {
     if (!background) setSyncDrafts([]);
     const data = getFolderData(cardsKey);
     const binding = data?.cloudSync;
-    if (data?.mobileLibrary) throw new Error("该账户已开启手机同步，坚果云同步已停用");
     if (!data || !binding || !voiceScope || !loggedIn || !activeFolder) throw new Error("请先连接坚果云");
     const notes = unsavedNotes(cardsKey);
     const floating = unsavedFloats();
@@ -2586,6 +2584,18 @@ export default function App() {
         : conflicts ? `同步完成，保留了 ${conflicts} 份冲突副本` : "坚果云同步完成");
     }
   }, background);
+
+  // Dual-channel manual sync: one tap reconciles Nutstore first, then the
+  // phone channel; if the phone brought changes, push them back to Nutstore
+  // so both copies end the tap identical.
+  const syncAll = async () => {
+    const nutstoreReady = !!(voiceScope && cloudSync && loggedIn);
+    if (nutstoreReady) await syncNow(false);
+    const before = JSON.stringify(getFolderData(cardsKey)?.cards ?? []);
+    await mobileSync.sync();
+    const after = JSON.stringify(getFolderData(cardsKey)?.cards ?? []);
+    if (nutstoreReady && before !== after) await syncNow(false);
+  };
 
   const tryAutoSync = useEffectEvent(() => {
     if (syncLock.current || dialog || recordingPending || recording.transcribing.size ||
@@ -2799,7 +2809,7 @@ export default function App() {
           <main className={settingsOpen ? "content-stage settings-stage" : "content-stage"}>
             {settingsOpen ? (
               <SettingsPage
-                mobileSync={mobileEnabled && voiceScope && <DesktopMobileSync account={accountName} folderPath={activeFolder} state={mobileSync} onBackup={backupAccount} />}
+                mobileSync={mobileEnabled && voiceScope && <DesktopMobileSync account={accountName} folderPath={activeFolder} state={mobileSync} onBackup={backupAccount} onSyncAll={syncAll} />}
                 theme={theme}
                 onTheme={setTheme}
                 fontSize={fontSize}

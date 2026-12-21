@@ -566,6 +566,7 @@ function BottomBar({
   message,
   onMessageDone,
   onOpenLogin,
+  onSync,
   onOpenMobileSync,
   onMobileSync,
   mobileSyncing,
@@ -584,6 +585,7 @@ function BottomBar({
   message: BbMessage | null;
   onMessageDone: () => void;
   onOpenLogin: () => void;
+  onSync: () => void;
   onOpenMobileSync: () => void;
   onMobileSync: () => void;
   mobileSyncing: boolean;
@@ -626,7 +628,8 @@ function BottomBar({
         ) : null}
       </div>
       <button type="button" className="bb-phone-btn" title="同步手机端" aria-label="同步手机端"
-        disabled={mobileSyncing} onClick={onMobileSync}>
+        disabled={mobileSyncing} onClick={onMobileSync}
+        onContextMenu={(event) => { event.preventDefault(); onOpenMobileSync(); }}>
         <FeatherIcon kind="phone" />
       </button>
       {menuOpen ? (
@@ -647,10 +650,10 @@ function BottomBar({
               <FeatherIcon kind="login" />
               <span>{loggedIn ? "退出坚果云" : "登录坚果云"}</span>
             </button>
-            <button type="button" className="am-item" role="menuitem" onClick={pick(onOpenMobileSync)}>
-              <FeatherIcon kind="phone" />
-              <span>同步手机</span>
-            </button>
+            {loggedIn && <button type="button" className="am-item" role="menuitem" onClick={pick(onSync)}>
+              <FeatherIcon kind="folder" />
+              <span>立即同步</span>
+            </button>}
             <button type="button" className="am-item" role="menuitem" onClick={pick(onOpenRename)}>
               <FeatherIcon kind="edit" />
               <span>修改用户名</span>
@@ -2902,6 +2905,7 @@ export default function App() {
               setSyncError("");
               setDialog("login");
             }}
+            onSync={openSync}
             onOpenMobileSync={() => setDialog("mobileSync")}
             onMobileSync={() => { if (mobileSync.connected) void syncAll(); else setDialog("mobileSync"); }}
             mobileSyncing={mobileSync.syncing}

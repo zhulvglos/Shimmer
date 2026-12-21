@@ -17,6 +17,7 @@ export function useMobileLibrarySync(key: string | undefined, synchronize: () =>
       running.current = false;
     }
     setState({ key, busy: false, status });
+    return status;
   };
 
   const current = state?.key === key ? state : undefined;

@@ -156,7 +156,7 @@ function FeatherIcon({
   kind,
   className,
 }: {
-  kind: "login" | "edit" | "image" | "folder" | "logout" | "cloudUp" | "folderPlus" | "folderOpen" | "key" | "ul" | "ol";
+  kind: "login" | "edit" | "image" | "folder" | "logout" | "cloudUp" | "folderPlus" | "folderOpen" | "key" | "ul" | "ol" | "phone";
   className?: string;
 }) {
   const paths: Record<string, React.ReactNode> = {
@@ -183,6 +183,12 @@ function FeatherIcon({
         <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" />
         <path d="m10 17-5-5 5-5" />
         <path d="M15 12H5" />
+      </>
+    ),
+    phone: (
+      <>
+        <rect x="7" y="2" width="10" height="20" rx="2.5" />
+        <path d="M11 18.5h2" />
       </>
     ),
     cloudUp: (
@@ -560,7 +566,9 @@ function BottomBar({
   message,
   onMessageDone,
   onOpenLogin,
-  onSync,
+  onOpenMobileSync,
+  onMobileSync,
+  mobileSyncing,
   syncStatus,
   showNewsStatus,
   onOpenRename,
@@ -576,7 +584,9 @@ function BottomBar({
   message: BbMessage | null;
   onMessageDone: () => void;
   onOpenLogin: () => void;
-  onSync: () => void;
+  onOpenMobileSync: () => void;
+  onMobileSync: () => void;
+  mobileSyncing: boolean;
   syncStatus: string;
   showNewsStatus: boolean;
   onOpenRename: () => void;
@@ -615,7 +625,10 @@ function BottomBar({
           </span>
         ) : null}
       </div>
-      {message && <div className="bb-emoji-slot"><span className="bb-emoji">{message.emoji}</span></div>}
+      <button type="button" className="bb-phone-btn" title="同步手机端" aria-label="同步手机端"
+        disabled={mobileSyncing} onClick={onMobileSync}>
+        <FeatherIcon kind="phone" />
+      </button>
       {menuOpen ? (
         <>
           <div
@@ -632,12 +645,12 @@ function BottomBar({
               onClick={pick(loggedIn ? onLogout : onOpenLogin)}
             >
               <FeatherIcon kind="login" />
-              <span>{loggedIn ? "退出登录" : "登录坚果云"}</span>
+              <span>{loggedIn ? "退出坚果云" : "登录坚果云"}</span>
             </button>
-            {loggedIn && <button type="button" className="am-item" role="menuitem" onClick={pick(onSync)}>
-              <FeatherIcon kind="folder" />
-              <span>立即同步</span>
-            </button>}
+            <button type="button" className="am-item" role="menuitem" onClick={pick(onOpenMobileSync)}>
+              <FeatherIcon kind="phone" />
+              <span>同步手机</span>
+            </button>
             <button type="button" className="am-item" role="menuitem" onClick={pick(onOpenRename)}>
               <FeatherIcon kind="edit" />
               <span>修改用户名</span>
@@ -1901,7 +1914,7 @@ export default function App() {
   recordingActions.current = recording;
 
   const [dialog, setDialog] = useState<
-    null | "login" | "sync" | "rename" | "avatar" | "switch" | "logout" | "logoutAccount"
+    null | "login" | "sync" | "rename" | "avatar" | "switch" | "logout" | "logoutAccount" | "mobileSync"
   >(null);
   const [switchPending, setSwitchPending] = useState<string | null>(null);
   const [switchPicked, setSwitchPicked] = useState<FolderRecord | null>(null);
@@ -2809,7 +2822,6 @@ export default function App() {
           <main className={settingsOpen ? "content-stage settings-stage" : "content-stage"}>
             {settingsOpen ? (
               <SettingsPage
-                mobileSync={mobileEnabled && voiceScope && <DesktopMobileSync state={mobileSync} onSyncAll={syncAll} />}
                 theme={theme}
                 onTheme={setTheme}
                 fontSize={fontSize}
@@ -2890,11 +2902,13 @@ export default function App() {
               setSyncError("");
               setDialog("login");
             }}
-            onSync={openSync}
+            onOpenMobileSync={() => setDialog("mobileSync")}
+            onMobileSync={() => { if (mobileSync.connected) void syncAll(); else setDialog("mobileSync"); }}
+            mobileSyncing={mobileSync.syncing}
             showNewsStatus={visibleTab === "news" && sub === "interest" && !settingsOpen && !syncBusy}
-            syncStatus={syncBusy ? "坚果云处理中…" : loggedIn && cloudSync?.lastSync
-              ? `已同步 ${new Date(cloudSync.lastSync).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}`
-              : loggedIn ? "坚果云 · 待同步" : ""}
+            syncStatus={mobileSync.syncing ? "正在同步手机端…" : mobileSync.lastSyncAt
+              ? `手机已同步 ${new Date(mobileSync.lastSyncAt).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}`
+              : mobileSync.connected ? "手机同步 · 待同步" : ""}
             onOpenRename={() => {
               setRenameName(accountName);
               setDialog("rename");
@@ -3019,10 +3033,10 @@ export default function App() {
 
       {dialog === "logout" && (
         <ConfirmDialog
-          title="退出登录？"
+          title="退出坚果云？"
           icon={<FeatherIcon kind="logout" />}
-          text="退出后同步会停，数据还在本地。"
-          confirmLabel="退出登录"
+          text="退出后坚果云同步会停，数据还在本地，手机同步不受影响。"
+          confirmLabel="退出坚果云"
           onConfirm={exitNutstoreLogin}
           onCancel={() => setDialog(null)}
         />
@@ -3037,6 +3051,16 @@ export default function App() {
           onConfirm={exitAccount}
           onCancel={() => setDialog(null)}
         />
+      )}
+
+      {dialog === "mobileSync" && (
+        <Modal onClose={() => setDialog(null)} className="account-dialog">
+          <div className="confirm-title">同步手机</div>
+          <DesktopMobileSync state={mobileSync} onSyncAll={syncAll} />
+          <div className="modal-actions">
+            <button type="button" className="btn-ghost" onClick={() => setDialog(null)}>关闭</button>
+          </div>
+        </Modal>
       )}
 
       {dialog === "sync" && (

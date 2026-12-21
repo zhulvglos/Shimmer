@@ -106,7 +106,6 @@ const REVIEW_OPTIONS = [
 ];
 
 export function SettingsPage({
-  mobileSync,
   theme,
   onTheme,
   fontSize,
@@ -137,7 +136,6 @@ export function SettingsPage({
   onBackup,
   onRestore,
 }: {
-  mobileSync?: React.ReactNode;
   theme: string;
   onTheme: (id: string) => void;
   fontSize: string;
@@ -415,7 +413,6 @@ export function SettingsPage({
         </div>
 
         <div className="set-group-title set-group-title--files">文件</div>
-        {mobileSync}
 
         <SetRow
           icon="settings-export"

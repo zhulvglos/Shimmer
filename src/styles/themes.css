@@ -398,6 +398,10 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   100% { transform: translateX(-60%); opacity: 0; }
 }
 .bb-emoji-slot { flex: none; width: 30px; height: 30px; display: grid; place-items: center; }
+.bb-phone-btn { flex: none; width: 30px; height: 30px; display: grid; place-items: center; border: 0; border-radius: 8px; background: transparent; color: var(--muted); cursor: pointer; }
+.bb-phone-btn:hover { background: var(--panel); color: var(--text); }
+.bb-phone-btn:disabled { opacity: .45; cursor: default; }
+.bb-phone-btn svg { width: 18px; height: 18px; }
 .bb-emoji { font-size: 16px; line-height: 1; }
 .avatar-menu { position: absolute; left: 10px; bottom: 56px; z-index: 50; width: 208px; padding: 5px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); box-shadow: 0 10px 26px rgb(0 0 0 / 20%); }
 /* 头像菜单项（Demo .am-item）：左图标 + 加粗文字 */

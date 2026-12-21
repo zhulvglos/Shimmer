@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { flushFolderData, getFolderData, updateFolderData } from "./folderData";
 import { mobileEntries, cloudMobile, mobilePage, mobileEnabled, signInMobile, signOutMobile, restoreLocalImages, syncMobileLibrary } from "./mobileLibrary";
 import { syncCards } from "./nutstoreSync";
@@ -26,7 +26,11 @@ export function useDesktopMobileSync(key: string, scope: string | undefined, can
   const code = scope ? (connection?.scope === scope ? connection.code : localStorage.getItem(storageKey) ?? "") : "";
   const activeScope = useRef(scope);
   activeScope.current = scope;
-  const { status, sync, busy: syncing } = useMobileLibrarySync(mobileEnabled && scope && code ? scope : undefined, async () => {
+  const [lastSyncAt, setLastSyncAt] = useState<number | null>(() => {
+    const saved = scope ? Number(localStorage.getItem(`shimmer.mobile-last-sync:${scope}`)) : NaN;
+    return Number.isFinite(saved) && saved > 0 ? saved : null;
+  });
+  const { status, sync: rawSync, busy: syncing } = useMobileLibrarySync(mobileEnabled && scope && code ? scope : undefined, async () => {
     if (!canSync()) return false;
     const read = () => {
       const data = getFolderData(key);
@@ -50,6 +54,15 @@ export function useDesktopMobileSync(key: string, scope: string | undefined, can
     });
     return true;
   });
+
+  const sync = async () => {
+    const result = await rawSync();
+    if (result === "上次同步成功" && scope) {
+      const now = Date.now();
+      localStorage.setItem(`shimmer.mobile-last-sync:${scope}`, String(now));
+      setLastSyncAt(now);
+    }
+  };
 
   const connect = async (nextCode: string) => {
     const data = getFolderData(key);
@@ -75,7 +88,7 @@ export function useDesktopMobileSync(key: string, scope: string | undefined, can
   const cards = scope ? getFolderData(key)?.cards ?? [] : [];
   return {
     status, sync, syncing, connect, disconnect,
-    connected: !!code, cloudSyncAccount: cloudSync?.account,
+    connected: !!code, cloudSyncAccount: cloudSync?.account, lastSyncAt,
     hasBinding: !!binding, counts: countsOf(cards),
   };
 }
@@ -84,7 +97,6 @@ export function DesktopMobileSync({ state, onSyncAll }: {
   state: ReturnType<typeof useDesktopMobileSync>;
   onSyncAll: () => Promise<void>;
 }) {
-  const [open, setOpen] = useState(false);
   const [code, setCode] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -114,11 +126,10 @@ export function DesktopMobileSync({ state, onSyncAll }: {
     } finally { setBusy(false); }
   };
 
-  const toggle = () => {
-    setOpen(!open);
-    if (!qr) void import("qrcode").then(({ toDataURL }) => toDataURL(mobilePage(), { width: 150, margin: 1 }))
+  useEffect(() => {
+    void import("qrcode").then(({ toDataURL }) => toDataURL(mobilePage(), { width: 150, margin: 1 }))
       .then(setQr).catch(() => {});
-  };
+  }, []);
 
   const loginFields = <>
     <label htmlFor="mobile-desktop-code">{cloudMobile ? "闪念账号邮箱" : "测试访问码"}</label>
@@ -131,14 +142,7 @@ export function DesktopMobileSync({ state, onSyncAll }: {
     </>}
   </>;
 
-  return <div className="set-row-wrap">
-    <button type="button" className="set-row" aria-expanded={open} onClick={toggle}>
-      <span className="set-texts">
-        <span className="set-title">手机同步</span>
-        <span className="set-sub">{state.connected ? state.status : "在手机上查看和编辑便签笔记"}</span>
-      </span>
-    </button>
-    {open && <div className="set-detail mobile-sync-settings">
+  return <div className="mobile-sync-settings">
       {state.connected ? <>
         {qr && <img src={qr} width={150} height={150} alt="打开手机网页版的二维码" />}
         <a href={mobilePage()} target="_blank" rel="noreferrer">打开手机网页版</a>
@@ -160,6 +164,5 @@ export function DesktopMobileSync({ state, onSyncAll }: {
         </button>
         {error && <p className="recording-error" role="alert">{error}</p>}
       </form>}
-    </div>}
   </div>;
 }

@@ -2809,7 +2809,7 @@ export default function App() {
           <main className={settingsOpen ? "content-stage settings-stage" : "content-stage"}>
             {settingsOpen ? (
               <SettingsPage
-                mobileSync={mobileEnabled && voiceScope && <DesktopMobileSync account={accountName} folderPath={activeFolder} state={mobileSync} onBackup={backupAccount} onSyncAll={syncAll} />}
+                mobileSync={mobileEnabled && voiceScope && <DesktopMobileSync state={mobileSync} onSyncAll={syncAll} />}
                 theme={theme}
                 onTheme={setTheme}
                 fontSize={fontSize}

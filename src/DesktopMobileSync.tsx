@@ -80,11 +80,8 @@ export function useDesktopMobileSync(key: string, scope: string | undefined, can
   };
 }
 
-export function DesktopMobileSync({ account, folderPath, state, onBackup, onSyncAll }: {
-  account: string;
-  folderPath: string | null;
+export function DesktopMobileSync({ state, onSyncAll }: {
   state: ReturnType<typeof useDesktopMobileSync>;
-  onBackup: () => Promise<boolean>;
   onSyncAll: () => Promise<void>;
 }) {
   const [open, setOpen] = useState(false);
@@ -93,23 +90,6 @@ export function DesktopMobileSync({ account, folderPath, state, onBackup, onSync
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [qr, setQr] = useState("");
-  const [confirmed, setConfirmed] = useState(false);
-  const [backedUp, setBackedUp] = useState(false);
-
-  const scopePreview = (counts: MobileSyncCounts) => <>
-    <p>当前数据文件夹：{folderPath ?? "（未打开）"}<br />当前账号：「{account}」</p>
-    <p>将同步便签 {counts.memos} 条、笔记 {counts.notes} 条、回收站 {counts.trash} 条（文字、清单和回收站状态；图片在手机上显示占位，电脑原图保留）。</p>
-  </>;
-
-  const backup = async () => {
-    setBusy(true);
-    setError("");
-    try {
-      if (await onBackup()) setBackedUp(true);
-    } catch {
-      setError("备份失败，请重试。");
-    } finally { setBusy(false); }
-  };
 
   const connect = async (event: FormEvent) => {
     event.preventDefault();
@@ -174,18 +154,8 @@ export function DesktopMobileSync({ account, folderPath, state, onBackup, onSync
         {error && <p className="recording-error" role="alert">{error}</p>}
       </> : <form onSubmit={connect}>
         <p>保存只写入本机，点「同步」后才与手机交换数据。{state.cloudSyncAccount ? "坚果云同步继续保留，两条通道点一次同步一起对账。" : ""}</p>
-        {!state.hasBinding && <>
-          {scopePreview(state.counts)}
-          <button type="button" className="btn-ghost" disabled={busy} onClick={() => void backup()}>
-            {backedUp ? "已备份完整数据" : "先备份完整数据"}
-          </button>
-          <label>
-            <input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} />
-            我已确认同步范围，重要数据已备份
-          </label>
-        </>}
         {loginFields}
-        <button className="btn-primary" disabled={busy || (!state.hasBinding && !confirmed)}>
+        <button className="btn-primary" disabled={busy}>
           {busy ? "正在连接…" : "连接同步账号"}
         </button>
         {error && <p className="recording-error" role="alert">{error}</p>}

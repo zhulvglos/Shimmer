@@ -17,6 +17,27 @@ let stripHovered = false;
 let hiding = false;
 let timeout = 0;
 let transition: Promise<void> = Promise.resolve();
+let dragToken = 0;
+let activeDragEnd: (() => void) | undefined;
+
+// Sleep/wake can swallow pointerup and leave a native positioning call
+// pending for a long time. Any sign the window regained attention ends the
+// stale drag immediately instead of waiting for that call to return.
+function resetStaleDrag() {
+  dragToken += 1;
+  activeDragEnd?.();
+  activeDragEnd = undefined;
+  moving = false;
+  hiding = false;
+  transition = Promise.resolve();
+}
+if (typeof window !== "undefined") {
+  window.addEventListener("blur", resetStaleDrag);
+  window.addEventListener("focus", resetStaleDrag);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") resetStaleDrag();
+  });
+}
 
 export function setAttachedStrip(label: string, left: boolean) {
   if (attach?.label !== label) stripHovered = false;
@@ -107,7 +128,7 @@ async function dockNearEdge(preferred: Side): Promise<Dock | undefined> {
   }
 }
 
-function animate(start: Point, end: Point, reveal = false) {
+function animate(start: Point, end: Point, reveal = false, token = dragToken) {
   const duration = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 180;
   const then = performance.now();
   return new Promise<void>((resolve, reject) => {
@@ -117,7 +138,9 @@ function animate(start: Point, end: Point, reveal = false) {
       const eased = 1 - (1 - amount) ** 3;
       const point: Point = [Math.round(start[0] + (end[0] - start[0]) * eased), Math.round(start[1] + (end[1] - start[1]) * eased)];
       try {
+        if (token !== dragToken) { resolve(); return; }
         await positionAttachedWindows(point, undefined, reveal && amount === 1);
+        if (token !== dragToken) { resolve(); return; }
         if (amount < 1) requestAnimationFrame(frame);
         else resolve();
       } catch (error) { reject(error); }
@@ -210,13 +233,15 @@ function scheduleDock(preferred: Side, returning = false, delay = 500, outsideSi
 }
 
 export function beginWindowDrag(event: ReactPointerEvent<HTMLElement>) {
-  if (!isTauri() || event.button !== 0 || moving || hiding || collapsed ||
+  if (!isTauri() || event.button !== 0 || collapsed ||
       (event.target as HTMLElement).closest("button, input, select, textarea, a")) return;
+  // A fresh pointerdown supersedes any stale drag left by sleep/wake.
+  if (moving || hiding) resetStaleDrag();
   const win = getCurrentWindow();
   const target = event.currentTarget;
   const { pointerId, screenX, screenY } = event;
   const initial = Promise.all([win.outerPosition(), cursorPosition(), win.scaleFactor(), win.isMaximized()]);
-  const pendingBeforeDrag = transition;
+  const token = ++dragToken;
   let screen = { x: screenX, y: screenY };
   let frame = 0;
   let sent = false;
@@ -226,10 +251,9 @@ export function beginWindowDrag(event: ReactPointerEvent<HTMLElement>) {
   cancelHide();
   moving = true;
 
-  const moveNative = async () => {
-    await pendingBeforeDrag;
+  const moveNative = async (final = false) => {
     const [origin, cursor, scale, maximized] = await initial;
-    if (maximized) return;
+    if (maximized || token !== dragToken || (ended && !final)) return;
     if (isUnifiedWorkspace()) {
       return positionAttachedWindows(undefined, [Math.round(cursor.x - origin.x), Math.round(cursor.y - origin.y)]);
     }
@@ -245,27 +269,35 @@ export function beginWindowDrag(event: ReactPointerEvent<HTMLElement>) {
       inFlight = moveNative().catch(() => {}).finally(() => { frame = 0; });
     });
   };
-  const stop = (ev: PointerEvent) => {
-    if (ev.pointerId !== pointerId || ended) return;
+  const finish = (ev?: PointerEvent) => {
+    if (ended) return;
     ended = true;
     target.removeEventListener("pointermove", move);
     target.removeEventListener("pointerup", stop);
     target.removeEventListener("pointercancel", stop);
     target.removeEventListener("lostpointercapture", stop);
     cancelAnimationFrame(frame);
-    void inFlight.then(async () => {
-      if (sent && ev.type === "pointerup") await moveNative();
-    }).catch(() => {}).finally(() => {
-      moving = false;
-      if (sent && ev.type === "pointerup" && isUnifiedWorkspace()) {
+    if (activeDragEnd === finish) activeDragEnd = undefined;
+    // Clear moving now; never wait for a native positioning call that
+    // sleep may have left pending. Late results check the token and are
+    // dropped instead of pulling the window back.
+    if (token === dragToken) moving = false;
+    if (sent && ev?.type === "pointerup" && token === dragToken) {
+      void inFlight.then(() => moveNative(true)).catch(() => {});
+      if (isUnifiedWorkspace()) {
         const dx = ev.screenX - screenX;
         const dy = ev.screenY - screenY;
         scheduleDock(-dy > Math.abs(dx) ? "top" : dx < 0 ? "left" : "right");
       }
-      if (dock && !collapsed) scheduleDock(dock.side, true, 100);
-      window.dispatchEvent(new Event("shimmer-drag-end"));
-    });
+    }
+    if (dock && !collapsed) scheduleDock(dock.side, true, 100);
+    window.dispatchEvent(new Event("shimmer-drag-end"));
   };
+  const stop = (ev: PointerEvent) => {
+    if (ev.pointerId !== pointerId) return;
+    finish(ev);
+  };
+  activeDragEnd = finish;
   void initial.catch(() => {});
   target.addEventListener("pointermove", move);
   target.addEventListener("pointerup", stop);

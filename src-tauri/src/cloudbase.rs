@@ -40,6 +40,11 @@ const ALLOWED_ROUTES: &[(&str, &str)] = &[
     ("POST", "/auth/v1/captcha/data"),
     ("POST", "/auth/v1/captcha/data/verify"),
     ("POST", "/auth/v1/captcha/init"),
+    ("POST", "/auth/v1/verification"),
+    ("POST", "/auth/v1/verification/verify"),
+    ("POST", "/auth/v1/signup"),
+    ("PUT", "/auth/v1/user"),
+    ("PATCH", "/auth/v1/user"),
     ("POST", "/v1/functions/shimmer-mobile-library"),
 ];
 

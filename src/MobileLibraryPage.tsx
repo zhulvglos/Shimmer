@@ -1,10 +1,11 @@
-import { lazy, Suspense, useRef, useState, type FormEvent } from "react";
+import { lazy, Suspense, useRef, useState } from "react";
 import { cardTitle, type CardKind, type LocalCard } from "./cardStore";
 import { CardLines, noteText } from "./LocalCards";
-import { cloudMobile, hasImagePlaceholders, openMobileLibrary, signInMobile, signOutMobile, signUpMobile, syncMobileLibrary, type LibraryBinding } from "./mobileLibrary";
+import { hasImagePlaceholders, openMobileLibrary, signOutMobile, syncMobileLibrary, type LibraryBinding } from "./mobileLibrary";
 import { syncCards, type Entries } from "./nutstoreSync";
 import { useMobileLibrarySync } from "./useMobileLibrarySync";
 import { BrandLogo } from "./BrandLogo";
+import { MobileAuthForm } from "./MobileAuthForm";
 import "./styles/mobile-library.css";
 
 const Editor = lazy(() => import("./NoteBody"));
@@ -22,11 +23,7 @@ export default function MobileLibraryPage() {
   const [session, setSession] = useState(() => restore<Session | null>(sessionKey, null));
   const [library, setLibrary] = useState(() => session ? restore(`shimmer.mobile-library:${session.id}`, empty()) : empty());
   const current = useRef(library);
-  const [code, setCode] = useState("");
-  const [registering, setRegistering] = useState(false);
-  const [password, setPassword] = useState("");
   const [error, setError] = useState("");
-  const [connecting, setConnecting] = useState(false);
   const [kind, setKind] = useState<CardKind>("memos");
   const [trash, setTrash] = useState(false);
   const [draft, setDraft] = useState<LocalCard | null>(null);
@@ -48,30 +45,16 @@ export default function MobileLibraryPage() {
     return true;
   });
 
-  const connect = async (event: FormEvent) => {
-    event.preventDefault();
-    setConnecting(true);
-    setError("");
-    let signedIn = false;
-    try {
-      const value = await (registering ? signUpMobile(code, password) : signInMobile(code, password));
-      signedIn = true;
-      const remote = await openMobileLibrary(value);
-      const cached = restore(`shimmer.mobile-library:${remote.id}`, empty());
-      await syncMobileLibrary(value, remote.id, () => ({
-        entries: Object.fromEntries(cached.cards.map((card) => [card.id, card])),
-        base: cached.base,
-      }), async ({ entries }, binding) => store(remote.id, { cards: syncCards(entries, []), base: binding.base }), remote);
-      const next = { code: value, id: remote.id };
-      localStorage.setItem(sessionKey, JSON.stringify(next));
-      setSession(next);
-      setCode("");
-      setPassword("");
-    } catch {
-      if (!cloudMobile) setError("连接失败，请检查测试访问码和网络。");
-      else if (signedIn) setError("账号已登录，但暂时无法读取云端笔记。");
-      else setError("闪念账号登录失败，请核对邮箱和密码后重试。");
-    } finally { setConnecting(false); }
+  const authenticated = async (value: string) => {
+    const remote = await openMobileLibrary(value);
+    const cached = restore(`shimmer.mobile-library:${remote.id}`, empty());
+    await syncMobileLibrary(value, remote.id, () => ({
+      entries: Object.fromEntries(cached.cards.map((card) => [card.id, card])),
+      base: cached.base,
+    }), async ({ entries }, binding) => store(remote.id, { cards: syncCards(entries, []), base: binding.base }), remote);
+    const next = { code: value, id: remote.id };
+    localStorage.setItem(sessionKey, JSON.stringify(next));
+    setSession(next);
   };
 
   const edit = (card: LocalCard | null) => {
@@ -96,22 +79,10 @@ export default function MobileLibraryPage() {
 
   if (!session) return <main className="mobile-library mobile-login">
     <div className="mobile-brand"><BrandLogo size={30} /><span>闪念</span></div>
-    <form className="mobile-login-card" onSubmit={connect}>
+    <div className="mobile-login-card">
       <h1>手机同步</h1>
-      <label htmlFor="mobile-code">{cloudMobile ? "闪念账号邮箱" : "测试访问码"}</label>
-      <input id="mobile-code" type={cloudMobile ? "email" : "password"} autoComplete={cloudMobile ? "username" : "off"} required value={code} onChange={(event) => setCode(event.target.value)} />
-      {cloudMobile && <>
-        <label htmlFor="mobile-password">闪念账号密码</label>
-        <input id="mobile-password" type="password" autoComplete="current-password" required value={password}
-          onChange={(event) => setPassword(event.target.value)} />
-      </>}
-      {error && <p role="alert">{error}</p>}
-      <button className="mobile-primary" disabled={connecting}>{connecting ? "正在连接…" : registering ? "注册并同步" : "登录并同步"}</button>
-      {cloudMobile && <button type="button" className="mobile-ghost" disabled={connecting}
-        onClick={() => { setRegistering(!registering); setError(""); }}>
-        {registering ? "已有账号，去登录" : "没有账号，去注册"}
-      </button>}
-    </form>
+      <MobileAuthForm variant="mobile" submitLabel="登录并同步" onAuthenticated={authenticated} />
+    </div>
   </main>;
 
   const logOut = async () => {

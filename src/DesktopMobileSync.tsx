@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState } from "react";
 import { flushFolderData, getFolderData, updateFolderData } from "./folderData";
-import { mobileEntries, cloudMobile, mobilePage, mobileEnabled, signInMobile, signOutMobile, signUpMobile, restoreLocalImages, syncMobileLibrary } from "./mobileLibrary";
+import { mobileEntries, mobilePage, mobileEnabled, signOutMobile, restoreLocalImages, syncMobileLibrary } from "./mobileLibrary";
 import { syncCards } from "./nutstoreSync";
 import { useMobileLibrarySync } from "./useMobileLibrarySync";
+import { MobileAuthForm } from "./MobileAuthForm";
 
 export type MobileSyncCounts = { memos: number; notes: number; trash: number };
 
@@ -97,25 +98,10 @@ export function DesktopMobileSync({ state, onSyncAll }: {
   state: ReturnType<typeof useDesktopMobileSync>;
   onSyncAll: () => Promise<void>;
 }) {
-  const [code, setCode] = useState("");
-  const [registering, setRegistering] = useState(false);
-  const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [qr, setQr] = useState("");
 
-  const connect = async (event: FormEvent) => {
-    event.preventDefault();
-    setBusy(true);
-    setError("");
-    try {
-      await state.connect(await (registering ? signUpMobile(code, password) : signInMobile(code, password)));
-      setCode("");
-      setPassword("");
-    } catch (error) {
-      setError(error instanceof Error ? error.message : "手机同步连接失败");
-    } finally { setBusy(false); }
-  };
 
   const disconnect = async () => {
     setBusy(true);
@@ -132,16 +118,6 @@ export function DesktopMobileSync({ state, onSyncAll }: {
       .then(setQr).catch(() => {});
   }, []);
 
-  const loginFields = <>
-    <label htmlFor="mobile-desktop-code">{cloudMobile ? "闪念账号邮箱" : "测试访问码"}</label>
-    <input id="mobile-desktop-code" className="boot-input" autoComplete={cloudMobile ? "username" : "off"} type={cloudMobile ? "email" : "password"} required
-      value={code} onChange={(event) => setCode(event.target.value)} />
-    {cloudMobile && <>
-      <label htmlFor="mobile-desktop-password">闪念账号密码</label>
-      <input id="mobile-desktop-password" className="boot-input" autoComplete="current-password" type="password" required
-        value={password} onChange={(event) => setPassword(event.target.value)} />
-    </>}
-  </>;
 
   return <div className="mobile-sync-settings">
       {state.connected ? <>
@@ -157,17 +133,10 @@ export function DesktopMobileSync({ state, onSyncAll }: {
           {busy ? "正在退出…" : "退出同步账号"}
         </button>
         {error && <p className="recording-error" role="alert">{error}</p>}
-      </> : <form onSubmit={connect}>
+      </> : <>
         <p>保存只写入本机，点「同步」后才与手机交换数据。{state.cloudSyncAccount ? "坚果云同步继续保留，两条通道点一次同步一起对账。" : ""}</p>
-        {loginFields}
-        <button className="btn-primary" disabled={busy}>
-          {busy ? "正在连接…" : registering ? "注册并连接" : "连接同步账号"}
-        </button>
-        {cloudMobile && <button type="button" className="btn-ghost" disabled={busy}
-          onClick={() => { setRegistering(!registering); setError(""); }}>
-          {registering ? "已有账号，去登录" : "没有账号，去注册"}
-        </button>}
-        {error && <p className="recording-error" role="alert">{error}</p>}
-      </form>}
+        <MobileAuthForm variant="desktop" submitLabel="连接同步账号"
+          onAuthenticated={async (value) => { await state.connect(value); }} />
+      </>}
   </div>;
 }

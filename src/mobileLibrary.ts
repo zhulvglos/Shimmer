@@ -24,10 +24,20 @@ export async function signInMobile(identity: string, password: string) {
   return "cloudbase";
 }
 
-export async function signUpMobile(identity: string, password: string) {
-  if (!cloudMobile) return identity.trim();
-  const { signUpCloudMobile } = await import("./cloudMobileLibrary");
-  await signUpCloudMobile(identity.trim(), password);
+export async function sendMobileEmailCode(email: string) {
+  const { sendEmailCode } = await import("./cloudMobileLibrary");
+  return sendEmailCode(email.trim());
+}
+
+export async function registerMobile(email: string, password: string, verificationId: string, code: string) {
+  const { registerCloudMobile } = await import("./cloudMobileLibrary");
+  await registerCloudMobile(email.trim(), password, verificationId, code);
+  return "cloudbase";
+}
+
+export async function resetMobilePassword(email: string, password: string, verificationId: string, code: string) {
+  const { resetCloudMobilePassword } = await import("./cloudMobileLibrary");
+  await resetCloudMobilePassword(email.trim(), password, verificationId, code);
   return "cloudbase";
 }
 

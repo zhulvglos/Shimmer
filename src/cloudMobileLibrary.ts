@@ -187,13 +187,63 @@ export async function signInCloudMobile(email: string, password: string) {
   if (error || !data?.session) throw new Error("闪念账号登录失败，请核对账号和密码");
 }
 
-export async function signUpCloudMobile(email: string, password: string) {
-  const { data, error } = await (auth as unknown as {
-    signUp: (input: { email: string; password: string }) =>
-      Promise<{ data?: { session?: unknown }; error?: { message?: string } }>;
-  }).signUp({ email, password });
-  if (error) throw new Error("注册失败：该邮箱可能已注册，或控制台未开启邮箱注册");
+type AuthError = { message?: string; code?: string };
+type Verification = { verification_id?: string; is_user?: boolean };
+const authApi = auth as unknown as {
+  getVerification: (input: { email: string }) => Promise<Verification & { error?: AuthError }>;
+  verify: (input: { verification_id: string; verification_code: string }) =>
+    Promise<{ verification_token?: string; error?: AuthError }>;
+  signUp: (input: { email: string; password: string; verification_code: string; verification_token: string }) =>
+    Promise<{ data?: { session?: unknown }; error?: AuthError }>;
+  signIn: (input: { username: string; verification_token: string }) =>
+    Promise<{ data?: { session?: unknown }; error?: AuthError }>;
+  updateUser: (input: { password: string }) => Promise<{ error?: AuthError }>;
+};
+
+function authMessage(error?: AuthError, fallback = "操作失败，请重试") {
+  const text = `${error?.code ?? ""} ${error?.message ?? ""}`.toLowerCase();
+  if (text.includes("already") || text.includes("exist")) return "该邮箱已注册，请直接登录";
+  if (text.includes("expired")) return "验证码已过期，请重新发送";
+  if (text.includes("verification") || text.includes("code")) return "验证码不正确，请核对后重试";
+  if (text.includes("password")) return "密码需为 8–32 位，并同时包含字母和数字";
+  if (text.includes("captcha")) return "需要完成安全验证，请稍后再试";
+  if (text.includes("rate") || text.includes("limit") || text.includes("frequent")) return "发送太频繁，请稍后再试";
+  return fallback;
+}
+
+export async function sendEmailCode(email: string) {
+  const result = await authApi.getVerification({ email });
+  if (result.error || !result.verification_id) {
+    throw new Error(authMessage(result.error, "验证码发送失败，请核对邮箱后重试"));
+  }
+  return { verificationId: result.verification_id, isUser: Boolean(result.is_user) };
+}
+
+async function verifyEmailCode(verificationId: string, code: string) {
+  const result = await authApi.verify({ verification_id: verificationId, verification_code: code.trim() });
+  if (result.error || !result.verification_token) {
+    throw new Error(authMessage(result.error, "验证码不正确，请核对后重试"));
+  }
+  return result.verification_token;
+}
+
+export async function registerCloudMobile(email: string, password: string, verificationId: string, code: string) {
+  const token = await verifyEmailCode(verificationId, code);
+  const { data, error } = await authApi.signUp({
+    email, password, verification_code: code.trim(), verification_token: token,
+  });
+  if (error) throw new Error(authMessage(error, "注册失败，请重试"));
   if (!data?.session) await signInCloudMobile(email, password);
+}
+
+export async function resetCloudMobilePassword(email: string, password: string, verificationId: string, code: string) {
+  const token = await verifyEmailCode(verificationId, code);
+  const signed = await authApi.signIn({ username: email, verification_token: token });
+  if (signed.error || !signed.data?.session) {
+    throw new Error(authMessage(signed.error, "该邮箱尚未注册，请先注册"));
+  }
+  const updated = await authApi.updateUser({ password });
+  if (updated.error) throw new Error(authMessage(updated.error, "密码重置失败，请重试"));
 }
 
 export async function signOutCloudMobile() {

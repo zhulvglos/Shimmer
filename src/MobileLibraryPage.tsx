@@ -19,6 +19,26 @@ function restore<T>(key: string, fallback: T): T {
   catch { return fallback; }
 }
 
+
+const dayLabel = (time: number) => new Intl.DateTimeFormat("zh-CN", { month: "long", day: "numeric" }).format(time);
+const stampLabel = (time: number) => new Intl.DateTimeFormat("zh-CN", {
+  month: "long", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false,
+}).format(time);
+const previewText = (card: LocalCard) => (card.kind === "memos"
+  ? card.lines.filter((line) => line.text.trim()).map((line) => `${line.done ? "☑" : "☐"} ${line.text}`).join(" ")
+  : noteText(card.body)).replace(/\s+/g, " ").trim();
+const wordCount = (card: LocalCard) => previewText(card).replace(/\s/g, "").length;
+
+function CardMeta({ card }: { card: LocalCard }) {
+  const done = card.lines.filter((line) => line.done).length;
+  const total = card.lines.filter((line) => line.text.trim()).length;
+  return <span className="mobile-card-meta">
+    {card.kind === "memos" && <span className="mobile-card-count">☑{done}/{total}</span>}
+    {card.tags.map((tag) => <span key={tag} className="mobile-tag">{tag}</span>)}
+    {card.kind === "notes" && <span>约 {wordCount(card)} 字</span>}
+  </span>;
+}
+
 export default function MobileLibraryPage() {
   const [session, setSession] = useState(() => restore<Session | null>(sessionKey, null));
   const [library, setLibrary] = useState(() => session ? restore(`shimmer.mobile-library:${session.id}`, empty()) : empty());
@@ -108,6 +128,7 @@ export default function MobileLibraryPage() {
     </header>
     {draft ? <section className="mobile-edit">
       <h1>{draft.kind === "notes" ? "编辑笔记" : "编辑便签"}</h1>
+      <CardMeta card={draft} />
       <label htmlFor="mobile-title">标题</label>
       <input id="mobile-title" value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} />
       {draft.kind === "memos" ? <CardLines lines={draft.lines} update={(lines) => setDraft({ ...draft, lines })} /> :
@@ -117,6 +138,7 @@ export default function MobileLibraryPage() {
         </> : <Suspense fallback={<p>正在打开编辑器…</p>}>
           <Editor initial={draft.body} update={(body) => setDraft({ ...draft, body })} allowImages={false} />
         </Suspense>}
+      <p className="mobile-card-stamp">上次修改 {stampLabel(draft.updatedAt)}</p>
       {error && <p role="alert">{error}</p>}
       <div className="mobile-edit-actions">
         {current.current.cards.some(({ id }) => id === draft.id) &&
@@ -139,12 +161,11 @@ export default function MobileLibraryPage() {
         {cards.map((card) => <article key={card.id} className="mobile-card">
           {trash ? <div><strong>{cardTitle(card)}</strong>
             <button type="button" disabled={syncing} onClick={() => save({ ...card, deletedAt: undefined })}>恢复</button></div> :
-            <button type="button" disabled={syncing} onClick={() => edit(card)}><strong>{cardTitle(card)}</strong>
-              <span className="mobile-card-preview">{card.kind === "memos"
-                ? card.lines.filter((line) => line.text.trim()).map((line) => `${line.done ? "☑" : "☐"} ${line.text}`).join("\n")
-                : noteText(card.body)}</span>
-              <span className="mobile-card-meta">{new Intl.DateTimeFormat("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(card.updatedAt)}
-                {card.tags.length ? ` · ${card.tags.map((tag) => `#${tag}`).join(" ")}` : ""}</span>
+            <button type="button" disabled={syncing} onClick={() => edit(card)}>
+              <span className="mobile-card-head"><strong>{cardTitle(card)}</strong>
+                <span className="mobile-card-side">{card.favorite ? "★" : "☆"} {dayLabel(card.updatedAt)} ⌄</span></span>
+              <CardMeta card={card} />
+              <span className="mobile-card-preview">{previewText(card)}</span>
             </button>}
         </article>)}
       </section>

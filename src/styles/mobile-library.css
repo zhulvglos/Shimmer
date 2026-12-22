@@ -69,7 +69,7 @@ body.mobile-library-view, body.mobile-library-view #root {
 .mobile-card strong { font-size: 16px; overflow-wrap: anywhere; }
 .mobile-card-preview {
   color: var(--muted); font-size: 14px; white-space: pre-line; overflow-wrap: anywhere;
-  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
 .mobile-card-meta { color: var(--faint); font-size: 12px; }
 .mobile-empty, .mobile-editor-hint { color: var(--muted); }
@@ -88,3 +88,11 @@ body.mobile-library-view, body.mobile-library-view #root {
 .mobile-edit-actions .mobile-primary { flex: 1; }
 .mobile-library [role="alert"], .mobile-library .mobile-trash { color: var(--danger); }
 .mobile-library .mobile-trash { background: var(--surface); }
+
+.mobile-card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.mobile-card-head strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mobile-card-side { color: var(--muted); font-size: 13px; white-space: nowrap; }
+.mobile-card-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; }
+.mobile-tag { background: var(--panel-soft); border-radius: 6px; padding: 1px 7px; color: var(--accent); }
+.mobile-card-count { color: var(--accent); font-weight: 650; }
+.mobile-card-stamp { color: var(--faint); font-size: 13px; text-align: right; margin: 0; }

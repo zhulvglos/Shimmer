@@ -24,6 +24,13 @@ export async function signInMobile(identity: string, password: string) {
   return "cloudbase";
 }
 
+export async function signUpMobile(identity: string, password: string) {
+  if (!cloudMobile) return identity.trim();
+  const { signUpCloudMobile } = await import("./cloudMobileLibrary");
+  await signUpCloudMobile(identity.trim(), password);
+  return "cloudbase";
+}
+
 export async function signOutMobile() {
   if (cloudMobile) await (await import("./cloudMobileLibrary")).signOutCloudMobile();
 }

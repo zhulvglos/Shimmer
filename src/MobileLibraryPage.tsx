@@ -1,7 +1,7 @@
 import { lazy, Suspense, useRef, useState, type FormEvent } from "react";
 import { cardTitle, type CardKind, type LocalCard } from "./cardStore";
 import { CardLines, noteText } from "./LocalCards";
-import { cloudMobile, hasImagePlaceholders, openMobileLibrary, signInMobile, signOutMobile, syncMobileLibrary, type LibraryBinding } from "./mobileLibrary";
+import { cloudMobile, hasImagePlaceholders, openMobileLibrary, signInMobile, signOutMobile, signUpMobile, syncMobileLibrary, type LibraryBinding } from "./mobileLibrary";
 import { syncCards, type Entries } from "./nutstoreSync";
 import { useMobileLibrarySync } from "./useMobileLibrarySync";
 import { BrandLogo } from "./BrandLogo";
@@ -23,6 +23,7 @@ export default function MobileLibraryPage() {
   const [library, setLibrary] = useState(() => session ? restore(`shimmer.mobile-library:${session.id}`, empty()) : empty());
   const current = useRef(library);
   const [code, setCode] = useState("");
+  const [registering, setRegistering] = useState(false);
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [connecting, setConnecting] = useState(false);
@@ -53,7 +54,7 @@ export default function MobileLibraryPage() {
     setError("");
     let signedIn = false;
     try {
-      const value = await signInMobile(code, password);
+      const value = await (registering ? signUpMobile(code, password) : signInMobile(code, password));
       signedIn = true;
       const remote = await openMobileLibrary(value);
       const cached = restore(`shimmer.mobile-library:${remote.id}`, empty());
@@ -105,7 +106,11 @@ export default function MobileLibraryPage() {
           onChange={(event) => setPassword(event.target.value)} />
       </>}
       {error && <p role="alert">{error}</p>}
-      <button className="mobile-primary" disabled={connecting}>{connecting ? "正在连接…" : "登录并同步"}</button>
+      <button className="mobile-primary" disabled={connecting}>{connecting ? "正在连接…" : registering ? "注册并同步" : "登录并同步"}</button>
+      {cloudMobile && <button type="button" className="mobile-ghost" disabled={connecting}
+        onClick={() => { setRegistering(!registering); setError(""); }}>
+        {registering ? "已有账号，去登录" : "没有账号，去注册"}
+      </button>}
     </form>
   </main>;
 

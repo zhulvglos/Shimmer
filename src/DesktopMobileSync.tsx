@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { flushFolderData, getFolderData, updateFolderData } from "./folderData";
-import { mobileEntries, cloudMobile, mobilePage, mobileEnabled, signInMobile, signOutMobile, restoreLocalImages, syncMobileLibrary } from "./mobileLibrary";
+import { mobileEntries, cloudMobile, mobilePage, mobileEnabled, signInMobile, signOutMobile, signUpMobile, restoreLocalImages, syncMobileLibrary } from "./mobileLibrary";
 import { syncCards } from "./nutstoreSync";
 import { useMobileLibrarySync } from "./useMobileLibrarySync";
 
@@ -98,6 +98,7 @@ export function DesktopMobileSync({ state, onSyncAll }: {
   onSyncAll: () => Promise<void>;
 }) {
   const [code, setCode] = useState("");
+  const [registering, setRegistering] = useState(false);
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -108,7 +109,7 @@ export function DesktopMobileSync({ state, onSyncAll }: {
     setBusy(true);
     setError("");
     try {
-      await state.connect(await signInMobile(code, password));
+      await state.connect(await (registering ? signUpMobile(code, password) : signInMobile(code, password)));
       setCode("");
       setPassword("");
     } catch (error) {
@@ -160,8 +161,12 @@ export function DesktopMobileSync({ state, onSyncAll }: {
         <p>保存只写入本机，点「同步」后才与手机交换数据。{state.cloudSyncAccount ? "坚果云同步继续保留，两条通道点一次同步一起对账。" : ""}</p>
         {loginFields}
         <button className="btn-primary" disabled={busy}>
-          {busy ? "正在连接…" : "连接同步账号"}
+          {busy ? "正在连接…" : registering ? "注册并连接" : "连接同步账号"}
         </button>
+        {cloudMobile && <button type="button" className="btn-ghost" disabled={busy}
+          onClick={() => { setRegistering(!registering); setError(""); }}>
+          {registering ? "已有账号，去登录" : "没有账号，去注册"}
+        </button>}
         {error && <p className="recording-error" role="alert">{error}</p>}
       </form>}
   </div>;

@@ -187,6 +187,15 @@ export async function signInCloudMobile(email: string, password: string) {
   if (error || !data?.session) throw new Error("闪念账号登录失败，请核对账号和密码");
 }
 
+export async function signUpCloudMobile(email: string, password: string) {
+  const { data, error } = await (auth as unknown as {
+    signUp: (input: { email: string; password: string }) =>
+      Promise<{ data?: { session?: unknown }; error?: { message?: string } }>;
+  }).signUp({ email, password });
+  if (error) throw new Error("注册失败：该邮箱可能已注册，或控制台未开启邮箱注册");
+  if (!data?.session) await signInCloudMobile(email, password);
+}
+
 export async function signOutCloudMobile() {
   await auth.signOut();
 }

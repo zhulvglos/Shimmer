@@ -94,7 +94,9 @@ function SwipeCard({ card, disabled, revealed, setRevealed, edit, remove }: {
         setOffset(Math.max(-swipeWidth, Math.min(0, (revealed ? -swipeWidth : 0) + dx)));
       }}
       onPointerUp={finish} onPointerCancel={(event) => finish(event, true)}
-      onLostPointerCapture={(event) => finish(event, true)}
+      onLostPointerCapture={(event) => {
+        if (event.target === event.currentTarget) finish(event, true);
+      }}
       onKeyDown={(event) => {
         if (event.key === "ArrowLeft" || event.key === "Escape") {
           event.preventDefault();

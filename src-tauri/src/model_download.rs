@@ -2,28 +2,46 @@ const MODEL_URL: &str =
     "https://www.modelscope.cn/models/cloudlnk/whisper.cpp/file/view/master/ggml-large-v3.bin";
 
 pub fn open_download_page() -> Result<(), String> {
-    #[cfg(windows)]
-    let browser = "explorer.exe";
+    open_https(MODEL_URL)
+}
+
+fn open_https(address: &str) -> Result<(), String> {
+    let url = tauri::Url::parse(address).map_err(|_| "网页链接无效")?;
+    if url.scheme() != "https" || url.host_str().is_none() ||
+        !url.username().is_empty() || url.password().is_some() {
+        return Err("只能打开有效的 HTTPS 网页链接".into());
+    }
+    open_in_default_browser(url.as_str()).map_err(|_| "无法打开默认浏览器".into())
+}
+
+#[cfg(windows)]
+fn open_in_default_browser(url: &str) -> Result<(), ()> {
+    use std::ptr::null;
+    use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+
+    let verb = [b'o' as u16, b'p' as u16, b'e' as u16, b'n' as u16, 0];
+    let address: Vec<u16> = url.encode_utf16().chain(std::iter::once(0)).collect();
+    // ShellExecute dispatches HTTPS to the registered browser and returns an error code <= 32.
+    let result = unsafe {
+        ShellExecuteW(std::ptr::null_mut(), verb.as_ptr(), address.as_ptr(), null(), null(), SW_SHOWNORMAL)
+    };
+    if (result as isize) > 32 { Ok(()) } else { Err(()) }
+}
+
+#[cfg(not(windows))]
+fn open_in_default_browser(url: &str) -> Result<(), ()> {
     #[cfg(target_os = "macos")]
     let browser = "open";
     #[cfg(all(unix, not(target_os = "macos")))]
     let browser = "xdg-open";
-    std::process::Command::new(browser).arg(MODEL_URL).spawn()
-        .map(|_| ()).map_err(|_| "无法打开阿里云模型下载页".into())
+    std::process::Command::new(browser).arg(url).spawn()
+        .map(|_| ()).map_err(|_| ())
 }
 
 #[tauri::command]
 pub fn open_external_url(window: tauri::WebviewWindow, url: String) -> Result<(), String> {
     crate::folder_data::check_main(&window)?;
-    if !url.starts_with("https://") { return Err("只能打开 https 链接".into()); }
-    #[cfg(windows)]
-    let browser = "explorer.exe";
-    #[cfg(target_os = "macos")]
-    let browser = "open";
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let browser = "xdg-open";
-    std::process::Command::new(browser).arg(&url).spawn()
-        .map(|_| ()).map_err(|_| "无法打开浏览器".into())
+    open_https(&url)
 }
 
 #[tauri::command]

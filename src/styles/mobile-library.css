@@ -57,15 +57,25 @@ html:has(body.mobile-library-view), body.mobile-library-view, body.mobile-librar
   background: var(--accent-bg, var(--accent)); color: #3e2681;
   box-shadow: 0 3px 7px rgb(62 38 129 / 9%);
 }
+.mobile-tabs button, .mobile-library .mobile-icon-button { display: grid; place-items: center; }
+.mobile-tabs svg, .mobile-icon-button svg, .mobile-swipe-delete svg { width: 20px; height: 20px; }
+.mobile-tabs svg:not([class]) { fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
+.mobile-library .mobile-icon-button { min-width: 44px; padding: 0; }
 .mobile-list-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .mobile-card { margin-block: 8px; }
-.mobile-card > button, .mobile-card > div {
+.mobile-library .mobile-card-face, .mobile-trash-row {
   width: 100%; text-align: left; padding: 13px 14px;
-  background: var(--note); border: 1px solid var(--border); border-radius: 14px;
+  background: var(--note); border: 1px solid var(--border); border-radius: 14px; color: var(--text);
   box-sizing: border-box;
 }
-.mobile-card > button { display: grid; gap: 5px; }
-.mobile-card > div { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.mobile-swipe-card { position: relative; overflow: hidden; border-radius: 14px; }
+.mobile-library .mobile-card-face { position: relative; z-index: 1; display: grid; gap: 5px; touch-action: pan-y; transition: transform .18s ease; }
+.mobile-library .mobile-card-face.is-dragging { transition: none; }
+.mobile-library .mobile-swipe-delete {
+  position: absolute; inset: 0 0 0 auto; width: 76px; display: grid; place-items: center;
+  background: var(--danger-bg); color: white; border: 0; border-radius: 0 14px 14px 0; opacity: 1;
+}
+.mobile-swipe-delete:focus-visible { outline-offset: -4px; }
 .mobile-card strong { font-size: 16px; overflow-wrap: anywhere; }
 .mobile-card-preview {
   color: var(--muted); font-size: 14px; white-space: pre-line; overflow-wrap: anywhere;
@@ -98,6 +108,11 @@ html:has(body.mobile-library-view), body.mobile-library-view, body.mobile-librar
 .mobile-card-stamp { color: var(--faint); font-size: 13px; text-align: right; margin: 0; }
 
 .mobile-library input[type="checkbox"] { width: 18px; height: 18px; min-height: 0; padding: 0; flex: none; accent-color: var(--accent); }
-.mobile-trash-actions { display: flex; gap: 8px; }
+.mobile-trash-tools { display: flex; align-items: center; gap: 4px; }
+.mobile-trash-tools > button { padding-inline: 8px; white-space: nowrap; }
+.mobile-library .mobile-trash-row { display: flex; align-items: center; gap: 10px; color: var(--text); }
+.mobile-trash-info { flex: 1; min-width: 0; display: grid; justify-items: start; gap: 3px; }
+.mobile-trash-info .mobile-card-head { width: 100%; }
+.mobile-trash-days { color: var(--danger); font-size: 13px; }
 .mobile-kind { background: var(--panel-soft); border-radius: 6px; padding: 1px 7px; color: var(--muted); font-size: 12px; }
 .mobile-reminder { color: var(--accent); font-weight: 650; }

@@ -121,6 +121,12 @@ export async function reconcileMobileLibrary(local: LibraryState, remote: Entrie
     const theirs = Object.hasOwn(remote, id) ? remote[id] : undefined;
     if (theirs === undefined) { entries[id] = ours; continue; }
     if (localHashes[id] === remoteHashes[id] || localHashes[id] === local.base[id]) continue;
+    // Keep an explicit permanent deletion across devices, including a stale edit of the same card.
+    if (ours && isDeletion(ours) && (!theirs || !isDeletion(theirs) || ours.removedAt > theirs.removedAt)) {
+      entries[id] = ours;
+      continue;
+    }
+    if (theirs && isDeletion(theirs)) continue;
     if (remoteHashes[id] === local.base[id]) { entries[id] = ours; continue; }
 
     // Keep the cloud ID stable. Concurrent edits get a repeatable copy ID, even on retry.

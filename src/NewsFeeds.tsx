@@ -3,7 +3,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { Chevron, type OnlineEngine } from "./App";
 import {
   NEWS_CATEGORIES, activeStories, articleText, batch, dateLabel, deadlineTime, localized, measureExpired,
-  orderStories, processNewsText, readLocal, readSource, saveLocal, type Category, type Measure, type NewsStory,
+  orderStories, processNewsText, readLocal, readSource, saveLocal, httpsUrl, type Category, type Measure, type NewsStory,
 } from "./newsData";
 import { NEWS_FEEDS } from "./newsSources";
 import { readNewsText, refreshNews, saveNewsText, useNewsFeedStore } from "./newsFeedStore";
@@ -22,12 +22,17 @@ function RefreshIcon() {
 }
 
 function SourceLink({ url, children }: { url: string; children: string }) {
+  const [failed, setFailed] = useState(false);
+  if (!httpsUrl(url)) return <small>暂无有效链接</small>;
   const open = (event: MouseEvent<HTMLAnchorElement>) => {
     if (!isTauri()) return;
     event.preventDefault();
-    void invoke("open_external_url", { url }).catch(() => {});
+    setFailed(false);
+    void invoke("open_external_url", { url }).catch(() => setFailed(true));
   };
-  return <a href={url} target="_blank" rel="noopener noreferrer" onClick={open}>{children}</a>;
+  return <><a href={url} target="_blank" rel="noopener noreferrer" onClick={open}>{children}</a>
+    {failed && <small role="alert">无法打开默认浏览器，请重试。</small>}
+  </>;
 }
 
 export function SocialNews() {

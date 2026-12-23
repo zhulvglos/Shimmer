@@ -1,7 +1,7 @@
 /* 手机网页：与 Windows 闪念共用 themes.css 的主题变量（默认星暮紫蓝），
  * 单列触屏布局。安全区与软键盘：顶栏吸顶、编辑操作栏吸底，
  * 输入字号 16px 避免 iOS Safari 聚焦自动放大。 */
-body.mobile-library-view, body.mobile-library-view #root {
+html:has(body.mobile-library-view), body.mobile-library-view, body.mobile-library-view #root {
   min-height: 100dvh; height: auto; overflow: auto; background: var(--canvas);
 }
 .mobile-library {
@@ -96,3 +96,8 @@ body.mobile-library-view, body.mobile-library-view #root {
 .mobile-tag { background: var(--panel-soft); border-radius: 6px; padding: 1px 7px; color: var(--accent); }
 .mobile-card-count { color: var(--accent); font-weight: 650; }
 .mobile-card-stamp { color: var(--faint); font-size: 13px; text-align: right; margin: 0; }
+
+.mobile-library input[type="checkbox"] { width: 18px; height: 18px; min-height: 0; padding: 0; flex: none; accent-color: var(--accent); }
+.mobile-trash-actions { display: flex; gap: 8px; }
+.mobile-kind { background: var(--panel-soft); border-radius: 6px; padding: 1px 7px; color: var(--muted); font-size: 12px; }
+.mobile-reminder { color: var(--accent); font-weight: 650; }

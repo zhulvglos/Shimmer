@@ -36,6 +36,7 @@ function CardMeta({ card }: { card: LocalCard }) {
     {card.kind === "memos" && <span className="mobile-card-count">☑{done}/{total}</span>}
     {card.tags.map((tag) => <span key={tag} className="mobile-tag">{tag}</span>)}
     {card.kind === "notes" && <span>约 {wordCount(card)} 字</span>}
+    {card.reminderAt && <span className="mobile-reminder">{stampLabel(card.reminderAt)} 🔔</span>}
   </span>;
 }
 
@@ -97,6 +98,14 @@ export default function MobileLibraryPage() {
     } catch { setError("手机存储不足。本次编辑仍在，请重试保存。"); }
   };
 
+  const purge = (targets: LocalCard[]) => {
+    if (!session || !targets.length) return;
+    if (!window.confirm(targets.length > 1 ? `彻底删除回收站全部 ${targets.length} 条？删除后无法恢复。` : "彻底删除这一条？删除后无法恢复。")) return;
+    const ids = new Set(targets.map((card) => card.id));
+    store(session.id, { ...current.current, cards: current.current.cards.map((card) =>
+      ids.has(card.id) ? { ...card, deletedAt: Date.now() - 31 * 86400000, updatedAt: Date.now() } : card) });
+  };
+
   if (!session) return <main className="mobile-library mobile-login">
     <div className="mobile-brand"><BrandLogo size={30} /><span>闪念</span></div>
     <div className="mobile-login-card">
@@ -114,7 +123,9 @@ export default function MobileLibraryPage() {
     } catch { setError("退出失败，请重试。"); }
   };
 
-  const cards = library.cards.filter((card) => card.kind === kind && !!card.deletedAt === trash)
+  const cards = library.cards.filter((card) => trash
+    ? !!card.deletedAt && Date.now() - card.deletedAt < 30 * 86400000
+    : card.kind === kind && !card.deletedAt)
     .sort((a, b) => b.updatedAt - a.updatedAt);
   const imageNote = !!draft && hasImagePlaceholders(draft.body);
   return <main className="mobile-library">
@@ -127,9 +138,8 @@ export default function MobileLibraryPage() {
         </div>}
     </header>
     {draft ? <section className="mobile-edit">
-      <h1>{draft.kind === "notes" ? "编辑笔记" : "编辑便签"}</h1>
+      <h1>{draft.kind === "notes" ? "编辑笔记" : "编辑便签"} <span className="mobile-card-side">{draft.favorite ? "★" : "☆"} {dayLabel(draft.updatedAt)}</span></h1>
       <CardMeta card={draft} />
-      <label htmlFor="mobile-title">标题</label>
       <input id="mobile-title" value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} />
       {draft.kind === "memos" ? <CardLines lines={draft.lines} update={(lines) => setDraft({ ...draft, lines })} /> :
         imageNote ? <>
@@ -153,14 +163,22 @@ export default function MobileLibraryPage() {
       </nav>
       <section className="mobile-list">
         <div className="mobile-list-heading">
-          <h1>{trash ? "回收站" : kind === "notes" ? "笔记" : "便签"}</h1>
-          {!trash && <button type="button" className="mobile-primary" disabled={syncing} onClick={create}>新建</button>}
+          {!trash && <h1>{kind === "notes" ? "笔记" : "便签"}</h1>}
+          {trash
+            ? <button type="button" className="mobile-ghost" disabled={syncing || !cards.length} onClick={() => purge(cards)}>全部清空</button>
+            : <button type="button" className="mobile-primary" disabled={syncing} onClick={create}>新建</button>}
         </div>
         {error && <p role="alert">{error}</p>}
         {!cards.length && <p className="mobile-empty">{trash ? "回收站是空的" : `还没有${kind === "notes" ? "笔记" : "便签"}`}</p>}
         {cards.map((card) => <article key={card.id} className="mobile-card">
-          {trash ? <div><strong>{cardTitle(card)}</strong>
-            <button type="button" disabled={syncing} onClick={() => save({ ...card, deletedAt: undefined })}>恢复</button></div> :
+          {trash ? <div>
+            <span><strong>{cardTitle(card)}</strong> <span className="mobile-kind">{card.kind === "notes" ? "笔记" : "便签"}</span>
+              <span className="mobile-card-side"> {dayLabel(card.deletedAt ?? card.updatedAt)}</span><br />
+              <CardMeta card={card} /> <span>还剩 {Math.max(0, Math.ceil(((card.deletedAt ?? Date.now()) + 30 * 86400000 - Date.now()) / 86400000))} 天</span></span>
+            <span className="mobile-trash-actions">
+              <button type="button" disabled={syncing} onClick={() => save({ ...card, deletedAt: undefined })}>恢复</button>
+              <button type="button" disabled={syncing} onClick={() => purge([card])}>彻底删除</button>
+            </span></div> :
             <button type="button" disabled={syncing} onClick={() => edit(card)}>
               <span className="mobile-card-head"><strong>{cardTitle(card)}</strong>
                 <span className="mobile-card-side">{card.favorite ? "★" : "☆"} {dayLabel(card.updatedAt)} ⌄</span></span>

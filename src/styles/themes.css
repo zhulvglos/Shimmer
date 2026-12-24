@@ -1247,5 +1247,31 @@ body.caption-overlay-body { background: transparent; overflow: hidden; }
 
 .mobile-sync-settings form, .mobile-sync-settings { display: grid; gap: 8px; justify-items: start; }
 .mobile-sync-settings a { color: var(--accent); }
-.news-domain-picker { display: flex; flex-wrap: wrap; gap: 6px 14px; padding: 8px 12px; }
-.news-domain-picker label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+.news-interest-actions { display: flex; align-items: center; flex: none; gap: 3px; }
+.news-interest-actions .count-export { width: 23px; padding: 0; }
+.news-domain-action {
+  display: inline-flex; align-items: center; gap: 2px; min-height: 26px; padding: 0 2px;
+  white-space: nowrap; border: 0; border-radius: 7px; background: transparent;
+  color: var(--muted); font-size: var(--font-sm);
+}
+.news-domain-action:hover, .news-domain-action[aria-expanded="true"] { color: var(--accent); }
+.news-domain-action svg { width: 12px; height: 12px; }
+.news-domain-picker:not([hidden]) {
+  display: flex; flex-wrap: wrap; gap: 6px; padding: 8px;
+  border: 1px solid var(--border); border-radius: 9px; background: var(--panel-soft);
+}
+.news-domain-picker button {
+  display: inline-flex; align-items: center; gap: 5px; min-height: 24px; padding: 2px 8px;
+  border: 1px solid var(--border); border-radius: 999px; background: var(--surface);
+  color: var(--muted); font-size: var(--font-sm); white-space: nowrap;
+}
+.news-domain-picker button[aria-pressed="true"] {
+  background: var(--panel); color: var(--accent); font-weight: 650;
+}
+.personal-setting.set-row-wrap > .set-row { border-radius: 9px; }
+:root[data-theme="starlit_purple_blue"] .set-group-title--news + .set-row-wrap .set-icon { background: var(--panel-soft); }
+.personal-dialog { width: min(327px, calc(100% - 32px)); padding: 18px; }
+.personal-dialog::backdrop { background: rgb(24 17 43 / 24%); }
+.personal-dialog .confirm-title { margin: 0; font-size: var(--font-nav); font-weight: 650; line-height: 1.4; }
+.personal-dialog .btn-ghost { border-color: transparent; }
+.personal-dialog-error { margin: 5px 0 0; color: var(--danger); font-size: var(--font-sm); }

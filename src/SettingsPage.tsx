@@ -108,39 +108,70 @@ const REVIEW_OPTIONS = [
 
 function PersonalToggle({ showToast }: { showToast: (text: string, ms?: number) => void }) {
   const [unlocked, setUnlocked] = useState(personalUnlocked);
-  const [asking, setAsking] = useState(false);
   const [pass, setPass] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const pending = useRef(false);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const input = useRef<HTMLInputElement>(null);
   const notify = () => window.dispatchEvent(new Event("shimmer-personal"));
   return (
-    <div className="set-row-wrap">
+    <div className="set-row-wrap personal-setting">
       <div className="set-row">
+        <span className="set-icon"><FigIcon name="settings-summary" /></span>
         <span className="set-texts">
           <span className="set-title">个人功能</span>
-          <span className="set-sub">热点榜与社交平台榜入口</span>
+          <span className="set-sub">应用热榜与社交热点榜</span>
         </span>
         <button type="button" role="switch" aria-checked={unlocked} aria-label="个人功能"
           className="set-switch"
           onClick={() => {
             if (unlocked) { lockPersonal(); setUnlocked(false); notify(); }
-            else setAsking(true);
+            else { dialog.current?.showModal(); input.current?.focus(); }
           }} />
       </div>
-      {asking && !unlocked && (
-        <div className="set-row">
-          <input type="password" value={pass} autoFocus placeholder="输入口令" aria-label="个人功能口令"
-            onChange={(e) => setPass(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Enter") void submit(); }} />
-          <button type="button" onClick={() => void submit()}>打开</button>
-          <button type="button" onClick={() => { setAsking(false); setPass(""); }}>取消</button>
-        </div>
-      )}
+      <dialog ref={dialog} className="modal-box personal-dialog" aria-labelledby="personal-dialog-title"
+        aria-describedby="personal-dialog-description"
+        onCancel={(event) => { if (pending.current) event.preventDefault(); }}
+        onClose={() => { setPass(""); setError(""); }}>
+        <form onSubmit={(event) => { event.preventDefault(); void submit(); }}>
+          <h2 className="confirm-title" id="personal-dialog-title">开启个人功能</h2>
+          <p className="confirm-text" id="personal-dialog-description">输入口令后，新闻页将显示应用热榜和社交热点榜。</p>
+          <input ref={input} className="boot-input modal-input" type="password" value={pass} placeholder="输入口令"
+            aria-label="个人功能口令" aria-invalid={!!error} aria-describedby={error ? "personal-dialog-error" : undefined}
+            autoComplete="off" readOnly={busy}
+            onChange={(event) => { setPass(event.target.value); setError(""); }} />
+          {error && <p role="alert" id="personal-dialog-error" className="personal-dialog-error">{error}</p>}
+          <div className="modal-actions">
+            <button className="btn-ghost" type="button" disabled={busy} onClick={() => dialog.current?.close()}>取消</button>
+            <button className="btn-primary" type="submit" disabled={busy || !pass.trim()}>{busy ? "验证中…" : "开启"}</button>
+          </div>
+        </form>
+      </dialog>
     </div>
   );
   async function submit() {
-    if (await tryUnlock(pass)) {
-      setUnlocked(true); setAsking(false); setPass(""); notify();
+    if (pending.current || !pass.trim()) return;
+    pending.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      if (!await tryUnlock(pass)) {
+        setError("口令不正确，请重试。");
+        input.current?.focus();
+        input.current?.select();
+        return;
+      }
+      setUnlocked(true);
+      dialog.current?.close();
+      notify();
       showToast("个人功能已打开");
-    } else showToast("口令不对");
+    } catch {
+      setError("暂时无法验证口令，请重试。");
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
   }
 }
 
@@ -651,6 +682,7 @@ export function SettingsPage({
           </div>
         </div>
 
+        <div className="set-group-title set-group-title--news">新闻</div>
         <PersonalToggle showToast={showToast} />
       </div>
     </div>

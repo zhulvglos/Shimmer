@@ -280,19 +280,24 @@ export function InterestNews({ domain, onDomain, engine }: {
       <span>{current ? `${current.name} · ${current.stories.length} 条` : `兴趣 · ${all.length} 类`}</span>
       {current ? <button type="button" className="count-export news-back-action" aria-label="返回兴趣总览" onClick={() => onDomain(null)}>
         <Chevron dir="left" />
-      </button> : <>
-        <button type="button" className="count-export" aria-label="选择领域" aria-expanded={pickerOpen}
-          onClick={() => setPickerOpen((open) => !open)}>领域</button>
+      </button> : <div className="news-interest-actions">
+        <button type="button" className="news-domain-action" aria-label="选择领域" aria-expanded={pickerOpen}
+          aria-controls="news-domain-picker" onClick={() => setPickerOpen((open) => !open)}>
+          领域<Chevron dir={pickerOpen ? "up" : "down"} />
+        </button>
         <button type="button" className="count-export" aria-label="刷新兴趣资讯" disabled={busy}
           onClick={() => { setNow(Date.now()); void refreshNews(true); }}><RefreshIcon /></button>
-      </>}
+      </div>}
     </div>
-    {!current && pickerOpen && <div className="news-domain-picker" role="group" aria-label="选择关心的领域">
-      {NEWS_CATEGORIES.map((item) => <label key={item.id}>
-        <input type="checkbox" checked={picked.includes(item.id)}
-          disabled={picked.length === 1 && picked.includes(item.id)}
-          onChange={() => toggleCategory(item.id)} /> {item.name}
-      </label>)}
+    {!current && <div id="news-domain-picker" className="news-domain-picker" hidden={!pickerOpen}
+      role="group" aria-label="选择关心的领域">
+      {NEWS_CATEGORIES.map((item) => {
+        const selected = picked.includes(item.id);
+        return <button type="button" key={item.id} aria-pressed={selected}
+          disabled={picked.length === 1 && selected} onClick={() => toggleCategory(item.id)}>
+          {item.name}{selected && <span aria-hidden="true">✓</span>}
+        </button>;
+      })}
     </div>}
     {current ? <>
       {current.measures.length > 0 && <MeasuresCard key={current.id} category={current.id}

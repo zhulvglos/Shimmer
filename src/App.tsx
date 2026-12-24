@@ -316,8 +316,8 @@ const SUBNAV: Record<TabId, SubDef[]> = {
   ],
   news: [
     { id: "interest", icon: "secondary-ai-news", title: "兴趣资讯" },
-    { id: "hot", icon: "secondary-hot", title: "热点榜", muted: true },
-    { id: "model", icon: "secondary-social", title: "社交平台榜", muted: true },
+    { id: "hot", icon: "secondary-hot", title: "应用热榜", muted: true },
+    { id: "model", icon: "secondary-social", title: "社交热点榜", muted: true },
   ],
 };
 
@@ -1575,13 +1575,8 @@ function TabContent({
     setHotOpen((cur) => (cur.includes(idx) ? cur.filter((x) => x !== idx) : [...cur, idx]));
   };
 
-  const [, setPersonalTick] = useState(0);
-  useEffect(() => {
-    const bump = () => setPersonalTick((n) => n + 1);
-    window.addEventListener("shimmer-personal", bump);
-    return () => window.removeEventListener("shimmer-personal", bump);
-  }, []);
-  const subnav = tab === "news" && !personalUnlocked()
+  const showPersonal = personalUnlocked();
+  const subnav = tab === "news" && !showPersonal
     ? SUBNAV.news.filter((item) => item.id === "interest") : SUBNAV[tab];
   const countLabel = COUNT_LABEL[tab][sub] ?? "";
   const emptyText = EMPTY_TEXT[tab][sub] ?? "";
@@ -1669,7 +1664,7 @@ function TabContent({
       {tab === "recording" && recordingPanel(false)}
       {tab === "news" ? (
         <NewsContent
-          sub={personalUnlocked() ? sub : "interest"}
+          sub={showPersonal ? sub : "interest"}
           domain={newsDomain}
           onDomain={setNewsDomain}
           region={hotRegion}
@@ -1737,6 +1732,17 @@ export default function App() {
     recording: "",
     news: "interest",
   });
+  const [showPersonalNews, setShowPersonalNews] = useState(personalUnlocked);
+  const updatePersonalNews = useEffectEvent(() => {
+    const unlocked = personalUnlocked();
+    setShowPersonalNews(unlocked);
+    if (!unlocked && subByTab.news !== "interest") setSubByTab({ ...subByTab, news: "interest" });
+  });
+  useEffect(() => {
+    const update = () => updatePersonalNews();
+    window.addEventListener("shimmer-personal", update);
+    return () => window.removeEventListener("shimmer-personal", update);
+  }, []);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [selectedCard, setSelectedCard] = useState<string | null>(null);
   const [loadingFolder, setLoadingFolder] = useState(() => isTauri() && boot === null && !!activeFolder);
@@ -2277,6 +2283,7 @@ export default function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
+      if (target?.closest("dialog[open]")) return;
       const inField =
         !!target &&
         (target.tagName === "INPUT" ||
@@ -2689,7 +2696,7 @@ export default function App() {
   };
 
   const visibleTab = tab;
-  const sub = subByTab[tab] ?? (tab === "news" ? "interest" : "");
+  const sub = tab === "news" && !showPersonalNews ? "interest" : subByTab[tab] ?? (tab === "news" ? "interest" : "");
   const preview = syncPreview ? readSnapshot(syncPreview) : null;
   const previewCount = syncPreview ? Object.values(preview?.entries ?? {}).filter((row) => !isDeletion(row)).length : null;
   const previewRecordings = Object.values(preview?.recordings ?? {}).filter((row) => !isDeletion(row)).length;

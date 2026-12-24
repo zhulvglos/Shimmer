@@ -1247,3 +1247,5 @@ body.caption-overlay-body { background: transparent; overflow: hidden; }
 
 .mobile-sync-settings form, .mobile-sync-settings { display: grid; gap: 8px; justify-items: start; }
 .mobile-sync-settings a { color: var(--accent); }
+.news-domain-picker { display: flex; flex-wrap: wrap; gap: 6px 14px; padding: 8px 12px; }
+.news-domain-picker label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }

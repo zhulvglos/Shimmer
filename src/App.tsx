@@ -13,6 +13,7 @@ import { DesktopMobileSync, useDesktopMobileSync } from "./DesktopMobileSync";
 import { BrandLogo } from "./BrandLogo";
 import { mobileEnabled, windowsSyncTest } from "./mobileLibrary";
 import { SettingsPage } from "./SettingsPage";
+import { personalUnlocked } from "./personal";
 import { CardsPane, exportCards, hasUnsavedNotes, noteText, unsavedNotes } from "./LocalCards";
 import { InterestNews, SocialNews } from "./NewsFeeds";
 import { useNewsRefreshStatus } from "./newsFeedStore";
@@ -1574,7 +1575,14 @@ function TabContent({
     setHotOpen((cur) => (cur.includes(idx) ? cur.filter((x) => x !== idx) : [...cur, idx]));
   };
 
-  const subnav = SUBNAV[tab];
+  const [, setPersonalTick] = useState(0);
+  useEffect(() => {
+    const bump = () => setPersonalTick((n) => n + 1);
+    window.addEventListener("shimmer-personal", bump);
+    return () => window.removeEventListener("shimmer-personal", bump);
+  }, []);
+  const subnav = tab === "news" && !personalUnlocked()
+    ? SUBNAV.news.filter((item) => item.id === "interest") : SUBNAV[tab];
   const countLabel = COUNT_LABEL[tab][sub] ?? "";
   const emptyText = EMPTY_TEXT[tab][sub] ?? "";
 
@@ -1587,7 +1595,7 @@ function TabContent({
 
   return (
     <div className="tab-content" data-tab={tab}>
-      <div className={tab === "notes" || tab === "news" ? "subnav subnav--3" : "subnav"}>
+      {subnav.length > 1 && <div className={tab === "notes" || tab === "news" ? "subnav subnav--3" : "subnav"}>
         {subnav.map((s) => {
           const btn = (
             <button
@@ -1656,12 +1664,12 @@ function TabContent({
           }
           return btn;
         })}
-      </div>
+      </div>}
 
       {tab === "recording" && recordingPanel(false)}
       {tab === "news" ? (
         <NewsContent
-          sub={sub}
+          sub={personalUnlocked() ? sub : "interest"}
           domain={newsDomain}
           onDomain={setNewsDomain}
           region={hotRegion}

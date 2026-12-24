@@ -7,6 +7,7 @@ import {
 } from "./newsData";
 import { NEWS_FEEDS } from "./newsSources";
 import { readNewsText, refreshNews, saveNewsText, useNewsFeedStore } from "./newsFeedStore";
+import { savedCategories, saveCategories } from "./personal";
 
 const PLATFORMS = ["小红书", "微博", "X", "Reddit", "Threads"];
 const PLATFORM_KEY = "shimmer.news.platforms";
@@ -249,8 +250,17 @@ export function InterestNews({ domain, onDomain, engine }: {
 }) {
   const snapshot = useNewsFeedStore();
   const [now, setNow] = useState(Date.now);
+  const [picked, setPicked] = useState(() => savedCategories(NEWS_CATEGORIES.map((item) => item.id)));
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const toggleCategory = (id: string) => {
+    const next = picked.includes(id)
+      ? (picked.length > 1 ? picked.filter((value) => value !== id) : picked)
+      : NEWS_CATEGORIES.map((item) => item.id).filter((value) => value === id || picked.includes(value));
+    setPicked(next); saveCategories(next);
+  };
   const active = NEWS_CATEGORIES.find((item) => item.id === domain);
-  const all = useMemo(() => NEWS_CATEGORIES.map((item) => ({ ...item, ...categoryData(item.id, snapshot, now) })), [snapshot, now]);
+  const all = useMemo(() => NEWS_CATEGORIES.filter((item) => picked.includes(item.id))
+    .map((item) => ({ ...item, ...categoryData(item.id, snapshot, now) })), [snapshot, now, picked]);
   const current = all.find((item) => item.id === active?.id);
   const translating = current?.stories ?? all.flatMap((item) => item.stories.slice(0, 1));
   const engineRef = useMemo(() => ({
@@ -270,9 +280,20 @@ export function InterestNews({ domain, onDomain, engine }: {
       <span>{current ? `${current.name} · ${current.stories.length} 条` : `兴趣 · ${all.length} 类`}</span>
       {current ? <button type="button" className="count-export news-back-action" aria-label="返回兴趣总览" onClick={() => onDomain(null)}>
         <Chevron dir="left" />
-      </button> : <button type="button" className="count-export" aria-label="刷新兴趣资讯" disabled={busy}
-        onClick={() => { setNow(Date.now()); void refreshNews(true); }}><RefreshIcon /></button>}
+      </button> : <>
+        <button type="button" className="count-export" aria-label="选择领域" aria-expanded={pickerOpen}
+          onClick={() => setPickerOpen((open) => !open)}>领域</button>
+        <button type="button" className="count-export" aria-label="刷新兴趣资讯" disabled={busy}
+          onClick={() => { setNow(Date.now()); void refreshNews(true); }}><RefreshIcon /></button>
+      </>}
     </div>
+    {!current && pickerOpen && <div className="news-domain-picker" role="group" aria-label="选择关心的领域">
+      {NEWS_CATEGORIES.map((item) => <label key={item.id}>
+        <input type="checkbox" checked={picked.includes(item.id)}
+          disabled={picked.length === 1 && picked.includes(item.id)}
+          onChange={() => toggleCategory(item.id)} /> {item.name}
+      </label>)}
+    </div>}
     {current ? <>
       {current.measures.length > 0 && <MeasuresCard key={current.id} category={current.id}
         measures={current.measures} stale={current.measurementsStale} now={now} />}

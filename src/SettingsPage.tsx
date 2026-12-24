@@ -15,6 +15,7 @@ import type { AiProfile, AiProfilesState, DeviceOpt, OnlineEngine } from "./App"
 import { DOUBAO_ASR_DEFAULTS } from "./App";
 import { SpeechConnection, speechName } from "./RecordingStorage";
 import { invoke } from "@tauri-apps/api/core";
+import { lockPersonal, personalUnlocked, tryUnlock } from "./personal";
 import { open } from "@tauri-apps/plugin-dialog";
 import { ModelConnection } from "./ModelConnection";
 import { DEFAULT_RECORDINGS, type SavedRecording } from "./recordings";
@@ -104,6 +105,44 @@ const REVIEW_OPTIONS = [
   { id: "monthly", label: "每月" },
   { id: "quarterly", label: "每季度" },
 ];
+
+function PersonalToggle({ showToast }: { showToast: (text: string, ms?: number) => void }) {
+  const [unlocked, setUnlocked] = useState(personalUnlocked);
+  const [asking, setAsking] = useState(false);
+  const [pass, setPass] = useState("");
+  const notify = () => window.dispatchEvent(new Event("shimmer-personal"));
+  return (
+    <div className="set-row-wrap">
+      <div className="set-row">
+        <span className="set-texts">
+          <span className="set-title">个人功能</span>
+          <span className="set-sub">热点榜与社交平台榜入口</span>
+        </span>
+        <button type="button" role="switch" aria-checked={unlocked} aria-label="个人功能"
+          className="set-switch"
+          onClick={() => {
+            if (unlocked) { lockPersonal(); setUnlocked(false); notify(); }
+            else setAsking(true);
+          }} />
+      </div>
+      {asking && !unlocked && (
+        <div className="set-row">
+          <input type="password" value={pass} autoFocus placeholder="输入口令" aria-label="个人功能口令"
+            onChange={(e) => setPass(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter") void submit(); }} />
+          <button type="button" onClick={() => void submit()}>打开</button>
+          <button type="button" onClick={() => { setAsking(false); setPass(""); }}>取消</button>
+        </div>
+      )}
+    </div>
+  );
+  async function submit() {
+    if (await tryUnlock(pass)) {
+      setUnlocked(true); setAsking(false); setPass(""); notify();
+      showToast("个人功能已打开");
+    } else showToast("口令不对");
+  }
+}
 
 export function SettingsPage({
   theme,
@@ -611,6 +650,8 @@ export function SettingsPage({
             </select>
           </div>
         </div>
+
+        <PersonalToggle showToast={showToast} />
       </div>
     </div>
   );

@@ -181,6 +181,14 @@ export async function revealDockedWindow(holdOpen = false) {
   await transition;
 }
 
+export async function retractWorkspace() {
+  const anchor = dock;
+  if (anchor && !await getCurrentWindow().isMaximized()) {
+    holdDockOpen = false;
+    scheduleDock(anchor.side, false, 0);
+  } else await setWorkspaceVisible(false);
+}
+
 async function pointerInside() {
   const win = getCurrentWindow();
   const [cursor, origin, size] = await Promise.all([cursorPosition(), win.innerPosition(), win.innerSize()]);

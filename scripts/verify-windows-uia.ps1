@@ -911,7 +911,11 @@ function Verify-GlobalShortcuts($main, $manifest) {
     Background-Key '^%n'
     $null = Wait-For "global new note opens the note editor" { Find-VisibleNamed $main '笔记标题' }
     Background-Key '^%f'
-    $null = Wait-For "global search opens from another app" { Find-VisibleNamed $main '全局搜索' }
+    $null = Wait-For "global search opens from another app" {
+      $editType = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Edit)
+      $main.FindAll([Windows.Automation.TreeScope]::Descendants, $editType) |
+        Where-Object { $_.Current.Name -eq '全局搜索' -and !$_.Current.IsOffscreen } | Select-Object -First 1
+    }
     [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
     Background-Key '^%m'
     $null = Wait-For "global minimize" { [ShimmerMouse]::IsIconic($handle) }

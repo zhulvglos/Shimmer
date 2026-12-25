@@ -25,7 +25,7 @@ import { SpeechConnection } from "./RecordingStorage";
 import { WorkspaceFrame } from "./WorkspaceFrame";
 import { useMicrophones, useRecording, DEFAULT_RECORDINGS } from "./recordings";
 import { useCaptionOverlay } from "./CaptionOverlay";
-import { beginWindowDrag, isMovingWindow, revealDockedWindow, setWorkspaceVisible } from "./DesktopDock";
+import { beginWindowDrag, isMovingWindow, retractWorkspace, revealDockedWindow, setWorkspaceVisible } from "./DesktopDock";
 import { BrowserCardWindows, useCardWindows } from "./CardWindows";
 import { cardsSaved, cardTitle, cardStorageKey, changeCard, removeTrashedCards, readLegacyCards, useLocalCards, type LocalCard } from "./cardStore";
 import { fingerprints, isDeletion, localEntries, mergeEntries, readSnapshot, syncCards, type CloudSync, type Entries, type RecordingData, type SyncFile } from "./nutstoreSync";
@@ -2261,7 +2261,7 @@ export default function App() {
       const win = getCurrentWindow();
       if (!document.documentElement.dataset.dockedEdge &&
           await win.isVisible() && !await win.isMinimized() && await win.isFocused()) {
-        await setWorkspaceVisible(false);
+        await retractWorkspace();
       } else await showWorkspace(true);
       return;
     }

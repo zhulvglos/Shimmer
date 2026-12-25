@@ -193,6 +193,10 @@ function CardRow({ scope, card, kind, open, onToggle, save, pin, unpin, float, f
     setResult(success ? "saved" : "error");
     return success;
   };
+  const saveNote = () => {
+    const firstSave = !stored.current;
+    if (write({}, false) && firstSave && !working.current.tags.length) suggestTags(working.current);
+  };
   const ready = () => (stored.current && result !== "error") || (memo && write({}, false));
   const toggle = () => {
     if (suppressClick.current) { suppressClick.current = false; return; }
@@ -250,8 +254,7 @@ function CardRow({ scope, card, kind, open, onToggle, save, pin, unpin, float, f
         if (!open || trashed || event.defaultPrevented || event.nativeEvent.isComposing) return;
         if (!memo && matchesShortcut(event, "save-note")) {
           event.preventDefault();
-          const firstSave = !stored.current;
-          if (write({}, false) && firstSave && !working.current.tags.length) suggestTags(working.current);
+          saveNote();
         } else remapTextHistory(event);
       }}>
       <div className="tcard-head stable-card-head">
@@ -301,7 +304,7 @@ function CardRow({ scope, card, kind, open, onToggle, save, pin, unpin, float, f
           save={(timestamp) => { if (write({ reminderAt: timestamp })) setReminderOpen(false); }} />}
         {memo ? <CardLines desktopShortcuts lines={row.lines} update={(lines) => write({ lines })} readOnly={trashed} /> : trashed ?
           <div className="innercard docarea trashed-note">{noteText(row.body)}</div> : <>
-          <Suspense fallback={<p className="empty-card">正在打开笔记…</p>}><NoteBody desktopShortcuts initial={row.body} update={(body) => write({ body })} /></Suspense>
+          <Suspense fallback={<p className="empty-card">正在打开笔记…</p>}><NoteBody desktopShortcuts onSave={saveNote} initial={row.body} update={(body) => write({ body })} /></Suspense>
           <div className="tagrow"><span className="lbl">标签：</span>{row.tags.length ? row.tags.map((tag) =>
             <button type="button" key={tag} className="tag" onClick={() => write({ tags: row.tags.filter((value) => value !== tag) })}>{tag}</button>) : <span className="hint">还没有标签</span>}
             <button type="button" className="aitag" disabled={tagState === "loading"}
@@ -325,8 +328,8 @@ function CardRow({ scope, card, kind, open, onToggle, save, pin, unpin, float, f
 
 const normalizeTag = (value: string) => value.normalize("NFKC").replace(/[\u3000\s]+/g, " ").trim().toLowerCase();
 
-export function CardsPane({ scope, kind, sub, cards, failed, selected, select, close, save, togglePin, toggleFloat, floats, clearTrash, aiEngine }: {
-  scope: string; kind: CardKind; sub: string; cards: LocalCard[]; failed: boolean; selected: string | null; select: (id: string) => void; close: () => void;
+export function CardsPane({ scope, kind, sub, newCardRequest = 0, cards, failed, selected, select, close, save, togglePin, toggleFloat, floats, clearTrash, aiEngine }: {
+  scope: string; kind: CardKind; sub: string; newCardRequest?: number; cards: LocalCard[]; failed: boolean; selected: string | null; select: (id: string) => void; close: () => void;
   save: SaveCard; togglePin: (id: string) => void; toggleFloat: (id: string) => void; floats: string[]; clearTrash: (ids: string[]) => boolean;
   aiEngine?: OnlineEngine;
 }) {
@@ -353,7 +356,7 @@ export function CardsPane({ scope, kind, sub, cards, failed, selected, select, c
     existingTags: Array.from(new Set(cards.filter((card) => !card.deletedAt).flatMap((card) => card.tags))),
     pinnedIds: new Set(cards.filter((card) => card.pinned).map((card) => card.id)), setTag: (value: string) => { close(); setTag(value); } };
   if (failed) return <p role="alert" className="empty-card">本地记录暂时无法读取。</p>;
-  if (sub === "new") return <><div className="count-bar">新建{noun}</div><CardRow key={kind} {...props} open fresh onToggle={close} /></>;
+  if (sub === "new") return <><div className="count-bar">新建{noun}</div><CardRow key={`${kind}:${newCardRequest}`} {...props} open fresh onToggle={close} /></>;
   return <>
     <div className="count-bar">
       <span>{title} · {list.length} {kind === "memos" ? "条" : "篇"}</span>

@@ -1715,6 +1715,7 @@ export default function App() {
   }, []);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [selectedCard, setSelectedCard] = useState<string | null>(null);
+  const [newCardRequest, setNewCardRequest] = useState(0);
   const [loadingFolder, setLoadingFolder] = useState(() => isTauri() && boot === null && !!activeFolder);
   const [folderBusy, setFolderBusy] = useState(false);
   const folderOperation = useRef(false);
@@ -2285,6 +2286,7 @@ export default function App() {
       const kind = id === "new-note" ? "notes" : "memos";
       switchTab(kind);
       setSubByTab({ ...subByTab, [kind]: "new" });
+      setNewCardRequest((request) => request + 1);
       requestAnimationFrame(() => {
         document.querySelector<HTMLInputElement>(`input[aria-label="${kind === "notes" ? "笔记标题" : "便签标题"}"]`)?.focus();
       });
@@ -2885,7 +2887,7 @@ export default function App() {
                   asr={activeAsr} tencent={tencentAsr} doubao={doubaoAsr} summary={summary} notice={showToast} saveNote={saveRecordingNote}
                   onConnect={(provider) => { setSpeechSetup(provider); setSettingsOpen(true); }} />}
                 localCards={(visibleTab === "memos" || visibleTab === "notes") ?
-                  <CardsPane scope={cardsKey} kind={visibleTab} sub={sub} cards={cards} failed={cardsFailed} selected={selectedCard} aiEngine={summary}
+                  <CardsPane scope={cardsKey} kind={visibleTab} sub={sub} newCardRequest={newCardRequest} cards={cards} failed={cardsFailed} selected={selectedCard} aiEngine={summary}
                     select={setSelectedCard} close={() => { setSelectedCard(null); if (sub === "new") onSub("new"); }}
                     save={saveCard} togglePin={toggleCardPin} toggleFloat={toggleFloat} floats={floats} clearTrash={(ids) => {
                       if (mobileEnabled && getFolderData(cardsKey)?.mobileLibrary) {

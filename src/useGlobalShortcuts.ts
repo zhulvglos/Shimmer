@@ -48,10 +48,10 @@ export function useGlobalShortcuts(initial: ShortcutSettings, runAction: (id: Gl
   }
 
   const registerInitial = useEffectEvent(async () => {
-    for (const id of Object.keys(GLOBAL_SHORTCUTS) as GlobalShortcut[]) {
+    await Promise.all((Object.keys(GLOBAL_SHORTCUTS) as GlobalShortcut[]).map(async (id) => {
       const error = await replace(id, shortcutFor(id, initial));
       if (error) setIssues((current) => ({ ...current, [id]: error }));
-    }
+    }));
   });
   useEffect(() => {
     if (available) void registerInitial();

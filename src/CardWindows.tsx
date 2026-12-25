@@ -314,6 +314,14 @@ function CardFloat({ card, close, jump, save, onDirty, index = 0 }: {
     dirty.current = !memo;
     if (memo) save(draft.current);
   };
+  const commitEdit = () => {
+    if (!draft.current) return;
+    save(draft.current);
+    dirty.current = false;
+    onDirty?.(null);
+    draft.current = null;
+    setEdit(null);
+  };
   const stop = () => {
     if (!dirty.current || window.confirm("这张浮贴有未保存的修改。关闭并放弃修改？")) close();
   };
@@ -352,17 +360,13 @@ function CardFloat({ card, close, jump, save, onDirty, index = 0 }: {
     }} onKeyDown={(event) => {
       if (!event.defaultPrevented && !event.nativeEvent.isComposing && matchesShortcut(event, "save-note") && draft.current) {
         event.preventDefault();
-        save(draft.current);
-        dirty.current = false;
-        onDirty?.(null);
-        draft.current = null;
-        setEdit(null);
+        commitEdit();
       } else if (!event.nativeEvent.isComposing) remapTextHistory(event);
     }}>
       {edit ? <>
         <input aria-label={memo ? "浮贴便签标题" : "浮贴笔记标题"} autoFocus value={edit.title} onChange={(event) => change({ title: event.target.value })} />
         {memo ? <CardLines desktopShortcuts lines={edit.lines} update={(lines) => change({ lines })} /> :
-          <Suspense fallback={null}><EditNote desktopShortcuts initial={edit.body} update={(body) => change({ body })} /></Suspense>}
+          <Suspense fallback={null}><EditNote desktopShortcuts onSave={commitEdit} initial={edit.body} update={(body) => change({ body })} /></Suspense>}
         {!memo && <small>{shortcutFor("save-note")} 保存</small>}
       </> : <>
       <button className="float-card-title" type="button" onClick={jump} title="在闪念中打开">{cardTitle(card)}</button>

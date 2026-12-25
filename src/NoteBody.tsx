@@ -1,12 +1,12 @@
-import { matchesShortcut } from "./shortcuts";
+import { comboOf, matchesShortcut } from "./shortcuts";
 import { useEffect, useRef } from "react";
 import { type Editor, EditorContent, useEditor, useEditorState } from "@tiptap/react";
 import { NoteImage, pasteNoteImages } from "./NoteImage";
 import StarterKit from "@tiptap/starter-kit";
 
-export default function NoteBody({ initial, update, allowImages = true, desktopShortcuts = false }: { initial: string; update: (html: string) => void; allowImages?: boolean; desktopShortcuts?: boolean }) {
-  const latest = useRef(update);
-  latest.current = update;
+export default function NoteBody({ initial, update, allowImages = true, desktopShortcuts = false, onSave }: { initial: string; update: (html: string) => void; allowImages?: boolean; desktopShortcuts?: boolean; onSave?: () => void }) {
+  const latest = useRef({ update, onSave });
+  latest.current = { update, onSave };
   const editor: Editor | null = useEditor({
     extensions: [StarterKit.configure({ link: false, codeBlock: false }), ...(allowImages ? [NoteImage] : [])],
     content: initial,
@@ -14,15 +14,15 @@ export default function NoteBody({ initial, update, allowImages = true, desktopS
       handlePaste: (_view, event) => allowImages && editor ? pasteNoteImages(event, editor) : false,
       handleKeyDown: (_view, event) => {
         if (!desktopShortcuts || !editor || event.isComposing) return false;
-        if (matchesShortcut(event, "save-note")) return false;
+        if (latest.current.onSave && matchesShortcut(event, "save-note")) { latest.current.onSave(); return true; }
         if (matchesShortcut(event, "undo")) { editor.commands.undo(); return true; }
         if (matchesShortcut(event, "redo")) { editor.commands.redo(); return true; }
-        if (event.key !== "Enter" && matchesShortcut(event, "newline")) { editor.commands.enter(); return true; }
+        if (comboOf(event) !== "Enter" && matchesShortcut(event, "newline")) { editor.commands.enter(); return true; }
         return false;
       },
       attributes: { class: "docarea", "aria-label": "笔记正文", "data-placeholder": "在这里开始写…" },
     },
-    onUpdate: ({ editor }) => latest.current(editor.isEmpty ? "" : editor.getHTML()),
+    onUpdate: ({ editor }) => latest.current.update(editor.isEmpty ? "" : editor.getHTML()),
   }, []);
   useEffect(() => {
     if (editor?.isInitialized && !editor.isDestroyed && initial !== (editor.isEmpty ? "" : editor.getHTML())) {

@@ -942,7 +942,10 @@ function Verify-GlobalShortcuts($main, $manifest) {
     }
 
     node scripts/provision-recording-test.cjs
-    if ($LASTEXITCODE -ne 0) { Write-Host 'Using the existing WebView2 fake microphone policy.' }
+    if ($LASTEXITCODE -ne 0) {
+      Write-Host 'Using the existing WebView2 fake microphone policy.'
+      $global:LASTEXITCODE = 0
+    }
     Background-Key '^%r'
     $audio = Wait-For "global recording starts or reports a microphone error" {
       if (Find-VisibleNamed $main '暂停') { return 'recording' }

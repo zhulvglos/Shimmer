@@ -93,6 +93,7 @@ fn main() {
         // 标签 / 设置 / 已推记录）随 P0-2 / P1 落地，这里只注册插件、不建表。
         .plugin(tauri_plugin_sql::Builder::default().build())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         // 开机自启：tauri-plugin-autostart v2。init 参数按官方文档：
         // MacosLauncher::LaunchAgent（仅 macOS 有效，Windows 走注册表/Linux 走
         // XDG 自启），第二个参数是开机启动时传给应用的命令行参数，本项目不需要，传 None。

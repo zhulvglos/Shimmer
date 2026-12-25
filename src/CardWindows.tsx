@@ -1,3 +1,4 @@
+import { matchesShortcut, remapTextHistory, shortcutFor } from "./shortcuts";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { emitTo, TauriEvent } from "@tauri-apps/api/event";
@@ -349,20 +350,20 @@ function CardFloat({ card, close, jump, save, onDirty, index = 0 }: {
     }} onPointerLeave={(event) => { delete event.currentTarget.dataset.scrollbar; }} onDoubleClick={(event) => {
       if (!(event.target as HTMLElement).closest("button, .note-image-chip")) startEdit();
     }} onKeyDown={(event) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s" && draft.current) {
+      if (!event.defaultPrevented && !event.nativeEvent.isComposing && matchesShortcut(event, "save-note") && draft.current) {
         event.preventDefault();
         save(draft.current);
         dirty.current = false;
         onDirty?.(null);
         draft.current = null;
         setEdit(null);
-      }
+      } else if (!event.nativeEvent.isComposing) remapTextHistory(event);
     }}>
       {edit ? <>
         <input aria-label={memo ? "浮贴便签标题" : "浮贴笔记标题"} autoFocus value={edit.title} onChange={(event) => change({ title: event.target.value })} />
-        {memo ? <CardLines lines={edit.lines} update={(lines) => change({ lines })} /> :
-          <Suspense fallback={null}><EditNote initial={edit.body} update={(body) => change({ body })} /></Suspense>}
-        {!memo && <small>Ctrl+S 保存</small>}
+        {memo ? <CardLines desktopShortcuts lines={edit.lines} update={(lines) => change({ lines })} /> :
+          <Suspense fallback={null}><EditNote desktopShortcuts initial={edit.body} update={(body) => change({ body })} /></Suspense>}
+        {!memo && <small>{shortcutFor("save-note")} 保存</small>}
       </> : <>
       <button className="float-card-title" type="button" onClick={jump} title="在闪念中打开">{cardTitle(card)}</button>
       {card.kind === "memos" ? card.lines.filter((line) => line.text.trim()).map((line, i) =>

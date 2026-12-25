@@ -1,3 +1,5 @@
+import { comboOf, isGlobalShortcut, SHORTCUT_DEFAULTS, SHORTCUT_STORAGE, shortcutFor, type GlobalShortcut } from "./shortcuts";
+import { useGlobalShortcuts } from "./useGlobalShortcuts";
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import "./styles/themes.css";
 import { flushSync } from "react-dom";
@@ -354,25 +356,6 @@ export const deviceLabel = (opts: DeviceOpt[], id: string): string => {
   return o.virtual ? `${o.label}（虚拟）` : o.label;
 };
 
-/* ---------- 快捷指令（Demo 默认值；P0 只接通壳子里的几个：切页/搜索/最小化） ---------- */
-export const SHORTCUT_DEFAULTS: Record<string, string> = {
-  "rec-toggle": "Ctrl+Alt+R",
-  "rec-stop": "Ctrl+Alt+S",
-  "new-memo": "Ctrl+Alt+B",
-  "new-note": "Ctrl+Alt+N",
-  search: "Ctrl+Alt+F",
-  popup: "Ctrl+Alt+Q",
-  minimize: "Ctrl+Alt+M",
-  undo: "Ctrl+Z",
-  redo: "Ctrl+Y",
-  newline: "Enter",
-  "save-note": "Ctrl+S",
-  "tab-memos": "Ctrl+1",
-  "tab-notes": "Ctrl+2",
-  "tab-recording": "Ctrl+3",
-  "tab-news": "Ctrl+4",
-};
-
 /* ---------- 热点榜（Demo 原文照抄） ----------
  * 顶部三个下拉（地区 / 需求 / 榜单）的组合决定下面唯一的列表，显示前 10 名：
  * 应用需求 10 条；购物需求筛后有几条显示几条、上限 10 条，不硬凑。
@@ -496,19 +479,6 @@ function hotSrcText(region: HotRegion, kind: HotKind, chart: HotChart): string {
 function hotItems(region: HotRegion, kind: HotKind, chart: HotChart): HotItem[] {
   if (kind === "shop") return HOT_DATA[region].shop;
   return chart === "free" ? HOT_DATA[region].free : HOT_DATA[region].grossing;
-}
-
-/* 组合键字符串（Ctrl+Alt+R / Enter 这类），供快捷指令改键与全局按键匹配用 */
-export function comboOf(e: KeyboardEvent | React.KeyboardEvent): string | null {
-  const parts: string[] = [];
-  if (e.ctrlKey) parts.push("Ctrl");
-  if (e.altKey) parts.push("Alt");
-  if (e.shiftKey) parts.push("Shift");
-  if (e.metaKey) parts.push("Meta");
-  const k = e.key;
-  if (k === "Control" || k === "Alt" || k === "Shift" || k === "Meta") return null;
-  parts.push(k.length === 1 ? k.toUpperCase() : k);
-  return parts.join("+");
 }
 
 /* ---------- 通用弹窗 ---------- */
@@ -1772,11 +1742,11 @@ export default function App() {
   const allowClose = useRef(false);
   const trayRef = useRef<TrayIcon | null>(null);
   const quitting = useRef(false);
-  const showWorkspace = useCallback(async () => {
+  const showWorkspace = useCallback(async (holdDock = false) => {
     const win = getCurrentWindow();
     await setWorkspaceVisible(true).catch(() => {});
     await win.unminimize().catch(() => {});
-    await revealDockedWindow();
+    await revealDockedWindow(holdDock);
     await win.setFocus().catch(() => {});
   }, []);
   useEffect(() => {
@@ -1839,7 +1809,7 @@ export default function App() {
   const [avatarDataUrl, setAvatarDataUrl] = useStored<string | null>("shimmer.avatar", null);
   const [reviewFreq, setReviewFreq] = useStored("shimmer.reviewFreq", "weekly");
   const [shortcuts, setShortcuts] = useStored<Record<string, string>>(
-    "shimmer.shortcuts",
+    SHORTCUT_STORAGE,
     SHORTCUT_DEFAULTS,
   );
   const voiceScope = loadingFolder ? undefined : getFolderData(cardsKey)?.accountId;
@@ -2279,65 +2249,85 @@ export default function App() {
     });
   };
 
-  /* 全局按键：切页 / 搜索 / 最小化（按当前存的快捷键匹配）；输入框里不抢 */
+  const global = useGlobalShortcuts(shortcuts, (id) => {
+    void runShortcut(id, true).catch(() => showToast("执行快捷指令失败，请重试"));
+  });
+
+  async function runShortcut(id: GlobalShortcut, native: boolean) {
+    if (quitting.current) return;
+    if (id === "popup") {
+      if (!native) return;
+      const win = getCurrentWindow();
+      if (!document.documentElement.dataset.dockedEdge &&
+          await win.isVisible() && !await win.isMinimized() && await win.isFocused()) {
+        await setWorkspaceVisible(false);
+      } else await showWorkspace(true);
+      return;
+    }
+    if (id === "minimize") {
+      if (isTauri()) await getCurrentWindow().minimize();
+      return;
+    }
+    if (id === "rec-stop") {
+      if (recordingActions.current.active) recordingActions.current.end(false);
+      return;
+    }
+    if (native) await showWorkspace(true);
+    if (boot || loadingFolder || dialog || document.querySelector("dialog[open]")) return;
+    if (id === "search") {
+      setSettingsOpen(false);
+      setSearchOpen(true);
+      window.setTimeout(() => searchInputRef.current?.focus(), 0);
+    } else if (id === "rec-toggle") {
+      switchTab("recording");
+      await recordingActions.current.toggle();
+    } else {
+      const kind = id === "new-note" ? "notes" : "memos";
+      switchTab(kind);
+      setSubByTab({ ...subByTab, [kind]: "new" });
+      requestAnimationFrame(() => {
+        document.querySelector<HTMLInputElement>(`input[aria-label="${kind === "notes" ? "笔记标题" : "便签标题"}"]`)?.focus();
+      });
+    }
+  }
+
+  const changeShortcut = async (id: string, combo: string) => {
+    const conflict = Object.keys(SHORTCUT_DEFAULTS).some((other) => other !== id &&
+      (shortcutFor(other, shortcuts) === combo ||
+        other === "redo" && shortcutFor(other, shortcuts) === "Ctrl+Y" && combo === "Ctrl+Shift+Z"));
+    if (conflict) return "这个按键已分配给闪念的其他指令";
+    if (isGlobalShortcut(id)) {
+      const error = await global.replace(id, combo);
+      if (error) return error;
+    }
+    setShortcuts({ ...shortcuts, [id]: combo });
+  };
+
+  const onShortcutKey = useEffectEvent((event: KeyboardEvent) => {
+    const target = event.target as HTMLElement | null;
+    if (event.defaultPrevented || target?.closest("dialog[open]")) return;
+    if (event.key === "Escape") {
+      if (dialog) setDialog(null);
+      else if (searchOpen) { setSearchOpen(false); setSearchQuery(""); }
+      return;
+    }
+    if (event.isComposing || event.repeat || boot || dialog || target?.closest("input, textarea, select, [contenteditable=true]")) return;
+    const combo = comboOf(event);
+    const action = Object.keys(SHORTCUT_DEFAULTS).find((id) => shortcutFor(id, shortcuts) === combo);
+    if (!action) return;
+    if (isGlobalShortcut(action) && !global.available) {
+      event.preventDefault();
+      void runShortcut(action, false).catch(() => showToast("执行快捷指令失败，请重试"));
+    } else if (action.startsWith("tab-")) {
+      event.preventDefault();
+      switchTab(action.slice(4) as TabId);
+    }
+  });
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (target?.closest("dialog[open]")) return;
-      const inField =
-        !!target &&
-        (target.tagName === "INPUT" ||
-          target.tagName === "TEXTAREA" ||
-          target.tagName === "SELECT" ||
-          target.isContentEditable);
-      if (e.key === "Escape") {
-        if (dialog) {
-          setDialog(null);
-          return;
-        }
-        if (searchOpen) {
-          setSearchOpen(false);
-          setSearchQuery("");
-          return;
-        }
-        return;
-      }
-      if (inField || boot) return;
-      const combo = comboOf(e);
-      if (!combo) return;
-      const sc = (id: string) => shortcuts[id] ?? SHORTCUT_DEFAULTS[id];
-      if (combo === sc("rec-toggle")) {
-        e.preventDefault();
-        setSettingsOpen(false);
-        switchTab("recording");
-        void recordingActions.current.toggle();
-      } else if (combo === sc("rec-stop") && recordingActions.current.active) {
-        e.preventDefault();
-        recordingActions.current.end(false);
-      } else if (combo === sc("tab-memos")) {
-        e.preventDefault();
-        switchTab("memos");
-      } else if (combo === sc("tab-notes")) {
-        e.preventDefault();
-        switchTab("notes");
-      } else if (combo === sc("tab-recording")) {
-        e.preventDefault();
-        switchTab("recording");
-      } else if (combo === sc("tab-news")) {
-        e.preventDefault();
-        switchTab("news");
-      } else if (combo === sc("search")) {
-        e.preventDefault();
-        setSearchOpen(true);
-        window.setTimeout(() => searchInputRef.current?.focus(), 0);
-      } else if (combo === sc("minimize")) {
-        e.preventDefault();
-        if (isTauri()) getCurrentWindow().minimize().catch(() => undefined);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [boot, dialog, searchOpen, shortcuts, switchTab]);
+    const listener = (event: KeyboardEvent) => onShortcutKey(event);
+    window.addEventListener("keydown", listener);
+    return () => window.removeEventListener("keydown", listener);
+  }, []);
 
   const scheduled = JSON.stringify(cards.filter((card) => !card.deletedAt && card.reminderAt !== undefined)
     .map((card) => ({ id: card.id, title: cardTitle(card), at: card.reminderAt }))
@@ -2362,7 +2352,7 @@ export default function App() {
       }
       if (hasUnsavedNotes() || unsavedFloats().length) {
         await showWorkspace();
-        if (!await confirm("有笔记尚未按 Ctrl+S 保存。退出将放弃这些修改。", {
+        if (!await confirm(`有笔记尚未按 ${shortcutFor("save-note", shortcuts)} 保存。退出将放弃这些修改。`, {
           title: "仍有未保存的笔记", okLabel: "放弃并退出", cancelLabel: "继续编辑",
         })) return;
       }
@@ -2848,7 +2838,8 @@ export default function App() {
                 reviewFreq={reviewFreq}
                 onReviewFreq={setReviewFreq}
                 shortcuts={shortcuts}
-                onShortcut={(id, combo) => setShortcuts({ ...shortcuts, [id]: combo })}
+                shortcutIssues={global.issues}
+                onShortcut={changeShortcut}
                 key={voiceScope ?? cardsKey}
                 asrProvider={asrProvider}
                 tencentAsr={tencentAsr}

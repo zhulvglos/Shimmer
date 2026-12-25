@@ -1,3 +1,4 @@
+import { matchesShortcut, remapTextHistory, shortcutFor } from "./shortcuts";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { save as chooseSaveFile } from "@tauri-apps/plugin-dialog";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
@@ -22,7 +23,7 @@ export function CardPinIcon({ floating = false, selected = false }: { floating?:
   </svg>;
 }
 
-export function CardLines({ lines, update, readOnly = false }: { lines: MemoLine[]; update?: (lines: MemoLine[]) => void; readOnly?: boolean }) {
+export function CardLines({ lines, update, readOnly = false, desktopShortcuts = false }: { lines: MemoLine[]; update?: (lines: MemoLine[]) => void; readOnly?: boolean; desktopShortcuts?: boolean }) {
   const refs = useRef<(HTMLTextAreaElement | null)[]>([]);
   const targetFocus = useRef<number | null>(null);
   useEffect(() => {
@@ -41,7 +42,7 @@ export function CardLines({ lines, update, readOnly = false }: { lines: MemoLine
       <input type="checkbox" disabled={readOnly} checked={line.done} aria-label="打勾" onChange={(e) => update?.(lines.map((row, i) => i === index ? { ...row, done: e.target.checked } : row))} />
       <textarea className="cktxt" rows={1} readOnly={readOnly} aria-label={`清单第 ${index + 1} 行`} value={line.text} ref={(el) => { refs.current[index] = el; }}
         onChange={(e) => update?.(lines.map((row, i) => i === index ? { ...row, text: e.target.value } : row))}
-        onKeyDown={(e) => { if (!readOnly && e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); add(index + 1); } }} />
+        onKeyDown={(e) => { if (!readOnly && !e.nativeEvent.isComposing && (desktopShortcuts ? matchesShortcut(e, "newline") : e.key === "Enter")) { e.preventDefault(); add(index + 1); } }} />
       {!readOnly && <button type="button" className="ckdel" aria-label="删掉这行" onClick={() => update?.(lines.filter((_, i) => i !== index))}>✕</button>}
     </div>)}
     {!readOnly && <button type="button" className="ckadd" aria-label="加一行" onClick={() => add(lines.length)}>+</button>}
@@ -246,10 +247,12 @@ function CardRow({ scope, card, kind, open, onToggle, save, pin, unpin, float, f
         }
       }}
       onKeyDown={(event) => {
-        if (open && !trashed && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
+        if (!open || trashed || event.defaultPrevented || event.nativeEvent.isComposing) return;
+        if (!memo && matchesShortcut(event, "save-note")) {
           event.preventDefault();
-          if (!memo) { const firstSave = !stored.current; if (write({}, false) && firstSave && !working.current.tags.length) suggestTags(working.current); }
-        }
+          const firstSave = !stored.current;
+          if (write({}, false) && firstSave && !working.current.tags.length) suggestTags(working.current);
+        } else remapTextHistory(event);
       }}>
       <div className="tcard-head stable-card-head">
         {trashSelection && <input type="checkbox" className="trash-select" checked={trashSelection.checked}
@@ -296,9 +299,9 @@ function CardRow({ scope, card, kind, open, onToggle, save, pin, unpin, float, f
         {memo && fresh && <div className="edmeta">新建便签 · 写完自动保存</div>}
         {reminderOpen && !trashed && <ReminderCalendar timestamp={row.reminderAt} close={() => setReminderOpen(false)}
           save={(timestamp) => { if (write({ reminderAt: timestamp })) setReminderOpen(false); }} />}
-        {memo ? <CardLines lines={row.lines} update={(lines) => write({ lines })} readOnly={trashed} /> : trashed ?
+        {memo ? <CardLines desktopShortcuts lines={row.lines} update={(lines) => write({ lines })} readOnly={trashed} /> : trashed ?
           <div className="innercard docarea trashed-note">{noteText(row.body)}</div> : <>
-          <Suspense fallback={<p className="empty-card">正在打开笔记…</p>}><NoteBody initial={row.body} update={(body) => write({ body })} /></Suspense>
+          <Suspense fallback={<p className="empty-card">正在打开笔记…</p>}><NoteBody desktopShortcuts initial={row.body} update={(body) => write({ body })} /></Suspense>
           <div className="tagrow"><span className="lbl">标签：</span>{row.tags.length ? row.tags.map((tag) =>
             <button type="button" key={tag} className="tag" onClick={() => write({ tags: row.tags.filter((value) => value !== tag) })}>{tag}</button>) : <span className="hint">还没有标签</span>}
             <button type="button" className="aitag" disabled={tagState === "loading"}
@@ -312,7 +315,7 @@ function CardRow({ scope, card, kind, open, onToggle, save, pin, unpin, float, f
         </>}
         <div className="card-detail-footer">
         {trashed ? <button type="button" className="btn-ghost card-restore" onClick={restore}>恢复</button> : result &&
-          <div className="card-save-status" role="status">{result === "error" ? "保存失败，请重试" : result === "dirty" ? "未保存 · Ctrl+S 保存" : "✓ 已保存"}</div>}
+          <div className="card-save-status" role="status">{result === "error" ? "保存失败，请重试" : result === "dirty" ? `未保存 · ${shortcutFor("save-note")} 保存` : "✓ 已保存"}</div>}
         {!fresh && <time className="card-modified">上次修改 {modifiedDate.format(row.updatedAt)}</time>}
         </div>
       </div>}

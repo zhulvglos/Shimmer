@@ -35,6 +35,10 @@ on:
         description: Check note image preview and the maximize and restore rail transition
         type: boolean
         default: false
+      verify_global_shortcuts:
+        description: Test Windows shortcuts while a different application has focus
+        type: boolean
+        default: false
       verify_runner:
         description: Windows image for installer verification
         type: choice
@@ -147,6 +151,13 @@ jobs:
           name: shimmer-windows-msi
           path: src-tauri/target/release/bundle/msi/*.msi
           if-no-files-found: error
+
+      - name: Verify global shortcuts on Windows
+        if: ${{ inputs.verify_global_shortcuts }}
+        shell: powershell
+        env:
+          SHIMMER_VERIFY_GLOBAL_SHORTCUTS: "1"
+        run: ./scripts/verify-windows-uia.ps1
 
   verify-installed-app:
     if: ${{ inputs.verify_artifact_run }}

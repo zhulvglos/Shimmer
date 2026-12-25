@@ -12,6 +12,7 @@ let attach: { label: string; left: boolean } | undefined;
 let dock: Dock | undefined;
 let moving = false;
 let collapsed = false;
+let holdDockOpen = false;
 let generation = 0;
 let stripHovered = false;
 let hiding = false;
@@ -160,7 +161,8 @@ function cancelHide() {
   generation += 1;
 }
 
-export async function revealDockedWindow() {
+export async function revealDockedWindow(holdOpen = false) {
+  if (holdOpen) holdDockOpen = true;
   cancelHide();
   const anchor = dock;
   if (!anchor || !collapsed) return;
@@ -200,6 +202,7 @@ async function pointerInside() {
 
 function scheduleDock(preferred: Side, returning = false, delay = 500, outsideSince?: number) {
   cancelHide();
+  if (holdDockOpen) return;
   const request = generation;
   timeout = window.setTimeout(async () => {
     try {
@@ -283,6 +286,7 @@ export function beginWindowDrag(event: ReactPointerEvent<HTMLElement>) {
     // dropped instead of pulling the window back.
     if (token === dragToken) moving = false;
     if (sent && ev?.type === "pointerup" && token === dragToken) {
+      holdDockOpen = false;
       void inFlight.then(() => moveNative(true)).catch(() => {});
       if (isUnifiedWorkspace()) {
         const dx = ev.screenX - screenX;

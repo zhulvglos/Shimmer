@@ -1275,3 +1275,4 @@ body.caption-overlay-body { background: transparent; overflow: hidden; }
 .personal-dialog .confirm-title { margin: 0; font-size: var(--font-nav); font-weight: 650; line-height: 1.4; }
 .personal-dialog .btn-ghost { border-color: transparent; }
 .personal-dialog-error { margin: 5px 0 0; color: var(--danger); font-size: var(--font-sm); }
+.shortcut-desc .shortcut-error, .engine-note.shortcut-error { color: var(--danger); }

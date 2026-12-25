@@ -7,6 +7,7 @@ public static class ShimmerMouse {
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(System.IntPtr window);
+  [DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern bool IsIconic(System.IntPtr window);
   [DllImport("user32.dll")] public static extern bool IsZoomed(System.IntPtr window);
   [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, System.UIntPtr extraInfo);
@@ -891,6 +892,60 @@ function Verify-WorkspaceTransitions($main, $process, $Title) {
   Write-Host "The strip stayed on its side during taskbar restore and shared the main window across both minimize controls, maximize and restore."
 }
 
+function Verify-GlobalShortcuts($main, $manifest) {
+  $handle = [IntPtr]$main.Current.NativeWindowHandle
+  $other = [System.Windows.Forms.Form]::new()
+  try {
+    $other.Text = 'Foreground shortcut test window'
+    $other.Show()
+    function Background-Key($combination) {
+      $other.Activate()
+      [System.Windows.Forms.Application]::DoEvents()
+      $null = Wait-For "another app has keyboard focus" { [ShimmerMouse]::GetForegroundWindow() -eq $other.Handle } 5
+      [System.Windows.Forms.SendKeys]::SendWait($combination)
+    }
+    Background-Key '^%b'
+    $null = Wait-For "global new memo opens the memo editor" {
+      (Find-VisibleNamed $main '便签标题') -and [ShimmerMouse]::GetForegroundWindow() -eq $handle
+    }
+    Background-Key '^%n'
+    $null = Wait-For "global new note opens the note editor" { Find-VisibleNamed $main '笔记标题' }
+    Background-Key '^%f'
+    $null = Wait-For "global search opens from another app" { Find-VisibleNamed $main '全局搜索' }
+    [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+    Background-Key '^%m'
+    $null = Wait-For "global minimize" { [ShimmerMouse]::IsIconic($handle) }
+    Background-Key '^%q'
+    $null = Wait-For "global popup restores the main window" {
+      ![ShimmerMouse]::IsIconic($handle) -and [ShimmerMouse]::GetForegroundWindow() -eq $handle
+    }
+    [System.Windows.Forms.SendKeys]::SendWait('^%q')
+    $null = Wait-For "global popup hides the foreground workspace" { ![ShimmerMouse]::IsWindowVisible($handle) }
+    Background-Key '^%q'
+    $null = Wait-For "global popup restores the hidden workspace" {
+      [ShimmerMouse]::IsWindowVisible($handle) -and [ShimmerMouse]::GetForegroundWindow() -eq $handle
+    }
+
+    node scripts/provision-recording-test.cjs
+    if ($LASTEXITCODE -ne 0) { Write-Host 'Using the existing WebView2 fake microphone policy.' }
+    Background-Key '^%r'
+    $null = Wait-For "global recording starts" { Find-VisibleNamed $main '暂停' } 25
+    Background-Key '^%r'
+    $null = Wait-For "global recording pauses" { Find-VisibleNamed $main '继续' }
+    Background-Key '^%r'
+    $null = Wait-For "global recording resumes" { Find-VisibleNamed $main '暂停' }
+    Start-Sleep -Milliseconds 1200
+    Background-Key '^%s'
+    $null = Wait-For "global recording stops and saves" {
+      Get-ChildItem -LiteralPath (Join-Path $manifest.Directory.FullName 'recordings') -File -ErrorAction SilentlyContinue | Select-Object -First 1
+    } 25
+    Write-Host 'All seven registered Windows shortcuts responded while another window had focus.'
+  } finally {
+    $other.Close()
+    $other.Dispose()
+  }
+}
+
 $app = Join-Path $env:ProgramFiles '闪念\shimmer.exe'
 $captureArgs = '--force-renderer-accessibility --remote-debugging-port=19346 --use-fake-device-for-media-stream --use-fake-ui-for-media-stream'
 $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = $captureArgs
@@ -962,6 +1017,12 @@ try {
   } catch {
     Save-Screenshot $main 'windows-account-setup'
     throw
+  }
+  if ($env:SHIMMER_VERIFY_GLOBAL_SHORTCUTS -eq '1') {
+    try { Verify-GlobalShortcuts $main $manifest }
+    catch { try { Save-Screenshot $main 'windows-global-shortcuts-failure' } catch {}; throw }
+    finally { Stop-Process -Id $fixture.Id -ErrorAction SilentlyContinue }
+    return
   }
   if ($env:SHIMMER_VERIFY_IMAGE_VIEWER -eq '1') {
     $null = $process.CloseMainWindow()

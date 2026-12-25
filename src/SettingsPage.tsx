@@ -7,14 +7,14 @@ import {
 import {
   Chevron,
   FigIcon,
-  SHORTCUT_DEFAULTS,
-  comboOf,
   deviceLabel,
 } from "./App";
 import type { AiProfile, AiProfilesState, DeviceOpt, OnlineEngine } from "./App";
 import { DOUBAO_ASR_DEFAULTS } from "./App";
 import { SpeechConnection, speechName } from "./RecordingStorage";
 import { invoke } from "@tauri-apps/api/core";
+import { comboOf, shortcutFor, type GlobalShortcut } from "./shortcuts";
+import { globalCaptureEvent } from "./useGlobalShortcuts";
 import { lockPersonal, personalUnlocked, tryUnlock } from "./personal";
 import { open } from "@tauri-apps/plugin-dialog";
 import { ModelConnection } from "./ModelConnection";
@@ -52,7 +52,7 @@ const SHORTCUT_ROWS: { group: string; id: string; title: string; desc: string }[
   { group: "全局", id: "popup", title: "界面弹出 / 收回", desc: "靠边隐藏时弹出固定，再按收回" },
   { group: "全局", id: "minimize", title: "最小化", desc: "把窗口最小化" },
   { group: "应用内", id: "undo", title: "撤销", desc: "撤销上一步操作" },
-  { group: "应用内", id: "redo", title: "重做", desc: "或 Ctrl+Shift+Z" },
+  { group: "应用内", id: "redo", title: "重做", desc: "恢复上一步撤销" },
   { group: "应用内", id: "newline", title: "换行", desc: "便签与笔记里换行" },
   { group: "应用内", id: "save-note", title: "保存笔记", desc: "保存当前笔记" },
   { group: "应用内", id: "tab-memos", title: "切换顶栏 · 便签", desc: "切换到便签页" },
@@ -183,6 +183,7 @@ export function SettingsPage({
   reviewFreq,
   onReviewFreq,
   shortcuts,
+  shortcutIssues,
   onShortcut,
   asrProvider,
   tencentAsr,
@@ -213,7 +214,8 @@ export function SettingsPage({
   reviewFreq: string;
   onReviewFreq: (v: string) => void;
   shortcuts: Record<string, string>;
-  onShortcut: (id: string, combo: string) => void;
+  shortcutIssues: Partial<Record<GlobalShortcut, string>>;
+  onShortcut: (id: string, combo: string) => Promise<string | undefined>;
   asrProvider: "tencent-flash" | "doubao-standard";
   tencentAsr: OnlineEngine;
   speechSetup?: "tencent-flash" | "doubao-standard";
@@ -307,6 +309,9 @@ export function SettingsPage({
     })().catch(() => showToast("暂时无法读取语音服务配置"));
   };
   const [capturing, setCapturing] = useState<string | null>(null);
+  const [shortcutError, setShortcutError] = useState("");
+  const changingShortcut = useRef(false);
+  const [savingShortcut, setSavingShortcut] = useState(false);
 
   /* 开机自启动：默认关；打开设置时读一次当前状态，开关切换时调插件启用/禁用。 */
   const [autostart, setAutostart] = useState(false);
@@ -341,24 +346,44 @@ export function SettingsPage({
 
   const toggle = (id: string) => setExpanded((cur) => cur.includes(id) ? cur.filter((entry) => entry !== id) : [...cur, id]);
 
-  /* 改键：点按键后捕获下一次按键组合，Esc 取消 */
   useEffect(() => {
     if (!capturing) return;
-    const onKey = (e: KeyboardEvent) => {
-      e.preventDefault();
-      e.stopPropagation();
-      if (e.key === "Escape") {
-        setCapturing(null);
-        return;
-      }
-      const combo = comboOf(e);
-      if (combo) {
-        onShortcut(capturing, combo);
-        setCapturing(null);
+    const apply = async (combo: string) => {
+      if (changingShortcut.current) return;
+      changingShortcut.current = true;
+      setSavingShortcut(true);
+      setShortcutError("");
+      try {
+        const error = await onShortcut(capturing, combo);
+        if (error) setShortcutError(error);
+        else setCapturing(null);
+      } catch {
+        setShortcutError("无法保存这个快捷键，请重试");
+      } finally {
+        changingShortcut.current = false;
+        setSavingShortcut(false);
       }
     };
+    const onKey = (event: KeyboardEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.key === "Escape") {
+        if (!changingShortcut.current) { setCapturing(null); setShortcutError(""); }
+      } else if (!event.isComposing && !event.repeat) {
+        const combo = comboOf(event);
+        if (combo) void apply(combo);
+      }
+    };
+    const onGlobal = (event: Event) => {
+      event.preventDefault();
+      void apply((event as CustomEvent<string>).detail);
+    };
     window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
+    window.addEventListener(globalCaptureEvent, onGlobal);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener(globalCaptureEvent, onGlobal);
+    };
   }, [capturing, onShortcut]);
 
   const reviewLabel = REVIEW_OPTIONS.find((o) => o.id === reviewFreq)?.label ?? "每周";
@@ -445,18 +470,22 @@ export function SettingsPage({
               </div>
               {SHORTCUT_ROWS.filter((r) => r.group === g).map((r) => (
                 <div className="shortcut-row" key={r.id}>
-                  <span className="shortcut-desc"><strong>{r.title}</strong><small>{r.desc}</small></span>
+                  <span className="shortcut-desc"><strong>{r.title}</strong><small>{r.desc}</small>
+                    {shortcutIssues[r.id as GlobalShortcut] && <small className="shortcut-error">未启用 · {shortcutIssues[r.id as GlobalShortcut]}</small>}
+                  </span>
                   <button
                     type="button"
                     className={`key-chip${capturing === r.id ? " capturing" : ""}`}
-                    onClick={() => setCapturing(r.id)}
+                    disabled={savingShortcut}
+                    onClick={() => { setCapturing(r.id); setShortcutError(""); }}
                   >
-                    {capturing === r.id ? "按新按键…" : (shortcuts[r.id] ?? SHORTCUT_DEFAULTS[r.id])}
+                    {capturing === r.id ? "按新按键…" : shortcutFor(r.id, shortcuts)}
                   </button>
                 </div>
               ))}
             </div>
           ))}
+          {shortcutError && <p className="engine-note shortcut-error" role="alert">{shortcutError}</p>}
           <p className="engine-note">点按键改键，Esc 取消。</p>
         </SetRow>
 

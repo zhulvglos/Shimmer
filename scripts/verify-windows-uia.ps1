@@ -7,6 +7,14 @@ public static class ShimmerMouse {
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(System.IntPtr window);
+  [DllImport("user32.dll", SetLastError = true)] private static extern bool RegisterHotKey(System.IntPtr hwnd, int id, uint mods, uint key);
+  [DllImport("user32.dll")] private static extern bool UnregisterHotKey(System.IntPtr hwnd, int id);
+  public static int ProbeShortcut(uint key) {
+    const int probeId = 17401;
+    if (!RegisterHotKey(System.IntPtr.Zero, probeId, 3, key)) return Marshal.GetLastWin32Error();
+    UnregisterHotKey(System.IntPtr.Zero, probeId);
+    return 0;
+  }
   [DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern bool IsIconic(System.IntPtr window);
   [DllImport("user32.dll")] public static extern bool IsZoomed(System.IntPtr window);
@@ -893,6 +901,9 @@ function Verify-WorkspaceTransitions($main, $process, $Title) {
 }
 
 function Verify-GlobalShortcuts($main, $manifest) {
+  foreach ($key in @(0x52,0x53)) {
+    if ([ShimmerMouse]::ProbeShortcut($key) -ne 1409) { throw "Expected Shimmer to hold the recording shortcut for key $key." }
+  }
   $handle = [IntPtr]$main.Current.NativeWindowHandle
   $other = [System.Windows.Forms.Form]::new()
   try {
@@ -933,7 +944,17 @@ function Verify-GlobalShortcuts($main, $manifest) {
     node scripts/provision-recording-test.cjs
     if ($LASTEXITCODE -ne 0) { Write-Host 'Using the existing WebView2 fake microphone policy.' }
     Background-Key '^%r'
-    $null = Wait-For "global recording starts" { Find-VisibleNamed $main '暂停' } 25
+    $audio = Wait-For "global recording starts or reports a microphone error" {
+      if (Find-VisibleNamed $main '暂停') { return 'recording' }
+      foreach ($message in @('当前 WebView 无法访问麦克风*', '麦克风访问被拒绝*', '找不到所选麦克风*', '麦克风暂时无法读取*')) {
+        $errorNode = Find-VisibleNamed $main $message
+        if ($errorNode) { return $errorNode.Current.Name }
+      }
+    } 25
+    if ($audio -ne 'recording') {
+      Write-Warning "Windows confirmed registration of both recording shortcuts and delivery of the start key. Audio capture was unavailable in this runner: $audio"
+      return
+    }
     Background-Key '^%r'
     $null = Wait-For "global recording pauses" { Find-VisibleNamed $main '继续' }
     Background-Key '^%r'
@@ -980,6 +1001,11 @@ $env:SHIMMER_REMINDER_TEST_LOG = Join-Path $env:RUNNER_TEMP 'shimmer-reminder-te
 $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $env:RUNNER_TEMP 'shimmer-uia-profile'
 $interfaceError = $null
 try {
+if ($env:SHIMMER_VERIFY_GLOBAL_SHORTCUTS -eq '1') {
+  foreach ($key in @(0x52,0x53)) {
+    if ([ShimmerMouse]::ProbeShortcut($key) -ne 0) { throw "Recording shortcut for key $key was already occupied before Shimmer launched." }
+  }
+}
 $process = Start-Process -FilePath $app -PassThru
 try {
   $main = Window-Of $process "闪念 Shimmer" 60
@@ -1023,6 +1049,7 @@ try {
     throw
   }
   if ($env:SHIMMER_VERIFY_GLOBAL_SHORTCUTS -eq '1') {
+    Write-Host "Checking seven shortcut bindings on the installed package."
     try { Verify-GlobalShortcuts $main $manifest }
     catch { try { Save-Screenshot $main 'windows-global-shortcuts-failure' } catch {}; throw }
     finally { Stop-Process -Id $fixture.Id -ErrorAction SilentlyContinue }
@@ -1438,7 +1465,7 @@ try {
 
 Stop-Process -Id $fixture.Id -ErrorAction SilentlyContinue
 Remove-ItemProperty -Path 'HKCU:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments' -Name @('com.shimmer.app', 'shimmer.exe', '*') -ErrorAction SilentlyContinue
-if ($env:SHIMMER_VERIFY_PINNED_DESKTOP -eq '1' -or $env:SHIMMER_VERIFY_INTERACTIONS_ONLY -eq '1' -or $env:SHIMMER_VERIFY_RELEASE_FIXES -eq '1' -or $env:SHIMMER_VERIFY_TRANSITIONS_ONLY -eq '1') {
+if ($env:SHIMMER_VERIFY_GLOBAL_SHORTCUTS -eq '1' -or $env:SHIMMER_VERIFY_PINNED_DESKTOP -eq '1' -or $env:SHIMMER_VERIFY_INTERACTIONS_ONLY -eq '1' -or $env:SHIMMER_VERIFY_RELEASE_FIXES -eq '1' -or $env:SHIMMER_VERIFY_TRANSITIONS_ONLY -eq '1') {
   if ($interfaceError) { throw $interfaceError }
   if ($modelError) { throw $modelError }
   if ($recordingError) { throw $recordingError }

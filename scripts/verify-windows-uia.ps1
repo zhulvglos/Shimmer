@@ -942,11 +942,16 @@ function Verify-GlobalShortcuts($main, $manifest) {
     }
 
     node scripts/provision-recording-test.cjs
-    if ($LASTEXITCODE -ne 0) {
-      Write-Host 'Using the existing WebView2 fake microphone policy.'
-      $global:LASTEXITCODE = 0
-    }
+    $audioProvisioned = $LASTEXITCODE -eq 0
+    $global:LASTEXITCODE = 0
     Background-Key '^%r'
+    $null = Wait-For "global recording key switches the workspace to recording" {
+      Find-VisibleNamed $main '开始录音（点一下直接开录，再按暂停 / 继续）'
+    }
+    if (!$audioProvisioned) {
+      Write-Warning 'Windows confirmed both recording hotkey registrations and the start key reached the recording screen. This runner could not provision a microphone for the audio lifecycle.'
+      return
+    }
     $audio = Wait-For "global recording starts or reports a microphone error" {
       if (Find-VisibleNamed $main '暂停') { return 'recording' }
       foreach ($message in @('当前 WebView 无法访问麦克风*', '麦克风访问被拒绝*', '找不到所选麦克风*', '麦克风暂时无法读取*')) {

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { flushFolderData, getFolderData, updateFolderData } from "./folderData";
 import { mobileEntries, mobilePage, mobileEnabled, signOutMobile, restoreLocalImages, syncMobileLibrary } from "./mobileLibrary";
-import { syncCards } from "./nutstoreSync";
+import { retainCardDeletions, syncCards } from "./nutstoreSync";
 import { useMobileLibrarySync } from "./useMobileLibrarySync";
 import { MobileAuthForm } from "./MobileAuthForm";
 
@@ -47,9 +47,10 @@ export function useDesktopMobileSync(key: string, scope: string | undefined, can
     }, async ({ entries, sources }, nextBinding) => {
       const data = read();
       const cards = restoreLocalImages(syncCards(entries, data.cards), data.cards, sources);
-      if (JSON.stringify(data.mobileLibrary) === JSON.stringify(nextBinding) &&
+      const cardDeletions = retainCardDeletions(entries, data.cardDeletions);
+      if (cardDeletions === data.cardDeletions && JSON.stringify(data.mobileLibrary) === JSON.stringify(nextBinding) &&
           JSON.stringify(data.cards) === JSON.stringify(cards)) return;
-      updateFolderData(key, { cards, mobileLibrary: nextBinding });
+      updateFolderData(key, { cards, cardDeletions, mobileLibrary: nextBinding });
       window.dispatchEvent(new CustomEvent("shimmer-cards-changed", { detail: key }));
       await flushFolderData(key);
     });

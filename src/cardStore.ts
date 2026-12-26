@@ -45,6 +45,8 @@ export function changeCard(key: string, id: string, edit: (card: LocalCard | und
   const cards = readCards(key);
   const current = cards.find((card) => card.id === id);
   const result = edit(current);
+  const deletions = getFolderData(key)?.cardDeletions;
+  if (result && deletions && Object.hasOwn(deletions, id)) throw new Error("已永久删除的记录无法保存");
   const next = result && { ...result,
     updatedAt: current
       ? sharedCardState(current) !== sharedCardState(result)

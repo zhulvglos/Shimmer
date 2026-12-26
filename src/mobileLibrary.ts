@@ -1,5 +1,5 @@
 import type { LocalCard } from "./cardStore";
-import { fingerprints, isDeletion, localEntries, readSnapshot, type Entries } from "./nutstoreSync";
+import { fingerprints, isDeletion, localEntries, newestCardDeletion, readSnapshot, type Entries } from "./nutstoreSync";
 
 export type LibraryBinding = { id: string; base: Awaited<ReturnType<typeof fingerprints<LocalCard>>> };
 type LibrarySnapshot = { id: string; revision: number; entries: Entries<LocalCard> };
@@ -120,13 +120,9 @@ export async function reconcileMobileLibrary(local: LibraryState, remote: Entrie
   for (const [id, ours] of Object.entries(local.entries)) {
     const theirs = Object.hasOwn(remote, id) ? remote[id] : undefined;
     if (theirs === undefined) { entries[id] = ours; continue; }
+    const deleted = newestCardDeletion(ours, theirs);
+    if (deleted) { entries[id] = deleted; continue; }
     if (localHashes[id] === remoteHashes[id] || localHashes[id] === local.base[id]) continue;
-    // Keep an explicit permanent deletion across devices, including a stale edit of the same card.
-    if (ours && isDeletion(ours) && (!theirs || !isDeletion(theirs) || ours.removedAt > theirs.removedAt)) {
-      entries[id] = ours;
-      continue;
-    }
-    if (theirs && isDeletion(theirs)) continue;
     if (remoteHashes[id] === local.base[id]) { entries[id] = ours; continue; }
 
     // Keep the cloud ID stable. Concurrent edits get a repeatable copy ID, even on retry.

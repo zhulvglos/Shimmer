@@ -28,7 +28,7 @@ import { useCaptionOverlay } from "./CaptionOverlay";
 import { beginWindowDrag, isMovingWindow, retractWorkspace, revealDockedWindow, setWorkspaceVisible } from "./DesktopDock";
 import { BrowserCardWindows, useCardWindows } from "./CardWindows";
 import { cardsSaved, cardTitle, cardStorageKey, changeCard, removeTrashedCards, readLegacyCards, useLocalCards, type LocalCard } from "./cardStore";
-import { fingerprints, isDeletion, localEntries, mergeEntries, readSnapshot, syncCards, type CloudSync, type Entries, type RecordingData, type SyncFile } from "./nutstoreSync";
+import { fingerprints, isDeletion, localEntries, mergeCardEntries, mergeEntries, readSnapshot, retainCardDeletions, syncCards, type CloudSync, type Entries, type RecordingData, type SyncFile } from "./nutstoreSync";
 import { AvatarCrop } from "./AvatarCrop";
 import {
   attachFolderData, createFolderData, dataErrorMessage, flushFolderData, getFolderData, loadFolderBackup,
@@ -2530,7 +2530,7 @@ export default function App() {
     const atStart = getFolderData(cardsKey);
     if (!atStart || atStart.accountId !== voiceScope) throw new Error("本地账户已切换，请重新同步");
     const local = localEntries(atStart.cards, binding.base, atStart.deletedCardIds, atStart.cardDeletions);
-    const merged = await mergeEntries(local, remote?.entries ?? {}, binding.base);
+    const merged = await mergeCardEntries(local, remote?.entries ?? {}, binding.base);
     const id = remote?.id ?? crypto.randomUUID();
     const folder = activeFolder;
     const expected = await invoke<Entries<RecordingData>>("read_recording_sync_state", { folder });
@@ -2589,10 +2589,11 @@ export default function App() {
     for (;;) {
       const latest = getFolderData(cardsKey);
       if (!latest || latest.accountId !== voiceScope) throw new Error("本地账户已切换，请重新同步");
-      const result = latest.cards === atStart.cards ? merged
-        : await mergeEntries(localEntries(latest.cards, localBase, latest.deletedCardIds, latest.cardDeletions), merged.entries, localBase);
-      if (getFolderData(cardsKey)?.cards !== latest.cards) continue;
+      const result = latest === atStart ? merged
+        : await mergeCardEntries(localEntries(latest.cards, localBase, latest.deletedCardIds, latest.cardDeletions), merged.entries, localBase);
+      if (getFolderData(cardsKey) !== latest) continue;
       updateFolderData(cardsKey, { cards: syncCards(result.entries, latest.cards),
+        cardDeletions: retainCardDeletions(result.entries, latest.cardDeletions),
         cloudSync: { ...binding, remoteId: id, base, cleanedAudio: [...cleanedAudio], lastSync: Date.now() } });
       window.dispatchEvent(new CustomEvent("shimmer-cards-changed", { detail: cardsKey }));
       break;
@@ -2615,9 +2616,13 @@ export default function App() {
   const syncAll = async () => {
     const nutstoreReady = !!(voiceScope && cloudSync && loggedIn);
     if (nutstoreReady) await syncNow(false);
-    const before = JSON.stringify(getFolderData(cardsKey)?.cards ?? []);
+    const syncState = () => {
+      const data = getFolderData(cardsKey);
+      return JSON.stringify([data?.cards, data?.cardDeletions]);
+    };
+    const before = syncState();
     await mobileSync.sync();
-    const after = JSON.stringify(getFolderData(cardsKey)?.cards ?? []);
+    const after = syncState();
     if (nutstoreReady && before !== after) await syncNow(false);
   };
 
@@ -2890,12 +2895,8 @@ export default function App() {
                   <CardsPane scope={cardsKey} kind={visibleTab} sub={sub} newCardRequest={newCardRequest} cards={cards} failed={cardsFailed} selected={selectedCard} aiEngine={summary}
                     select={setSelectedCard} close={() => { setSelectedCard(null); if (sub === "new") onSub("new"); }}
                     save={saveCard} togglePin={toggleCardPin} toggleFloat={toggleFloat} floats={floats} clearTrash={(ids) => {
-                      if (mobileEnabled && getFolderData(cardsKey)?.mobileLibrary) {
-                        showToast("手机同步测试期间，可在回收站恢复记录");
-                        return false;
-                      }
                       try { removeTrashedCards(cardsKey, visibleTab, ids); return true; }
-                      catch { showToast("清空回收站失败"); return false; }
+                      catch { showToast("永久删除失败，请重试"); return false; }
                     }} /> : null}
               />
             </div>

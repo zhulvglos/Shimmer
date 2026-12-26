@@ -14,6 +14,25 @@ const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const audioKey = /^[a-f0-9-]{36}-[a-f0-9]{64}$/;
 export const isDeletion = (record: LiveRecord | Deletion | null): record is Deletion | null => record === null || "removedAt" in record;
 
+// Permanent card deletions outlive edits on another device, even with clock skew.
+export function newestCardDeletion(ours: LocalCard | Deletion | null, theirs: LocalCard | Deletion | null): Deletion | undefined {
+  const left = ours && isDeletion(ours) ? ours : undefined;
+  const right = theirs && isDeletion(theirs) ? theirs : undefined;
+  return left && (!right || left.removedAt > right.removedAt) ? left : right;
+}
+
+export function retainCardDeletions(entries: Entries<LocalCard>, previous?: Record<string, number>) {
+  let retained: Record<string, number> | undefined;
+  for (const [id, entry] of Object.entries(entries)) {
+    if (!entry || !isDeletion(entry)) continue;
+    const known = previous && Object.hasOwn(previous, id) ? previous[id] : 0;
+    if (entry.removedAt <= known) continue;
+    retained ??= Object.assign(Object.create(null), previous) as Record<string, number>;
+    retained[id] = entry.removedAt;
+  }
+  return retained ?? previous;
+}
+
 function checkEntries(value: unknown, test: (value: unknown, id: string) => boolean) {
   return !!value && typeof value === "object" && !Array.isArray(value) &&
     Object.entries(value).every(([id, record]) => typeof id === "string" && !!id &&
@@ -58,10 +77,7 @@ export function localEntries(cards: LocalCard[], base: CloudSync["base"] = {}, d
   // Older clients stored permanent deletion without a timestamp.
   for (const [id, hash] of Object.entries(base)) if (hash === null && !Object.hasOwn(entries, id)) entries[id] = null;
   for (const id of deletedIds) entries[id] = null;
-  for (const [id, removedAt] of Object.entries(deletions)) {
-    const current = entries[id];
-    if (!current || isDeletion(current) || current.updatedAt <= removedAt) entries[id] = { removedAt };
-  }
+  for (const [id, removedAt] of Object.entries(deletions)) entries[id] = { removedAt };
   return entries;
 }
 
@@ -98,7 +114,12 @@ function conflictUuid(hash: string) {
     "a" + hash.slice(17, 20), hash.slice(20, 32)].join("-");
 }
 
-export async function mergeEntries<T extends LiveRecord>(local: Entries<T>, remote: Entries<T>, base: CloudSync["base"] = {}) {
+export function mergeCardEntries(local: Entries<LocalCard>, remote: Entries<LocalCard>, base?: CloudSync["base"]) {
+  return mergeEntries(local, remote, base, newestCardDeletion);
+}
+
+export async function mergeEntries<T extends LiveRecord>(local: Entries<T>, remote: Entries<T>, base: CloudSync["base"] = {},
+  permanentDeletion?: (ours: T | Deletion | null, theirs: T | Deletion | null) => Deletion | undefined) {
   const [localHashes, remoteHashes] = await Promise.all([fingerprints(local), fingerprints(remote)]);
   const entries: Entries<T> = Object.assign(Object.create(null), remote);
   let conflicts = 0;
@@ -109,6 +130,8 @@ export async function mergeEntries<T extends LiveRecord>(local: Entries<T>, remo
     const previous = Object.hasOwn(base, id) ? base[id] : undefined;
     if (theirs === undefined) { entries[id] = ours; continue; }
     if (localHash === remoteHash) continue;
+    const deleted = permanentDeletion?.(ours, theirs);
+    if (deleted) { entries[id] = deleted; continue; }
     // A missing local record inferred from an old snapshot must preserve a cloud deletion's actual time.
     if (ours === null && isDeletion(theirs)) continue;
     if (isDeletion(ours) || isDeletion(theirs)) {

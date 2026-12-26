@@ -8,7 +8,7 @@ A local-first sticky notes app for Windows. Capture a thought in seconds and kee
 
 [下载 0.1.47 · Windows x64](https://github.com/zhulvglos/Shimmer/releases/download/v0.1.47/Shimmer-0.1.47-Windows-x64.msi) · [历史版本](https://github.com/zhulvglos/Shimmer/releases) · [反馈问题](https://github.com/zhulvglos/Shimmer/issues)
 
-![从 Windows 桌面展开闪念、记一条待办并勾选完成](./docs/media/demo.gif)
+<a href="./docs/media/demo.gif"><img src="./docs/media/demo.gif" width="480" alt="闪念 Windows 演示：展开窗口、浏览功能、新建便签并勾选待办"></a>
 
 ## 它能做什么
 

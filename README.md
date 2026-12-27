@@ -37,11 +37,18 @@ A local-first sticky notes app for Windows. Capture a thought in seconds and kee
 
 ## 下载安装
 
-从上方下载 0.1.47 的 Windows x64 `.msi` 安装包，双击安装。已有闪念的用户可以先退出应用，再覆盖安装。
+- **系统** — 当前发布的是 Windows x64 安装包，建议使用 Windows 11 x64。Windows 10 暂未单独验证。
+- **WebView2** — 闪念需要 Microsoft Edge WebView2 Runtime。电脑已有该组件时可直接安装。缺少时，安装包会尝试联网下载。若下载失败，可先安装 [微软官方 WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/#download-section)，再运行 MSI。
 
-安装包目前未签名，Windows 可能显示 SmartScreen 提示。请先确认安装包来自本仓库。
+从上方下载 0.1.47 的 Windows x64 `.msi`，双击安装。已有用户可以先退出闪念，再覆盖安装。安装包目前未签名，Windows 可能显示 SmartScreen 提示，请先确认安装包来自本仓库。如果安装器询问是否下载约 3.1 GB 的 Whisper 模型，可先跳过。
 
-首次打开时选择「数据存本地」，再选一个用来保存数据的文件夹，放在其他盘也可以。
+## 首次使用
+
+1. 从开始菜单打开「闪念」。在欢迎页点「数据存本地」→「新建数据文件夹」。
+2. 选择便于备份的存放位置，也可以选其他盘。确认页面显示的「实际文件夹」，然后点「开始使用」。如果电脑已有闪念数据，在「数据存本地」下选「打开已有的数据文件夹」，指向原来的数据目录。
+3. 在「便签」页点「＋」，输入标题和一条待办，内容会自动保存。需要时点方框标记完成。
+
+本地便签和笔记可以离线使用，无需登录。换电脑时若要从坚果云取回已有数据，可在欢迎页选择「从坚果云同步」。
 
 ## 录音转写和 AI
 

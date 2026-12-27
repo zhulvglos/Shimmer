@@ -24,16 +24,41 @@ A local-first sticky notes app for Windows. Capture a thought in seconds and kee
 
 ## 功能演示
 
-点开 GIF 可查看完整尺寸。
+### 实时字幕
 
-| 功能 | 演示内容 | GIF |
-| --- | --- | --- |
-| 实时字幕 | 按 `Ctrl + Alt + R` 开始录音，开启实时字幕后，讲话时文字会同步出现。按 `Ctrl + Alt + S` 停止录音。 | [查看演示](./docs/media/live-captions.gif) |
-| 全局搜索 | 按 `Ctrl + Alt + F` 打开搜索。可搜索便签和笔记的标题、正文与标签，也可以输入部分关键词找匹配项。 | [查看演示](./docs/media/global-search.gif) |
-| 删除与恢复 | 左滑便签移入回收站。在回收站展开便签即可恢复，也可以勾选后永久删除。 | [查看演示](./docs/media/delete-and-restore.gif) |
-| AI 推荐标签 | 在笔记里点击「AI 推荐标签」，把生成的建议添加到笔记。 | [查看演示](./docs/media/ai-tags.gif) |
-| 左侧快捷条与浮贴 | 把常用笔记固定到左侧快捷条，再以浮贴打开。浮贴可拖动，主窗口收起后也能继续使用。 | [查看演示](./docs/media/sidebar-floating-note.gif) |
-| 兴趣资讯 | 在「领域」中选择想看的类别。展开设计资讯，点击「查看原文」可打开 Dezeen 的 MVRDV 建筑报道。 | [查看高清演示](./docs/media/interest-news.gif) |
+按 `Ctrl + Alt + R` 开始录音，开启实时字幕后，讲话时文字会同步出现。按 `Ctrl + Alt + S` 停止录音。
+
+<img src="./docs/media/live-captions.gif" width="640" alt="闪念实时字幕操作演示">
+
+### 全局搜索
+
+按 `Ctrl + Alt + F` 打开搜索。可搜索便签和笔记的标题、正文与标签，也可以输入部分关键词找匹配项。
+
+<img src="./docs/media/global-search.gif" width="480" alt="闪念全局搜索操作演示">
+
+### 删除与恢复
+
+左滑便签移入回收站。在回收站展开便签即可恢复，也可以勾选后永久删除。
+
+<img src="./docs/media/delete-and-restore.gif" width="480" alt="闪念删除与恢复操作演示">
+
+### AI 推荐标签
+
+在笔记里点击「AI 推荐标签」，把生成的建议添加到笔记。
+
+<img src="./docs/media/ai-tags.gif" width="480" alt="闪念AI 推荐标签操作演示">
+
+### 左侧快捷条与浮贴
+
+把常用笔记固定到左侧快捷条，再以浮贴打开。浮贴可拖动，主窗口收起后也能继续使用。
+
+<img src="./docs/media/sidebar-floating-note.gif" width="480" alt="闪念左侧快捷条与浮贴操作演示">
+
+### 兴趣资讯
+
+在「领域」中选择想看的类别。展开设计资讯，点击「查看原文」可打开 Dezeen 的 MVRDV 建筑报道。
+
+<img src="./docs/media/interest-news.gif" width="640" alt="闪念兴趣资讯操作演示">
 
 ## 下载安装
 

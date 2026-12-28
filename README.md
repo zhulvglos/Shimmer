@@ -97,9 +97,9 @@ A local-first sticky notes app for Windows. Capture a thought in seconds and kee
 
 坚果云 WebDAV 应用密码和在线服务密钥由 Windows 凭据管理器保存在本机，不随账户数据同步。
 
-<!-- 两端展示同一条示例便签，让手机网页上的「同步」按钮可见。
-![Windows 闪念和 iPhone 网页显示同一条便签](./docs/media/screenshot-mobile-sync.png)
--->
+<p align="center">
+  <img src="./docs/media/mobile-sync.gif" width="320" alt="闪念 iPhone 网页演示，切换便签、笔记和回收站，并展示笔记编辑入口与手动同步按钮">
+</p>
 
 ## 作者的话
 

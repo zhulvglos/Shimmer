@@ -83,6 +83,7 @@ export function ReminderCalendar({ timestamp, close, save }: {
   const [selected, setSelected] = useState(() => timestamp === undefined ? new Date() : new Date(timestamp));
   const [month, setMonth] = useState(() => new Date(selected.getFullYear(), selected.getMonth(), 1));
   const [hour, setHour] = useState(timestamp === undefined ? 9 : selected.getHours());
+  const [invalidTime, setInvalidTime] = useState<number>();
   const [minute, setMinute] = useState(timestamp === undefined ? 0 : selected.getMinutes());
   const year = month.getFullYear();
   const monthIndex = month.getMonth();
@@ -94,6 +95,7 @@ export function ReminderCalendar({ timestamp, close, save }: {
     setSelected(date);
     setMonth(new Date(date.getFullYear(), date.getMonth(), 1));
   };
+  const deadline = new Date(selected.getFullYear(), selected.getMonth(), selected.getDate(), hour, minute).getTime();
   return createPortal(<div className="modal-overlay reminder-overlay" onClick={close} onKeyDown={(event) => {
     if (event.key === "Escape") { event.stopPropagation(); close(); }
   }}>
@@ -126,6 +128,7 @@ export function ReminderCalendar({ timestamp, close, save }: {
             onClick={() => jump(date)}><strong>{date.getDate()}</strong><small>{label}</small></button>;
         })}
       </div>
+      {invalidTime === deadline && <div role="alert" className="reminder-time-error">请选择晚于当前时间的提醒时间</div>}
       <footer className="reminder-foot">
         <Icon name="time" />
         <TimeField label="小时" value={hour} max={23} onChange={setHour} />
@@ -133,7 +136,8 @@ export function ReminderCalendar({ timestamp, close, save }: {
         <TimeField label="分钟" value={minute} max={59} onChange={setMinute} />
         {timestamp !== undefined && <button type="button" className="reminder-clear" aria-label="清除提醒" onClick={() => save()}><Icon name="clear" /></button>}
         <button type="button" className="reminder-ok" aria-label="保存提醒" onClick={() => {
-          save(new Date(selected.getFullYear(), selected.getMonth(), selected.getDate(), hour, minute).getTime());
+          if (deadline <= Date.now()) { setInvalidTime(deadline); return; }
+          save(deadline);
         }}><Icon name="confirm" /></button>
       </footer>
     </section>

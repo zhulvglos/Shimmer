@@ -1005,7 +1005,6 @@ foreach ($name in @('Enabled', 'ShowBanner', 'ShowInActionCenter')) {
   $shimmerToastSettings.SetValue($name, 1, [Microsoft.Win32.RegistryValueKind]::DWord)
 }
 $shimmerToastSettings.Dispose()
-$env:SHIMMER_REMINDER_TEST_LOG = Join-Path $env:RUNNER_TEMP 'shimmer-reminder-test.log'
 $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $env:RUNNER_TEMP 'shimmer-uia-profile'
 $interfaceError = $null
 try {
@@ -1481,8 +1480,7 @@ if ($env:SHIMMER_VERIFY_GLOBAL_SHORTCUTS -eq '1' -or $env:SHIMMER_VERIFY_PINNED_
   return
 }
 
-# Exercise real Windows notifications with the app foregrounded, minimized,
-# and completely exited. Each phase receives a separately identifiable toast.
+# Check that the app does not leave scheduled toasts behind.
 $probeRoot = Join-Path $env:RUNNER_TEMP 'shimmer-notification-probe'
 $null = New-Item -ItemType Directory -Path $probeRoot -Force
 @'
@@ -1500,27 +1498,6 @@ using System.Text.Json;
 using Windows.UI.Notifications;
 var appId = "com.shimmer.app";
 var notifier = ToastNotificationManager.CreateToastNotifier(appId);
-if (args[0] == "desktop-control") {
-    var xml = new Windows.Data.Xml.Dom.XmlDocument();
-    xml.LoadXml("<toast><visual><binding template=\"ToastGeneric\"><text>Shimmer Windows 11 desktop control</text></binding></visual></toast>");
-    notifier.AddToSchedule(new ScheduledToastNotification(xml, DateTimeOffset.UtcNow.AddSeconds(15)) { Id = "shimmer-arm" });
-    Console.WriteLine("Windows 11 accepted the desktop control.");
-    return;
-}
-if (args[0] == "control") {
-    var xml = new Windows.Data.Xml.Dom.XmlDocument();
-    xml.LoadXml("<toast><visual><binding template=\"ToastGeneric\"><text>Shimmer Windows scheduling control</text></binding></visual></toast>");
-    var scheduled = new ScheduledToastNotification(xml, DateTimeOffset.UtcNow.AddMinutes(1)) { Id = "shimmer-control" };
-    try {
-        notifier.AddToSchedule(scheduled);
-        Console.WriteLine("Native control scheduled: " + notifier.GetScheduledToastNotifications().Any(x => x.Id == "shimmer-control"));
-        notifier.RemoveFromSchedule(scheduled);
-    } catch (Exception error) {
-        Console.WriteLine($"Native control failed: 0x{error.HResult:X8} {error}");
-    }
-    return;
-}
-
 Console.WriteLine(JsonSerializer.Serialize(new {
     entries = args[0] == "history"
         ? ToastNotificationManager.History.GetHistory(appId).Select(x => x.Content.GetXml()).ToArray()
@@ -1536,56 +1513,7 @@ function Read-Notifications($Mode) {
   $json | ConvertFrom-Json
 }
 
-function Wait-ForToast($Title, $TimeoutSeconds) {
-  $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
-  do {
-    $toast = (Read-Notifications 'history').entries | Where-Object { $_.Contains($Title) }
-    if ($toast) { return $toast }
-    Start-Sleep -Milliseconds 450
-  } until ((Get-Date) -gt $deadline)
-  Write-Host ("Schedule after due: " + ((Read-Notifications 'scheduled').entries -join ", "))
-  Write-Host ("History after due: " + ((Read-Notifications 'history').entries -join ", "))
-  throw "Windows notification history did not contain '$Title'."
-}
-
-if (!$manifest) {
-  $registrationKey = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Software\Classes\AppUserModelId\com.shimmer.app')
-  $registrationKey.SetValue('DisplayName', '闪念')
-  $registrationKey.Dispose()
-  dotnet $script:notificationProbeDll desktop-control
-  if ($LASTEXITCODE -ne 0) { throw "Windows 11 failed to schedule the independent desktop control." }
-  $null = Wait-ForToast "Shimmer Windows 11 desktop control" 45
-  Write-Host "Windows 11 delivered the independent desktop control after its scheduler exited."
-  throw $interfaceError
-}
-
-function Observe-Toast($Title, $Due) {
-  $deliveryTime = [DateTimeOffset]::FromUnixTimeMilliseconds($Due)
-  $deadline = $deliveryTime.AddSeconds(8)
-  $captured = $false
-  do {
-    if (!$captured -and [DateTimeOffset]::UtcNow -ge $deliveryTime.AddMilliseconds(650)) {
-      $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-      $shot = [System.Drawing.Bitmap]::new($bounds.Width, $bounds.Height)
-      $gr = [System.Drawing.Graphics]::FromImage($shot)
-      try {
-        $gr.CopyFromScreen($bounds.Left, $bounds.Top, 0, 0, $bounds.Size)
-        $phase = ($Title -split ' ')[-1]
-        $shot.Save((Join-Path $env:RUNNER_TEMP "windows-reminder-$phase.png"), [System.Drawing.Imaging.ImageFormat]::Png)
-      } finally { $gr.Dispose(); $shot.Dispose() }
-      $captured = $true
-    }
-    if ((Read-Notifications 'history').entries | Where-Object { $_.Contains($Title) }) {
-      Write-Host "Windows notification history recorded '$Title'."
-      return $true
-    }
-    Start-Sleep -Milliseconds 400
-  } until ([DateTimeOffset]::UtcNow -gt $deadline)
-  $stillScheduled = @((Read-Notifications 'scheduled').entries | Where-Object { $_.Contains($Title) }).Count
-  Write-Host "No Windows notification history record for '$Title'. Scheduled entries remaining after due: $stillScheduled."
-  return $false
-}
-
+if (!$manifest) { throw "Missing isolated reminder test account: $interfaceError" }
 $account = Get-Content -LiteralPath $manifest.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
 $prefix = "Shimmer reminder $([Guid]::NewGuid().ToString('N').Substring(0, 8))"
 $now = [DateTimeOffset]::UtcNow
@@ -1607,80 +1535,33 @@ foreach ($spec in $scheduledTests) {
 $process = Start-Process -FilePath $app -PassThru
 try {
   $main = Window-Of $process "闪念 Shimmer"
-  $null = Wait-For "Shimmer Windows notification identity" {
-    Test-Path 'HKCU:\Software\Classes\AppUserModelId\com.shimmer.app'
-  }
-  Write-Host "Windows can see the installed app identity in the current-user registry."
-  Get-StartApps | Where-Object { $_.Name -match '闪念|Shimmer' -or $_.AppID -like '*shimmer*' } | Format-Table -AutoSize | Out-String | Write-Host
-  Get-Service '*Wpn*' | Select-Object Name,Status | Format-Table -AutoSize | Out-String | Write-Host
-  $baseline = Read-Notifications 'scheduled'
-  Write-Host "Native queue contains $(@($baseline.entries).Count) entries."
-  try {
-    $null = Wait-For "Windows native reminder registration" {
-      @((Read-Notifications 'scheduled').entries | Where-Object { $_.Contains($prefix) }).Count -eq 3
-    }
-  } catch {
-    if (Test-Path $env:SHIMMER_REMINDER_TEST_LOG) { Get-Content $env:SHIMMER_REMINDER_TEST_LOG | Write-Host }
-    dotnet $script:notificationProbeDll control | Write-Host
-    if (Get-Command cargo -ErrorAction SilentlyContinue) {
-      $nativeRoot = Join-Path $env:RUNNER_TEMP 'shimmer-rust-notification-probe'
-      $null = New-Item -ItemType Directory -Path (Join-Path $nativeRoot 'src') -Force
-@'
-[package]
-name = "shimmer-notification-probe"
-version = "0.1.0"
-edition = "2021"
-[dependencies]
-windows = { version = "0.61", features = ["Foundation", "Foundation_Collections", "Data_Xml_Dom", "UI_Notifications", "Win32_System_WinRT"] }
-winreg = "0.55"
-'@ | Set-Content (Join-Path $nativeRoot 'Cargo.toml')
-      $implementation = Get-Content 'src-tauri/src/reminders.rs' -Raw -Encoding UTF8
-      $implementation = $implementation.Substring($implementation.IndexOf('fn register_app'))
-@'
-struct Reminder {
-    id: String,
-    title: String,
-    at: i64,
-}
-fn main() {
-    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64 + 12_000;
-    let sample = Reminder { at, id: "sample".into(), title: "Shimmer Rust scheduling control".into() };
-    let result = register_app("com.shimmer.app").map_err(|e| e.to_string())
-        .and_then(|()| sync("com.shimmer.app", "ci-rust-control", vec![sample]));
-    println!("Rust scheduling control: {:?}", result);
-}
-'@ + [Environment]::NewLine + $implementation | Set-Content (Join-Path $nativeRoot 'src\main.rs') -Encoding UTF8
-      cargo run --offline --manifest-path (Join-Path $nativeRoot 'Cargo.toml')
-      if ($LASTEXITCODE -ne 0) { cargo run --manifest-path (Join-Path $nativeRoot 'Cargo.toml') }
-      $rustScheduled = (Read-Notifications 'scheduled').entries | Where-Object { $_.Contains("Shimmer Rust scheduling control") }
-      if ($rustScheduled) {
-        $null = Wait-ForToast "Shimmer Rust scheduling control" 50
-        Write-Host "Windows delivered the isolated Rust reminder after the scheduling process exited."
-      }
-    }
-    Click $main "便签"
-    $screen = $main.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition) |
-      Where-Object { $_.Current.Name -like "*$prefix*" -or $_.Current.Name -like "*Windows*提醒*" } |
-      ForEach-Object { $_.Current.Name }
-    Write-Host ("Reminders visible in Shimmer: " + ($screen -join ', '))
-    Save-Screenshot $main 'windows-reminder-registration-failure'
-    throw
-  }
-  $foregroundDelivered = Observe-Toast "$prefix foreground" $scheduledTests[0].due
+  Click $main "便签"
+  $null = Wait-For "foreground alarm" { Find-VisibleNamed $main "查看提醒 $prefix foreground" } 40
+  Click $main "查看提醒 $prefix foreground"
+  Start-Sleep -Seconds 6
+  Click $main "关闭提醒 $prefix foreground"
+  $null = Wait-For "acknowledged alarm hidden" { !(Find-VisibleNamed $main "查看提醒 $prefix foreground") }
   Click $main "最小化"
-  $backgroundDelivered = Observe-Toast "$prefix background" $scheduledTests[1].due
-} finally {
-  if (!$process.HasExited) {
-    $null = $process.CloseMainWindow()
-    if (!$process.WaitForExit(5000)) { Stop-Process -Id $process.Id -Force }
+  $popup = Window-Of $process "闪念提醒" 40
+  $null = Element $popup "查看提醒 $prefix background"
+  Start-Sleep -Seconds 6
+  Click $popup "查看提醒 $prefix background"
+  $null = Wait-For "popup transferred to bar" { Find-VisibleNamed $main "关闭提醒 $prefix background" }
+  Click $main "关闭提醒 $prefix background"
+  $null = Wait-For "popup hidden" {
+    [ShimmerMouse]::FindProductWindow($process.Id, "闪念提醒") -eq [IntPtr]::Zero
   }
-}
-$null = Wait-For "reminder retained after Shimmer exited" {
-  (Read-Notifications 'scheduled').entries | Where-Object { $_.Contains("$prefix exited") }
-}
-$exitedDelivered = Observe-Toast "$prefix exited" $scheduledTests[2].due
-if (!$foregroundDelivered -or !$backgroundDelivered -or !$exitedDelivered) {
-  throw "Windows registered the reminders, but delivery could not be confirmed in all three states."
+  if ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() -ge $scheduledTests[2].due) {
+    throw "Test did not exit before third deadline."
+  }
+  $null = $process.CloseMainWindow()
+  if (!$process.WaitForExit(8000)) { throw "Reminder window prevented exit" }
+  if (@((Read-Notifications 'scheduled').entries | Where-Object { $_.Contains($prefix) }).Count) {
+    throw "An alarm was delegated to Windows after exit."
+  }
+  Write-Host "Verified foreground, minimized, manual dismissal and exit."
+} finally {
+  if (!$process.HasExited) { Stop-Process -Id $process.Id -Force }
 }
 
 if ($interfaceError) { throw $interfaceError }

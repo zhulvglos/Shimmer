@@ -1,3 +1,4 @@
+import { AlarmWindow } from "./Reminders";
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
@@ -18,6 +19,6 @@ if (overlay) document.body.classList.add("card-window", `card-window-${overlay}`
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
-    {mobile ? <React.Suspense fallback={null}><MobileLibraryPage /></React.Suspense> : params.get("imageViewer") === "1" ? <NativeNoteImageViewer /> : captions ? <CaptionOverlayWindow /> : overlay ? <CardWindow kind={overlay} /> : <App />}
+    {mobile ? <React.Suspense fallback={null}><MobileLibraryPage /></React.Suspense> : params.get("imageViewer") === "1" ? <NativeNoteImageViewer /> : type === "alarm" ? <AlarmWindow /> : captions ? <CaptionOverlayWindow /> : overlay ? <CardWindow kind={overlay} /> : <App />}
   </React.StrictMode>,
 );

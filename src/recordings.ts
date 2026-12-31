@@ -5,6 +5,7 @@ import { audioBase64, readRecordingAudio, recordingWav } from "./recordingAudio"
 
 import { startLiveCaptions, type Caption } from "./liveCaptions";
 
+import { recordingLocalTime } from "./meetingTasks";
 export const DEFAULT_RECORDINGS = "数据文件夹 / recordings";
 
 export interface SavedRecording {
@@ -19,6 +20,8 @@ export interface SavedRecording {
   liveCaptions?: Caption[];
   hadLiveCaptions?: boolean;
   summary?: string;
+  recordedLocal?: string;
+  meeting?: import("./meetingTasks").Meeting;
   transcribeFailed: boolean;
   transcriptionError?: string;
   transcriptionWarning?: string;
@@ -185,7 +188,7 @@ export function useRecording(folder: string | null, output: string, mic: string,
     try {
       const audio = await asBase64(blob);
       const saved = await invoke<SavedRecording>("save_recording", {
-        ...entry, audio, hadLiveCaptions: usedCaptions, folder, output: output === DEFAULT_RECORDINGS ? null : output,
+        ...entry, recordedLocal: recordingLocalTime(entry.createdAt), audio, hadLiveCaptions: usedCaptions, folder, output: output === DEFAULT_RECORDINGS ? null : output,
       });
       if (!alive.current || currentFolder.current !== folder) return;
       setRecentlySaved(saved.id);

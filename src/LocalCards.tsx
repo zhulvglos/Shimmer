@@ -300,6 +300,12 @@ function CardRow({ scope, card, kind, open, onToggle, save, pin, unpin, float, f
       </div>}
       {open && <div className="tcard-detail">
         {memo && fresh && <div className="edmeta">新建便签 · 写完自动保存</div>}
+        {memo && row.meetingSource && <details className="meeting-source">
+          <summary>来自录音 · {String(row.meetingSource.recordingName || "会议")}</summary>
+          <div>负责人 · {String(row.meetingSource.owner || "未指定")}</div>
+          {typeof row.meetingSource.dueAt === "number" && <div>原定时间 · {new Date(row.meetingSource.dueAt).toLocaleString()}</div>}
+          {typeof row.meetingSource.evidence === "string" && row.meetingSource.evidence}
+        </details>}
         {reminderOpen && !trashed && <ReminderCalendar timestamp={row.reminderAt} close={() => setReminderOpen(false)}
           save={(timestamp) => { if (write({ reminderAt: timestamp })) setReminderOpen(false); }} />}
         {memo ? <CardLines desktopShortcuts lines={row.lines} update={(lines) => write({ lines })} readOnly={trashed} /> : trashed ?

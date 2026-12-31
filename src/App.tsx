@@ -1,3 +1,4 @@
+import { AlarmBar, useAlarms } from "./Reminders";
 import { comboOf, isGlobalShortcut, SHORTCUT_DEFAULTS, SHORTCUT_STORAGE, shortcutFor, type GlobalShortcut } from "./shortcuts";
 import { useGlobalShortcuts } from "./useGlobalShortcuts";
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
@@ -531,6 +532,7 @@ interface BbMessage {
   key: number;
 }
 function BottomBar({
+  alarms,
   accountName,
   folderName,
   avatarDataUrl,
@@ -550,6 +552,7 @@ function BottomBar({
   onLogout,
   onLogoutAccount,
 }: {
+  alarms: ReturnType<typeof useAlarms>;
   accountName: string;
   folderName: string;
   avatarDataUrl: string | null;
@@ -593,7 +596,7 @@ function BottomBar({
       </button>
       <span className="account-name">{accountName}</span>
       <div className="bb-msg">
-        {status ? <span className="bb-sync-status" role="status" title={status}>{status}</span> : message ? (
+        {alarms.items.length ? <AlarmBar {...alarms} /> : status ? <span className="bb-sync-status" role="status" title={status}>{status}</span> : message ? (
           <span key={message.key} className="bb-msg-text" onAnimationEnd={onMessageDone}>
             {message.text}
           </span>
@@ -2331,18 +2334,6 @@ export default function App() {
     return () => window.removeEventListener("keydown", listener);
   }, []);
 
-  const scheduled = JSON.stringify(cards.filter((card) => !card.deletedAt && card.reminderAt !== undefined)
-    .map((card) => ({ id: card.id, title: cardTitle(card), at: card.reminderAt }))
-    .sort((left, right) => left.id.localeCompare(right.id)));
-  const reminderQueue = useRef(Promise.resolve());
-  useEffect(() => {
-    if (!isTauri() || !/Windows/.test(navigator.userAgent) || loadingFolder || boot !== null || cardsFailed) return;
-    reminderQueue.current = reminderQueue.current.catch(() => {}).then(async () => {
-      await flushFolderData(cardsKey);
-      await invoke("sync_windows_reminders", { scope: getFolderData(cardsKey)?.accountId ?? cardsKey, reminders: JSON.parse(scheduled) });
-    }).catch(() => { showToast("Windows 提醒登记失败，便签已保存在本机", 4800); });
-  }, [scheduled, cardsKey, loadingFolder, boot, cardsFailed, showToast]);
-
   closeApp.current = async () => {
     if (quitting.current) return;
     quitting.current = true;
@@ -2359,13 +2350,6 @@ export default function App() {
         })) return;
       }
       await flushFolderData(cardsKey);
-      // A queued notification must not hold the tray Exit action open indefinitely.
-      let timeout = 0;
-      try {
-        await Promise.race([reminderQueue.current.catch(() => {}), new Promise<void>((resolve) => {
-          timeout = window.setTimeout(resolve, 1500);
-        })]);
-      } finally { window.clearTimeout(timeout); }
       allowClose.current = true;
       await invoke("exit_shimmer");
     } catch {
@@ -2393,6 +2377,16 @@ export default function App() {
     setSelectedCard(id);
     requestAnimationFrame(() => document.querySelector(`[data-card-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "nearest" }));
   };
+  const alarms = useAlarms(cards, cardsKey, boot === null && !loadingFolder && !cardsFailed, (id) => {
+    void showWorkspace(true).catch(() => showToast("请从托盘打开闪念"));
+    setSearchOpen(false);
+    setSearchQuery("");
+    jumpToCard(id);
+    requestAnimationFrame(() => {
+      const row = document.querySelector('[data-card-id="' + CSS.escape(id) + '"]');
+      row?.animate([{ boxShadow: "inset 0 0 0 2px var(--accent)" }, { boxShadow: "none" }], 1600);
+    });
+  }, showToast);
   const saveFloat = (id: string, changes: Partial<Pick<LocalCard, "title" | "body" | "lines">>) => {
     try {
       changeCard(cardsKey, id, (current) => current && !current.deletedAt ? { ...current, ...changes, updatedAt: Date.now() } : current);
@@ -2901,7 +2895,7 @@ export default function App() {
               />
             </div>
           </main>
-          <BottomBar
+          <BottomBar alarms={alarms}
             accountName={accountName}
             folderName={activeFolder ? folderNameOf(activeFolder) : ""}
             avatarDataUrl={avatarDataUrl}

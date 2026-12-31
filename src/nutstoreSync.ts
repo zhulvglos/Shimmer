@@ -70,8 +70,8 @@ export function localEntries(cards: LocalCard[], base: CloudSync["base"] = {}, d
   deletions: Record<string, number> = {}) {
   const entries: Entries<LocalCard> = Object.create(null);
   for (const card of cards) {
-    const { id, kind, title, updatedAt, createdAt, reminderAt, lines, body, tags, favorite, deletedAt } = card;
-    entries[id] = { id, kind, title, updatedAt, createdAt, reminderAt,
+    const { id, kind, title, updatedAt, createdAt, reminderAt, lines, body, tags, favorite, deletedAt, meetingSource } = card;
+    entries[id] = { id, kind, title, updatedAt, createdAt, reminderAt, meetingSource,
       lines: lines.map(({ text, done }) => ({ text, done })), body, tags, favorite, deletedAt };
   }
   // Older clients stored permanent deletion without a timestamp.
@@ -89,10 +89,11 @@ function canonical(record: LiveRecord | Deletion): string {
       transcriptSegments, liveCaptions, hadLiveCaptions, transcribeFailed, transcriptionError, transcriptionWarning } = record;
     const segments = (items: typeof transcriptSegments) => items?.length ? items.map(({ text, startMs, speaker }) => [text, startMs, speaker]) : null;
     return JSON.stringify([id, audio, updatedAt, createdAt, duration, title, transcript, summary, deleted, transcriptModel,
-      segments(transcriptSegments), segments(liveCaptions), !!hadLiveCaptions, !!transcribeFailed, transcriptionError, transcriptionWarning]);
+      segments(transcriptSegments), segments(liveCaptions), !!hadLiveCaptions, !!transcribeFailed, transcriptionError, transcriptionWarning,
+      ...(record.meeting || record.recordedLocal ? [record.meeting,record.recordedLocal] : [])]);
   }
   return JSON.stringify([record.id, record.kind, record.title, record.createdAt, record.updatedAt, record.reminderAt,
-    record.deletedAt, record.favorite, record.body, record.lines.map(({ text, done }) => [text, done]), record.tags]);
+    record.deletedAt, record.favorite, record.body, record.lines.map(({ text, done }) => [text, done]), record.tags, ...(record.meetingSource ? [record.meetingSource] : [])]);
 }
 
 async function hash(text: string) {

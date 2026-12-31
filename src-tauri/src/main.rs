@@ -35,6 +35,11 @@ fn main() {
         let _ = model_download::open_download_page();
     }
     tauri::Builder::default()
+        .manage(reminders::AlarmClock::default())
+        .setup(|app| {
+            reminders::start(app.handle())?;
+            Ok(())
+        })
         .manage(image_viewer::Pictures::default())
         .invoke_handler(tauri::generate_handler![
             news::read_news_source,
@@ -58,7 +63,7 @@ fn main() {
             folder_data::write_backup_file,
             folder_data::read_backup_file,
             folder_data::write_content_export,
-            reminders::sync_windows_reminders,
+            reminders::arm_reminder,
             exit_shimmer,
             note_clipboard::copy_note_image,
             recordings::read_recording_sync_state,

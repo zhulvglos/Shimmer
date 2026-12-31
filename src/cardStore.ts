@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
-import { getFolderData, updateFolderData } from "./folderData";
+import { selectedTasks, taskKey, type Draft, type MeetingSource } from "./meetingTasks";
+import { flushFolderData, getFolderData, updateFolderData } from "./folderData";
 
 export type CardKind = "memos" | "notes";
 export type MemoLine = { text: string; done: boolean };
@@ -11,6 +12,7 @@ export type LocalCard = {
   updatedAt: number;
   createdAt?: number;
   reminderAt?: number;
+  meetingSource?: MeetingSource;
   lines: MemoLine[];
   body: string;
   tags: string[];
@@ -96,4 +98,46 @@ export function removeTrashedCards(key: string, kind: CardKind, ids: string[]) {
   if (!updateFolderData(key, { cards: updated, cardDeletions })) localStorage.setItem(key, JSON.stringify(updated));
   window.dispatchEvent(new CustomEvent(changed, { detail: key }));
   if (removed.size) window.dispatchEvent(new CustomEvent(cardsSaved, { detail: key }));
+}
+
+export function existingTaskKeys(cards: LocalCard[], recordingId: string) {
+  const keys = new Set<string>();
+  for (const card of cards) {
+    const s = card.meetingSource;
+    if (s?.recordingId !== recordingId) continue;
+    keys.add(s.taskKey);
+    keys.add(taskKey(card.title, String(s.owner ?? ""), s.dueAt));
+  }
+  return keys;
+}
+
+export async function createMeetingCards(key: string, recordingId: string, recordingName: string, rows: Draft[]) {
+  const now = Date.now();
+  const selected = selectedTasks(rows, now);
+  const current = getFolderData(key);
+  if (!current) throw Error("数据目录未就绪");
+  const seen = existingTaskKeys(current.cards, recordingId);
+  const added: LocalCard[] = [];
+  for (const row of selected) {
+    const title = row.title.trim(), owner = row.owner.trim();
+    const identity = taskKey(title,owner,row.dueAt);
+    if (seen.has(row.key) || seen.has(identity)) continue;
+    seen.add(row.key);
+    seen.add(identity);
+    added.push({ id: crypto.randomUUID(), kind:"memos", title,
+      lines:[{text:title,done:false}], body:"", tags:[], createdAt:now, updatedAt:now,
+      reminderAt:row.reminderAt, meetingSource:{recordingId,recordingName,taskKey:row.key,
+        evidence:row.evidence,owner,dueAt:row.dueAt} });
+  }
+  if (!added.length) return 0;
+  const cards = [...added,...current.cards];
+  updateFolderData(key,{cards});
+  try { await flushFolderData(key); }
+  catch {
+    if (getFolderData(key)?.cards === cards) updateFolderData(key,{cards:current.cards});
+    throw Error("写入失败，请检查数据目录后重试");
+  }
+  window.dispatchEvent(new CustomEvent(changed,{detail:key}));
+  window.dispatchEvent(new CustomEvent(cardsSaved,{detail:key}));
+  return added.length;
 }

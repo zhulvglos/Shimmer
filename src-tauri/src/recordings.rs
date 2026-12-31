@@ -47,6 +47,10 @@ pub struct Recording {
     transcript: Option<String>,
     #[serde(default)]
     summary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    meeting: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    recorded_local: Option<String>,
     #[serde(default)]
     transcribe_failed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -95,7 +99,7 @@ pub async fn load_audio(folder: String, id: String) -> Result<Vec<u8>> {
 
 #[tauri::command]
 pub async fn save_recording(window: tauri::WebviewWindow, folder: String, output: Option<String>, id: String,
-    created_at: u64, duration: u64, audio: String, live_captions: Option<Vec<TranscriptSegment>>, had_live_captions: Option<bool>) -> Result<Recording> {
+    created_at: u64, duration: u64, audio: String, live_captions: Option<Vec<TranscriptSegment>>, had_live_captions: Option<bool>, recorded_local: Option<String>) -> Result<Recording> {
     check_main(&window)?;
     tauri::async_runtime::spawn_blocking(move || {
         let _write = WRITES.lock().map_err(|_| "录音数据库暂时无法写入")?;
@@ -115,7 +119,7 @@ pub async fn save_recording(window: tauri::WebviewWindow, folder: String, output
         let path = output.join(format!("闪念-{created_at}-{id}.webm"));
         atomic_write(&folder.join(&path), &audio, false)?;
         let recording = Recording {
-            id, created_at, updated_at: now_ms().max(created_at), duration, path, title: None, transcript_model: None, transcript_segments: Vec::new(), live_captions: live_captions.unwrap_or_default(), had_live_captions: had_live_captions.unwrap_or(false), deleted: false, transcript: None, summary: None, transcribe_failed: false, transcription_error: None, transcription_warning: None,
+            id, created_at, updated_at: now_ms().max(created_at), duration, path, title: None, transcript_model: None, transcript_segments: Vec::new(), live_captions: live_captions.unwrap_or_default(), had_live_captions: had_live_captions.unwrap_or(false), deleted: false, transcript: None, summary: None, meeting: None, recorded_local, transcribe_failed: false, transcription_error: None, transcription_warning: None,
         };
         if let Err(error) = write(&folder, &recording, false) {
             let _ = fs::remove_file(folder.join(&recording.path));
@@ -227,11 +231,25 @@ pub async fn save_transcription(folder: String, id: String, content: Result<Tran
                 recording.transcript_model = Some(result.model);
                 recording.transcript_segments = result.segments;
                 recording.summary = None;
+                recording.meeting = None;
                 recording.transcription_error = None;
                 recording.transcription_warning = result.warning;
             }
             Err(error) => recording.transcription_error = Some(error),
         }
+        Ok(())
+    }).await
+}
+
+pub async fn save_meeting(folder: String, id: String, source: String, summary: String, meeting: serde_json::Value) -> Result<Recording> {
+    edit(folder, id, move |recording| {
+        let current = recording.transcript.clone().unwrap_or_else(||
+            recording.live_captions.iter().map(|x| x.text.as_str()).collect::<Vec<_>>().join("\n"));
+        if recording.deleted || current != source {
+            return Err("录音已删除或转写已变化，请重新检查原文".into());
+        }
+        recording.summary = Some(summary);
+        recording.meeting = Some(meeting);
         Ok(())
     }).await
 }

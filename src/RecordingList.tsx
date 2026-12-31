@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { confirm } from "@tauri-apps/plugin-dialog";
+import { MeetingReview } from "./MeetingReview";
+import { recordingLocalTime } from "./meetingTasks";
 import { readRecordingAudio, recordingWav } from "./recordingAudio";
 import { FigIcon, type OnlineEngine } from "./App";
 import { audioError, modelRequest, recordingDuration, type SavedRecording, type useRecording } from "./recordings";
@@ -100,11 +102,11 @@ function RecordingPlayback({ item, player, folder, onError }: {
   </div>;
 }
 
-function RecordingCard({ item, open, toggle, folder, busy, progress, error, act, exportNote, asr, summary, onError, trashSelection }: {
+function RecordingCard({ item, open, toggle, folder, busy, progress, error, act, exportNote, exportSummary, asr, summary, onError, trashSelection }: {
   trashSelection?: { checked: boolean; disabled: boolean };
   item: SavedRecording; open: boolean; toggle: () => void; folder: string; busy: boolean; progress: string; error: string;
   act: (command: string, params?: Record<string, unknown>) => Promise<boolean>;
-  exportNote: () => void; asr: OnlineEngine; summary: OnlineEngine; onError: (message: string) => void;
+  exportNote: () => void; exportSummary: () => void; asr: OnlineEngine; summary: OnlineEngine; onError: (message: string) => void;
 }) {
   const [showEngines, setShowEngines] = useState(false);
   const hasCaptions = Boolean(item.liveCaptions?.length);
@@ -218,9 +220,9 @@ function RecordingCard({ item, open, toggle, folder, busy, progress, error, act,
               <button type="button" disabled={busy} aria-expanded={showEngines} onClick={() => setShowEngines((value) => !value)}>
                 {showEngines ? "收起重转" : "重新转写"}
               </button>
-              <button type="button" onClick={exportNote}>保存为笔记</button>
-              <button type="button" disabled={busy} onClick={() => void act("summarize_recording", { config: modelRequest(summary) })}>
-                {item.summary ? "重新生成纪要" : "生成纪要"}
+              <button type="button" onClick={exportNote}>原文存为笔记</button>
+              <button type="button" disabled={busy} onClick={() => void act("summarize_recording", { config: modelRequest(summary), referenceTime: item.recordedLocal || recordingLocalTime(item.createdAt) })}>
+                {item.summary ? "重新生成纪要和待办" : "生成纪要和待办"}
               </button>
             </div>
           </> : <>
@@ -242,7 +244,10 @@ function RecordingCard({ item, open, toggle, folder, busy, progress, error, act,
             <button type="button" disabled={busy} onClick={() => transcribe("doubao-standard")}>豆包录音文件识别 2.0 标准版</button>
             <button type="button" disabled>本地模型 <small>待接入</small></button>
           </div>}
-          {item.summary && <><h3 className="recording-text-label">纪要</h3><p className="recording-transcript recording-text">{item.summary}</p></>}
+          {item.summary && <><h3 className="recording-text-label">纪要</h3><p className="recording-transcript recording-text">{item.summary}</p>
+            <div className="recording-actions"><button type="button" disabled={busy} onClick={exportSummary}>纪要存为笔记</button></div>
+            {item.meeting && <MeetingReview key={JSON.stringify(item.meeting)} item={item} name={recordingTitle(item)} folder={folder} busy={busy} />}
+          </>}
         </>}
         {progress && <p role="status" className="engine-note">{progress}</p>}
         {item.transcriptionWarning && <p role="status" className="recording-error">{item.transcriptionWarning}</p>}
@@ -398,6 +403,7 @@ export function RecordingList({ recording, folder, sub, asr, tencent, doubao, su
       progress={recording.transcribing.has(item.id) ? "正在发送录音，等待转写结果…" : busy === item.id ? progress : ""}
       error={error?.id === item.id ? error.message : ""} asr={asr} summary={summary}
       act={(command, params) => act(item.id, command, params)} onError={(message) => setError(message ? { id: item.id, message } : null)}
+      exportSummary={() => { if (item.summary) saveNote(recordingTitle(item)+" · 纪要",item.summary); }}
       exportNote={() => {
         const words = item.transcript || item.liveCaptions?.map((line) => line.text).join("\n");
         if (words) saveNote(recordingTitle(item), words);

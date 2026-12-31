@@ -1,0 +1,13 @@
+.meeting-review,.meeting-source {font-size:13px;line-height:1.55;overflow-wrap:anywhere;margin:12px 0;color:var(--text)}
+.meeting-review fieldset {border:0;margin:0;padding:0;min-width:0}
+.meeting-review header,.meeting-review footer,.meeting-time,.meeting-task label {display:flex;align-items:center;gap:8px;justify-content:space-between;margin:7px 0;flex-wrap:wrap}
+.meeting-review small,.meeting-source,.meeting-task blockquote {display:block;color:var(--muted);font-size:12px}
+.meeting-task blockquote {margin:8px 0;border-left:2px solid var(--accent);padding-left:8px}
+.meeting-review button,.meeting-task textarea,.meeting-task input[type=text] {font:inherit;border-radius:8px;border:1px solid var(--line);padding:5px 8px;background:var(--surface);color:inherit;min-width:0}
+.meeting-task textarea,.meeting-task input[type=text] {flex:1;resize:vertical;line-height:1.5}
+.meeting-task input[type=checkbox] {appearance:auto;accent-color:var(--accent);width:16px;height:16px}
+.meeting-task {border:1px solid var(--line);background:var(--panel-soft);border-radius:12px;margin:10px 0;padding:4px 10px}
+.meeting-review button,.meeting-source summary {cursor:pointer;color:var(--accent)}
+.meeting-review .meeting-confirm {background:var(--accent);color:white}
+.meeting-review button:disabled {cursor:default;opacity:.55}
+.meeting-review button:enabled:hover {border-color:var(--accent)}
